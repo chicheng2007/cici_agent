@@ -1,0 +1,139 @@
+# 版本与改动记录规范
+
+## 版本号
+
+`MAJOR.MINOR.PATCH`，当前处于 `0.x` 阶段：
+
+| 递增 | 触发条件 |
+|  | 打包适配： +  + 修两处裸 ROOT |
+|---|---|
+| `MINOR` | 新增能力：新工具、CLI、模式分档；或**破坏内核接口**（构造函数 / `dispatch` 契约 / 事件字段 / JSONL 格式） |
+| `PATCH` | 修 bug、调 prompt、补文档、内部重构（不影响对外契约）。**bugfix 一律走 PATCH，不升 MINOR** |
+| `MAJOR` | 只在第一个稳定版发布时到 1（内核接口 / JSONL 格式冻结） |
+
+版本号唯一来源：`cici/__init__.py` 里的 `__version__`。其他地方不硬编码。
+
+## 每次改动的固定动作
+
+1. 改代码
+2. 改 `cici/__init__.py: __version__`
+3. 在 `CHANGELOG.md` 顶部加条目（新增 / 变更 / 修复 / 移除，一句话说清**为什么**）
+4. 提交：`git add -A && git commit -m "type(scope): subject"`
+   - `type`：`feat` / `fix` / `docs` / `refactor` / `test` / `chore`
+   - 例：`feat(tools): 增加 exec 工具与输出截断落盘`
+5. 打标签：`git tag v0.x.y`
+6. 跑一致性检查：
+   - 校验 `__version__` / CHANGELOG / VERSIONING 表 / git tag 四者一致
+   - 不一致就不算发布完成（这条是本轮漏记 v0.6.0 之后加的）
+7. 备份：`bash scripts/backup.sh`
+   - 产出 `Cici-<时间>-v<版本>.bundle`（单文件含全部分支与 tag，可 `git clone` 完整恢复）
+   - 同时打包文档明文副本，脱离 git 也能直接看
+   - 自动 `git bundle verify` 校验，保留最近 10 份
+   - 默认落在 `/mnt/d/piwork/_backups/Cici`，可用 `CICI_BACKUP_DIR` 改
+
+   > 备份目录**必须在仓库之外**，否则坏盘 / 误删时会和源码一起没。
+   > 恢复验证：`git clone <bundle> Cici-restored`
+
+一次改动一条 CHANGELOG，不改历史条目。
+
+## 版本与里程碑对应
+
+## 已发布版本
+
+| 版本 | 内容 |
+|---|---|
+| `0.1.0` | 内核：循环、事件、预算、JSONL、resume、宽松解析（无工具） |
+| `0.2.0` | 内核评审修正：判据切片、早退顺序、伪调用护栏、自愈、JSONL v1、计费拆分、before_call 契约 |
+| `0.2.1` | 备份脚本（`git bundle` + 文档明文）与备份策略 |
+| `0.3.0` | 复审修正：计费盲区止损、before_call 内容身份判据、compacted/healed 落盘、resume 自动播种 |
+| `0.3.1` | 删除预先分配的未来版本号 |
+| `0.4.0` | 压缩三件套：判据视图 `run_tail`、`prune+append`、`checkpoint` 快照；外加 D1–D6 六条小契约 |
+| `0.4.1` | 收口验收三条：压缩超支当场停、`external_usage` 补缓存/思考字段、跨 run 判据边界写进文档 |
+| `0.4.2` | 代码审核修正：伪调用回填 `tool_calls`、`keep_last` 与 `prune+append` 解耦、done 只记一次、Recorder 失败不静默、`FormatError` → fatal、`max_retries=0` 语义 |
+| `0.4.3` | 代码审核修正：合成 id 跨进程唯一、`<tool_call>` / `Action:` 参数形状、多孤儿插入顺序、`stagnation_window` 负数 |
+| `0.4.4` | 模块化重构：内核收进 `cici/core/`，`cici/__init__.py` 只做再导出；测试迁到 `tests/core/` |
+| `0.5.0` | 工具层：`exec` / `read_file` / `write_file` / `list_dir` + 输出渲染（截断/二进制/环境脱敏） |
+| `0.5.1` | 工具层审核修正：溢出立即 kill、环境白名单、密钥文件拒绝、大文件流式、自动 artifact、二进制 hexdump |
+| `0.5.2` | 工具层复审修正：拒绝清单按路径段（目录型密钥包）、artifact 外部提示、删 dead 参数、deny 贯通、序号 regex |
+| `0.5.3` | 工具层 nit 收口：拒绝清单大小写不敏感、去静默绕过、`secrets` 不默认拦、写文件 20MB 上限 |
+| `0.6.0` | 新增 driver 层（判据 / prompt / writeup）+ `Result.metrics` 步间隔；判据默认精确匹配 |
+| `0.6.1` | `make_check` / `find_flag` 合并、`step_intervals.py`、出题自检清单、三档对照结论（通用知识无效） |
+| `0.6.2` | 结论精修（B≈A 源于 KP bypass，非「知识无用」）、16 个 run 的完整步间隔表、数据质量规则 |
+| `0.6.3` | misc5（KP-resistant）三档对照 + 弃用 glm（默认 qwen4-max / deepseek-flash） |
+| `0.6.4` | 成本口径修正：按官方价目（qwen4-max 10/2/30），历史成本重算（旧 0.71 → 真实 2.73 元） |
+| `0.6.5` | 默认模型改为 `deepseek-flash`（成本优先），`qwen4-max` 降为难题专用 |
+| `0.7.0` | 新增 CLI：`run` / `batch` / `compare` / `report` / `resume` + `challenge.yaml` 规范 |
+| `0.7.1` | 供应商体检收进 CLI（`cici probe`），`scripts/probe.py` 改为薄包装 |
+| `0.7.2` | CLI 审核修正：hint 名落地、缺 key 报错可诊断、`repeats` 真循环 + 标准差、glm 价格 |
+| `0.7.3` | CLI 验收修正：环境变量合并、compare 用 hint 名、dry 算成本上限、**workspace 排除 challenge.yaml**（泄露答案） |
+| `0.7.4` | 泄漏从结果反查（`scan_for_leak`）、run 目录撞车报错、老数据 hint 标 `?`、dry 报估算 |
+| `0.7.5` | `scan_for_leak` 分块扫描（大文件不 OOM）；核实 `--force` 已接入 |
+| `0.7.6` | misc5 三档 × 两模型 × 3 repeats（18 组）实跑数据：C 显著、B 被方差盖过 |
+| `0.7.7` | `repeats` 按 hint 档分（A5/B3/C2）+ `cost_saved_by_cache` 指标 |
+| `0.7.8` | misc6（LSB）+ misc7（私有协议）出题与实跑：hint 在三个领域无优势 |
+| `0.7.9` | misc8 组合链实跑：B 档平均零收益、C 档稳定有效；hint 库应改为脱困兜底 |
+| `0.7.10` | 首个失败样本暴露两缺陷：空答复判 `fatal`、`metrics` 封口最后一步 |
+| `0.7.11` | LLM 硬超时（慢速流式 608s 的补丁）+ code-hygiene 三条 + Welch 复算 |
+| `0.7.12` | misc9（容器 + 假 flag 陷阱）：首次 5 次步数耗尽；出越界访问警告 |
+| `0.7.13` | 新增 `cici bench` 回归基准（26 组基线、三条退化判定、退出码可接 CI） |
+| `0.7.14` | 新增停滞观测 `stagnation_threshold`（命令特征相似度中位数，抓「同思路不同写法」） |
+| `0.7.15` | `get_hint(scope)` 工具 + `hint_library` / `hint_budget` + `hints_used` 记录 |
+| `0.7.16` | misc10 reverse-lite：工具链 hint 首次显著（qwen B−A = −2 步，sd 0） |
+| `0.7.17` | 清理误提交的空文件 + 补齐 12 份未归档的审核/分析/决策 |
+| `0.7.18` | 动态脱困注入 `escape_after`：misc9 A 档 0/3 → 3/3，成本 −57% |
+| `0.7.19` | PTY 会话层 + misc11 ret2win + `expect_sha256` 哈希判据 + `suspicious` 越界记录 |
+| `0.7.20` | 防找答案：flag 只进 PTY 子进程环境 + 跑题时隐藏 `challenges/` `.env` |
+| `0.8.0` | **交互式对话**：`Kernel(inbox, interactive)` + `cici chat`（模型答完等用户下一句） |
+| `0.8.1` | **fuzz 首跑修 7 处健壮性缺陷**（畸形 usage / 消息不再崩），78000 次 0 发现 |
+| `0.8.2` | fuzz 补交互式覆盖（第 14 个 target），84000 次 0 发现 |
+| `0.8.3` | 按外部分析报告修 P1（伪调用嵌套参数被截断）+ P2 + 导出补全 |
+| `0.8.4` | 并入外部分析报告的 373 项穷尽测试（217 → **590**） |
+| `0.8.5` | Windows 兼容（PTY 降级）+ `cici bridge`（桌面端 JSONL 桥） |
+| `0.8.6` | 思考过程落盘（`reasoning` 事件，只进记录不进历史） |
+| `0.9.0` | **技能系统**（`skills/*.md` + list_skills/use_skill）+ **工具层重构为注册表**（129 → **236** 测试） |
+| `0.9.1` | 打包适配：`CICI_ROOT` + `skills_dir()` + 修两处裸 `ROOT`；MCP 接线暂时移除 |
+
+**未来工作不预分配版本号。** 下一版叫什么、是 MINOR 还是 PATCH，等做完、看它到底动了什么再定。
+预先写 `0.x.0` 会让文档出现一堆实际不存在的版本，对着它核对只会误导。
+里程碑本身记在 `PLAN.md`，那里也不挂版本号。
+
+## 记录一致性
+
+- `PLAN.md`：产品方案（会改，改动也在 CHANGELOG 里提一句）
+- `KERNEL.md`：内核技术契约（**接口变了必须同步改**，否则视为文档 bug）
+- `CHANGELOG.md`：只增不改
+- `docs/reviews/`：外部审核原文（只读）+ `README.md` 索引（针对版本 / 问题编号 / 落地版本）
+  改内核前先读最近一份；新增能力时按索引末尾的「问题模式」自查
+
+## 备份策略
+
+| 层 | 内容 | 保存位置 | 坏盘风险 |
+|---|---|---|---|
+| 工作区 | 全部文件 | `D:\piwork\Cici` | 有 |
+| git 历史 | 每次提交 | `D:\piwork\Cici\.git` | 与源码同盘，一并丢 |
+| bundle 快照 | 全部分支 + tag，单文件可 clone | `/mnt/d/piwork/_backups/Cici` | 不同目录，仍同盘 |
+| 文档明文 | `*.md` + `docs/` 的 tar.gz | 同上 | 同上 |
+| **内核归档** | 只含 `cici/` + `tests/` + 契约文档，解包即可跑测试 | `/mnt/d/piwork/_backups/Cici/core` | 同上 |
+| **版本快照** | HEAD 的完整工作树（可直接浏览、直接跑测试），带 `SNAPSHOT.md` + sha256 清单 | `/mnt/d/piwork/_backups/Cici/snapshots` | 同上 |
+
+同盘的备份只防误删和改坏，不防坏盘。要真防，把 `CICI_BACKUP_DIR` 指到另一块盘、
+网络位置、或 `git remote add origin <远端>` + `git push --tags`（文档历史随仓库一起走）。
+
+每次发布（tag 后）跑 `scripts/backup.sh`；重构前、写新模块前手动跑一次。
+
+**内核单独归档**：`bash scripts/backup_core.sh`
+
+- 只导出 `cici/` + `tests/` + `KERNEL.md` / `TOOLS.md` / `CHANGELOG.md` / `VERSIONING.md`，用 `git archive` 取 `HEAD`
+- 落 `/mnt/d/piwork/_backups/Cici/core/Cici-core-v<版本>-<时间>.tar.gz`
+- **解包后自动跑一遍全量测试，不通过就删掉这份备份**（备份不能只是"有文件"）
+- 带 `.sha256`，保留最近 10 份
+- 内核有改动、或对外发一版之后跑一次
+
+**当前版本快照**：`bash scripts/snapshot.sh`
+- 用 `git archive HEAD` 导出**完整工作树**到一个独立目录：
+  `/mnt/d/piwork/_backups/Cici/snapshots/Cici-v<版本>-<时间>/`
+- 目录里带 `SNAPSHOT.md`（版本 / commit / 时间 / 跑法），**可直接 `cd` 进去跑测试**
+- 导出后自动跑一遍全量测试，不通过就删掉这份快照
+- 自动清理 `__pycache__`，并生成逐文件 sha256 清单（`<快照>.sha256`）
+- 不含 `.env` / 密钥（`.env` 从未入库）
+- 每个发版或阶段性里程碑跑一次

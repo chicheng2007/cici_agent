@@ -1,0 +1,15 @@
+[
+  {
+    "base": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+    "from": "qwen4-max",
+    "to": "glm-5.4",
+    "qwen4-max_accepts_A_history": {
+      "ok": true,
+      "reply": "ping"
+    },
+    "glm-5.4_accepts_A_history": {
+      "ok": true,
+      "reply": "ping"
+    }
+  }
+]
