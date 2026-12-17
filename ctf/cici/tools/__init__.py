@@ -13,6 +13,7 @@
     registry.py    Tool / Registry / BuildContext —— 组装机制
     shell.py       exec
     files.py       read_file / write_file / list_dir
+    py_session.py  py（常驻 Python 解释器，跨平台）
     pty_session.py session_start / send / recv / close（仅 POSIX）
     skills_tool.py list_skills / use_skill
     output.py      统一渲染（截断、hexdump、artifact 路径）
@@ -30,7 +31,7 @@ import re
 from pathlib import Path
 from typing import Any, Callable
 
-from . import files, shell
+from . import files, py_session, shell
 from .registry import BuildContext, Registry
 
 
@@ -92,6 +93,7 @@ def build(
     # ---- 常驻工具 ----
     shell.register(reg, ctx)
     files.register(reg, ctx)
+    py_session.register(reg, ctx)
 
     # ---- 可选工具 ----
     if pty:
@@ -116,6 +118,9 @@ def build(
         mgr = ctx.extras.get("pty_manager")
         if mgr is not None:
             mgr.close_all()
+        py = ctx.extras.get("py_session")
+        if py is not None:
+            py.close()
         hub = ctx.extras.get("mcp")
         if hub is not None:
             hub.close_all()

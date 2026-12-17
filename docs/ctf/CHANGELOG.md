@@ -2,6 +2,36 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本约定见 `VERSIONING.md`。
 
+## [0.11.0] - 2026-12-17
+
+**新增 `py` 工具：常驻 Python 解释器。** unittest 274 通过（262 → 274）。
+
+### 新增：`py`（跨调用保状态的 Python 会话）
+
+- `ctf/cici/tools/py_session.py`：子进程常驻解释器——变量 / import / 函数定义跨调用保留，
+  和终端里敲 `python` 一个体验。crypto 题跑 z3、pwn 题接 pwntools、数据分析迭代调试，
+  不用每次 `python -c` 重头来。
+- 协议：代码行写 stdin + 哨兵，驱动脚本 compile+exec 进持久命名空间，traceback 回
+  stdout + DONE 哨兵；超时 → kill → 下次调用自动重启并告知状态已清空。
+- 为什么子进程而不是进程内 `exec()`：死循环 / `os._exit` / 段错误直接打进 agent 本体杀不掉；
+  子进程可超时 kill、崩溃自动重启，状态丢得干净。威胁模型与 exec 一致（宿主权限、
+  workspace 为 cwd、不是沙箱）。
+- 跨平台：纯 pipes + 线程（Windows / POSIX 都能跑），补位 PTY 组在 Windows 的降级；
+  env 走 `clean_env` 白名单同 exec；`session_env`（如 CICI_FLAG）刻意不给——flag 只属 PTY 会话。
+- 接线：注册为基础工具（与 exec 同级，build 即有）；`dispatch.cleanup` 一并关闭会话。
+
+### 开发过程中修掉的三个实现 bug（都在本版本内完成，未单独发布）
+
+1. **哨兵拿 str 比 bytes**：读线程 `line.strip() == _DONE`——管道读出来是 bytes，
+   与 str 永假，DONE 永远不被认出，每次调用空转到超时。改为 `_DONE_B` bytes 比较。
+2. **读线程读完第一轮 DONE 就退出**：进程跨调用活着，但线程 `break` 退了，之后每轮
+   DONE 没人接。改为 DONE 只唤醒本次调用、线程常驻到 EOF。
+3. **驱动脚本丢了 `_buf.append(_line)`**：非哨兵行被静默丢弃，用户代码从未执行（输出恒空、
+   全 exit=0 的假成功）。补上 else 分支。
+
+教训：三个 bug 叠在一起的表现全是「超时 / 无输出」，单看日志完全分不出是哪层坏了；
+靠逐层缩短复现（驱动裸跑 → PySession 内部状态 → 哨兵字节比对）才定位。
+
 ## [0.10.0] - 2026-12-17
 
 **MCP 接线回归 + Windows 全绿 + 仓库结构重组。**
