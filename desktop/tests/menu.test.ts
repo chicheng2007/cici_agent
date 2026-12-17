@@ -21,7 +21,7 @@ vi.mock('../src/core/ipc', () => ({
   ],
   listRuns: vi.fn(async () => []),
   readTranscript: vi.fn(async () => ({ lines: [], nextBytes: 0, eof: true })),
-  defaultRoot: vi.fn(async () => 'D:/piwork/Cici'),
+  defaultRoot: vi.fn(async () => 'D:/piwork/agent'),
   sessionStart: vi.fn(),
   sessionSend: vi.fn(),
   sessionStop: vi.fn(),
@@ -44,7 +44,7 @@ import { renderBubbles } from '../src/views/bubbles'
 import { MOCK_RUNS } from '../src/core/ipc'
 
 const engine = 'cc' as const
-const root = 'D:/piwork/Cici'
+const root = 'D:/piwork/agent'
 
 function sidebar() {
   return renderSidebar({

@@ -1,10 +1,10 @@
 # 起 Vite dev server（后台），等它就绪，打印端口
 $ErrorActionPreference = 'Stop'
-Set-Location 'D:\piwork\Front-end'
+Set-Location 'D:\piwork\desktop'
 
 $p = Start-Process -FilePath 'npx.cmd' -ArgumentList 'vite','--port','5183','--strictPort' `
-  -PassThru -WindowStyle Hidden -RedirectStandardOutput 'D:\piwork\Front-end\vite-dev.log' `
-  -RedirectStandardError 'D:\piwork\Front-end\vite-dev.err.log'
+  -PassThru -WindowStyle Hidden -RedirectStandardOutput 'D:\piwork\desktop\vite-dev.log' `
+  -RedirectStandardError 'D:\piwork\desktop\vite-dev.err.log'
 
 for ($i = 0; $i -lt 30; $i++) {
   Start-Sleep -Milliseconds 500

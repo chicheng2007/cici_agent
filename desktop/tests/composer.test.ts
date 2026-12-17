@@ -19,7 +19,7 @@ vi.mock('../src/core/ipc', () => ({
   ],
   listRuns: vi.fn(async () => []),
   readTranscript: vi.fn(async () => ({ lines: [], nextBytes: 0, eof: true })),
-  defaultRoot: vi.fn(async () => 'D:/piwork/Cici'),
+  defaultRoot: vi.fn(async () => 'D:/piwork/agent'),
   sessionStart: vi.fn(async () => ({
     run: 'desktop-123', workspace: 'D:/piwork/workspace', model: 'deepseek-flash',
   })),
@@ -41,7 +41,7 @@ vi.mock('../src/mock-transcript', () => ({
 
 import { renderComposer } from '../src/views/composer'
 
-const config = { ciciRoot: 'D:/piwork/Cici', workdir: 'D:/piwork/workspace', apiKey: 'sk-test' }
+const config = { ciciRoot: 'D:/piwork/agent', workdir: 'D:/piwork/workspace', apiKey: 'sk-test' }
 
 beforeEach(() => {
   document.body.replaceChildren()

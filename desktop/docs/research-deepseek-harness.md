@@ -1,7 +1,7 @@
 # DeepSeek Harness 实现方案调研
 
 > 调研对象：`github.com/deepseek-ai/deepseek-harness`（29.2 万 star，TypeScript monorepo）
-> 目的：为 Cici 的交付型前端（`Front-end/`）找可借鉴的设计
+> 目的：为 Cici 的交付型前端（`desktop/`）找可借鉴的设计
 > 日期：2026-12-09
 
 ---

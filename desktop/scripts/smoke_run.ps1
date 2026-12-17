@@ -1,5 +1,5 @@
 $ErrorActionPreference = 'Stop'
-$exe = 'D:\piwork\Front-end\src-tauri\target\release\cici-desktop.exe'
+$exe = 'D:\piwork\desktop\src-tauri\target\release\cici-desktop.exe'
 if (-not (Test-Path $exe)) { Write-Output "MISSING $exe"; exit 1 }
 
 $p = Start-Process -FilePath $exe -PassThru

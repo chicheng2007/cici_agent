@@ -1,6 +1,6 @@
 # Restart Tauri dev safely: kill only cici-desktop and vite/tauri node processes.
 $ErrorActionPreference = 'Continue'
-Set-Location 'D:\piwork\Front-end'
+Set-Location 'D:\piwork\desktop'
 
 Write-Output '--- step 1: kill cici-desktop ---'
 Get-Process cici-desktop -ErrorAction SilentlyContinue | ForEach-Object {

@@ -1,6 +1,6 @@
 # One-shot static check for the desktop app: types, unit tests, rust tests.
 $ErrorActionPreference = 'Continue'
-Set-Location 'D:\piwork\Front-end'
+Set-Location 'D:\piwork\desktop'
 $failed = 0
 
 Write-Output '=== 1/3 tsc --noEmit ==='

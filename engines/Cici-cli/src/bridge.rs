@@ -1,4 +1,4 @@
-//! 桌面桥：与 Front-end/src-tauri/src/session.rs 对齐的 JSONL 协议。
+//! 桌面桥：与 desktop/src-tauri/src/session.rs 对齐的 JSONL 协议。
 //!
 //! 启动：`cici-engine bridge --workdir DIR --model M --tag T --task ""`
 //!   - cwd / `CICI_ROOT` = 引擎根；runs 写 `<root>/runs/<tag>/`

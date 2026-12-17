@@ -1,6 +1,6 @@
 # 把 cici 引擎打成单文件 exe（PyInstaller onefile）。
 $ErrorActionPreference = 'Stop'
-Set-Location 'D:\piwork\Cici'
+Set-Location 'D:\piwork\agent'
 
 if (Test-Path 'build') { Remove-Item -Recurse -Force 'build' }
 if (Test-Path 'dist') { Remove-Item -Recurse -Force 'dist' }

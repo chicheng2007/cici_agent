@@ -20,7 +20,7 @@ pub enum Mode {
     Run,
     Chat,
     Config,
-    /// 桌面端桥：stdin/stdout 每行一个 JSON（与 Front-end/src-tauri/src/session.rs 对齐）
+    /// 桌面端桥：stdin/stdout 每行一个 JSON（与 desktop/src-tauri/src/session.rs 对齐）
     Bridge,
 }
 
