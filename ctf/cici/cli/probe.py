@@ -18,7 +18,7 @@ from pathlib import Path
 from .runner import ROOT
 
 ENV_PATH = ROOT / ".env"
-OUT_DIR = ROOT / "profile"
+OUT_DIR = ROOT.parent / "tests" / "ctf" / "profile"
 
 PROVIDERS = {
     "deepseek": ("https://api.deepseek.com", "deepseek-flash"),
@@ -286,7 +286,7 @@ def run(providers: list[str] | None = None, out_dir: str | None = None) -> int:
     OUT_DIR.mkdir(exist_ok=True)
     out = OUT_DIR / "usage_matrix.json"
     out.write_text(json.dumps(results, ensure_ascii=False, indent=2), encoding="utf-8")
-    print(f"\n写出: {out.relative_to(ROOT)}")
+    print(f"\n写出: {out}")
 
     cross = probe_cross(targets)
     if cross:
@@ -298,7 +298,7 @@ def run(providers: list[str] | None = None, out_dir: str | None = None) -> int:
                 print(f"    {k}: ok={v.get('ok')} {str(v.get('http') or v.get('error') or '')[:90]}")
         (OUT_DIR / "cross_model.json").write_text(
             json.dumps(cross, ensure_ascii=False, indent=2), encoding="utf-8")
-        print(f"写出: {(OUT_DIR / 'cross_model.json').relative_to(ROOT)}")
+        print(f"写出: {OUT_DIR / 'cross_model.json'}")
 
     print("下一步：按 usage_paths 修 cici/core/llm.py 的 USAGE_FIELD_HINTS，并把结论写进 KERNEL.md §10.2")
     return 0

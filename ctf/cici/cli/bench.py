@@ -16,7 +16,7 @@ from pathlib import Path
 
 from . import config, runner
 
-BASELINE_DEFAULT = runner.ROOT / "profile" / "bench_baseline.json"
+BASELINE_DEFAULT = runner.ROOT.parent / "tests" / "ctf" / "profile" / "bench_baseline.json"
 
 #: 判定退化的阈值
 STEP_WARN = 0.5       # 步数增加 >50%

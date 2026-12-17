@@ -311,7 +311,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("bench", help="回归基准：固定题集对比基线")
     p.add_argument("root", nargs="?", default="challenges")
-    p.add_argument("--baseline", help="基线 JSON 路径（默认 profile/bench_baseline.json）")
+    p.add_argument("--baseline", help="基线 JSON 路径（默认 ../tests/ctf/profile/bench_baseline.json）")
     p.add_argument("--only", help="只跑这些题（逗号分隔）")
     p.add_argument("--model", action="append", help="只跑这些模型")
     p.add_argument("--repeats", type=int, default=None)
@@ -323,7 +323,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("probe", help="探测供应商 API（usage 字段 / tool_calls / 跨模型）")
     p.add_argument("providers", nargs="*",
                    help="可选：deepseek / bailian / glm / qwen / kimi / minimax")
-    p.add_argument("--out", default=None, help="产物目录，默认 profile/")
+    p.add_argument("--out", default=None, help="产物目录，默认 ../tests/ctf/profile/")
     p.set_defaults(func=cmd_probe)
 
     p = sub.add_parser("resume", help="断点续跑")

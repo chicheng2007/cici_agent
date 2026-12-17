@@ -31,12 +31,12 @@ def read_version() -> str:
 
 
 def changelog_versions() -> list[str]:
-    text = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+    text = (ROOT.parent / "docs" / "ctf" / "CHANGELOG.md").read_text(encoding="utf-8")
     return re.findall(r"^## \[([0-9][^\]]*)\]", text, re.M)
 
 
 def versioning_versions() -> list[str]:
-    text = (ROOT / "VERSIONING.md").read_text(encoding="utf-8")
+    text = (ROOT.parent / "docs" / "ctf" / "VERSIONING.md").read_text(encoding="utf-8")
     return re.findall(r"^\| `([0-9][^`]*)` \|", text, re.M)
 
 
