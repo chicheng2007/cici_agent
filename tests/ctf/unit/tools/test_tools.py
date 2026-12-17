@@ -1,5 +1,6 @@
 """工具层独立测试：不经 Kernel，直接调 dispatch。"""
 import os
+import sys
 import tempfile
 import time
 import unittest
@@ -75,7 +76,8 @@ class TestExec(ToolCase):
         self.assertNotIn(str(self.root), out)
 
     def test_binary_output_hexdumped(self):
-        out = self.ex("python3 -c \"import sys;sys.stdout.buffer.write(b'\\x00\\x01\\xffELF')\"")
+        # 用当前解释器，不假设 PATH 里有 python3（Windows 上那是 Store 存根）
+        out = self.ex(f'"{sys.executable}" -c "import sys;sys.stdout.buffer.write(b\'\\x00\\x01\\xffELF\')"')
         self.assertIn("二进制", out)
         self.assertIn("00000000", out)
         self.assertIn("|...ELF|", out)
@@ -375,7 +377,8 @@ class TestArtifactReachability(ToolCase):
     def test_inside_workspace_is_readable(self):
         self.ex("seq 1 200000")
         out = self.ex("seq 1 200000")
-        self.assertIn(".cici-artifacts/", out)
+        # 分隔符跟平台：Windows 反斜杠、POSIX 正杠
+        self.assertTrue(".cici-artifacts/" in out or ".cici-artifacts\\" in out, out[:200])
         name = out.split("全量见 ")[1].split("]")[0].strip()
         back = self.dispatch("read_file", {"path": name, "start_line": 1, "limit": 2})
         self.assertIn("exit=0", back)

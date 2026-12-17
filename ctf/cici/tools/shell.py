@@ -20,9 +20,14 @@ DEFAULT_TIMEOUT = 120
 MAX_TIMEOUT = 600
 
 
-def _shell_prefix(command: str) -> list[str]:
+def _shell_prefix(command: str) -> list[str] | str:
     if os.name == "nt":
-        return ["cmd", "/c", command]
+        # Windows 必须整条返回字符串：Popen 拿到 str 就原样交给 CreateProcess；
+        # 拿 list 会走 list2cmdline，把命令里的 `"` 逐个转义成 `\"`，
+        # 而 cmd 不认 `\"` 转义——引号会原样漏进子进程参数里。
+        # /s：不做 cmd 的引号剥除启发式，只剥最外层一对引号，中间原样透传——
+        # 命令以引号开头（"C:\带空格\prog.exe" ...）或含嵌套引号时都不会散架。
+        return f'cmd /s /c "{command}"'
     return ["/bin/sh", "-c", command]
 
 

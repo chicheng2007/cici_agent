@@ -5,8 +5,10 @@ import unittest
 from pathlib import Path
 
 from cici.tools import build
+from cici.tools.pty_session import HAS_PTY
 
 
+@unittest.skipUnless(HAS_PTY, "PTY 需要 POSIX（Linux/macOS/WSL）；Windows 上工具组降级为不可用")
 class TestPtySession(unittest.TestCase):
     def setUp(self):
         self.specs, self.dispatch = build(Path("."), pty=True)
@@ -58,8 +60,11 @@ class TestPtySession(unittest.TestCase):
         out = self.dispatch("session_send", {"sid": "s1", "hex": "zz"})
         self.assertIn("hex 解析失败", out)
 
+
+
+class TestPtyDisabledByDefault(unittest.TestCase):
     def test_pty_disabled_by_default(self):
-        """不开 pty 就没有会话工具。"""
+        """不开 pty 就没有会话工具（任何平台都成立）。"""
         specs, _ = build(Path("."))
         names = [s["function"]["name"] for s in specs]
         self.assertNotIn("session_start", names)

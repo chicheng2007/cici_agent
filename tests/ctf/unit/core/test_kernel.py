@@ -435,11 +435,13 @@ class TestResume(unittest.TestCase):
             r2 = k2.resume(path, instruction="B 题")
             self.assertEqual(r2.reason, "fatal")
             self.assertIn("instruction", r2.error or "")
+            k2.close()  # resume 自动建的 Recorder 要关掉：Windows 上句柄不关删不掉临时目录
 
             k3, events3 = make([answer("x")])
             r3 = k3.resume(path, instruction="B 题")
             self.assertEqual(r3.reason, "answer")
             self.assertTrue(any(e.kind == "resume_mismatch" for e in events3))
+            k3.close()
 
     def test_seq_stable_across_resume(self):
         """评审 #8：seq 跨续跑单调，step 是循环局部。"""
