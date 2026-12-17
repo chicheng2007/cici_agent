@@ -48,9 +48,6 @@ ctf/
 │   └── cli/                 9 个命令
 ├── challenges/              11 道示例题（misc1 – misc11，含 challenge.yaml）
 ├── skills/                  技能（markdown，agent 自己判断用不用）
-├── engine_entry.py          PyInstaller 入口
-├── cici-engine.spec         打包配置
-├── build_engine.ps1         一键打包（Windows）
 ├── .env.example             供应商 / 模型 / key 配置样本
 └── requirements.txt
 ```
@@ -75,18 +72,9 @@ ctf/
 
 ---
 
-## 打包成单文件 exe
-
-```powershell
-powershell -ExecutionPolicy Bypass -File build_engine.ps1     # → dist\cici-engine.exe
-```
-
-等价于 `pyinstaller --onefile --name cici-engine --add-data "skills;skills" --hidden-import yaml engine_entry.py`
-（见 `cici-engine.spec`）。
-
----
-
 ## 相关项目
 
 - `../core/` —— Python 内核（v1.7.1）完整版：源码 + 历史版本 + 补丁 + 文档
 - `../forensics-kit/` —— 取证版 Cici 的工程包（MCP 工具层 + 提示词层）
+- `../tests/` —— ctf 的测试工具（262 + 373 用例、fuzz、脚本、bench 基线）
+- `../docs/` —— 工程文档（KERNEL / TOOLS / CLI / CHANGELOG / 观察 / 报告 / 审核）
