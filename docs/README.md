@@ -11,6 +11,7 @@
 | `CHANGELOG.md` | 每版做了什么、为什么 |
 | `PLAN.md` | 计划 |
 | `REPORT.md` | 项目报告 |
+| `GAPS.md` | CTF agent 缺口清单（还缺什么、最划算的补法） |
 | `observations/` | 15 篇实跑观察（misc1–misc11） |
 | `observation-guides/` | 观察口径（challenge 设计 / 数据质量 / 代码卫生） |
 | `reports/` | 每轮报告 |
