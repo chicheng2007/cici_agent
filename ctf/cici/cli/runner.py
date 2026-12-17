@@ -15,6 +15,7 @@ from pathlib import Path
 
 from ..core import Budget, Kernel, OpenAILLM, Recorder, Task
 from ..drivers import make_check, make_escape, system_prompt, write_writeup
+from ..mcp import McpHub, McpServerConfig, load_config
 from ..skills import SkillBook, load_skills
 from ..tools import build
 from .hide import hide_paths, recover_stale_hides, unhide
@@ -181,6 +182,8 @@ class RunSpec:
     secret_files: list[str] = field(default_factory=list)
     force: bool = False
     quiet: bool = False
+    #: MCP server 配置列表（为空则不接 MCP）
+    mcp_servers: list[McpServerConfig] | None = None
 
 
 def run_once(spec: RunSpec, on_event=None) -> dict:
@@ -228,7 +231,8 @@ def run_once(spec: RunSpec, on_event=None) -> dict:
                             # flag 只进 PTY 子进程的环境：不污染 runner 的 os.environ，
                             # 模型读 /proc/<runner>/environ 就拿不到
                             session_env={"CICI_FLAG": spec.expect} if spec.expect else None,
-                            skills=skill_book if len(skill_book) else None)
+                            skills=skill_book if len(skill_book) else None,
+                            mcp=McpHub(spec.mcp_servers, cwd=ws) if spec.mcp_servers else None)
     llm = OpenAILLM(base_url=BASES[provider], api_key=key, model=spec.model, timeout=300)
     rec = Recorder(run_dir / "transcript.jsonl", model=spec.model)
 

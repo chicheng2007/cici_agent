@@ -21,6 +21,14 @@ from ..tools import build
 from . import bridge, chat, config, runner
 
 
+def _load_mcp(path: str | None) -> list:
+    """--mcp-config 指定路径则读它；否则找引擎根下的 mcp_servers.yaml。没有就返回空。"""
+    from ..mcp import load_config
+    if path:
+        return load_config(path)
+    return load_config(runner.ROOT / "mcp_servers.yaml")
+
+
 def _print_event(e) -> None:
     if e.kind == "assistant":
         content = (e.data.get("content") or "").replace("\n", " ")[:70]
@@ -73,6 +81,7 @@ def cmd_run(args) -> int:
                     escape_after=ch.escape_after,
                     pty=ch.pty, secret_files=ch.secret_files,
                     steps=ch.budget.steps, cost=ch.budget.cost, seconds=ch.budget.seconds,
+                    mcp_servers=_load_mcp(args.mcp_config),
                 ), on_event=None if args.quiet else _print_event)
             except runner.RunnerError as e:
                 print(f"  ! {e}")
@@ -265,6 +274,8 @@ def build_parser() -> argparse.ArgumentParser:
                    help="连续多少步命令相似判定停滞（0 = 关闭）")
     p.add_argument("--allow-loose", action="store_true", help="允许没有 expect 的宽松判据")
     p.add_argument("--quiet", action="store_true")
+    p.add_argument("--mcp-config", default=None,
+                   help="MCP 服务器配置文件（默认读 cici/mcp_servers.yaml，没有就跳过）")
     p.set_defaults(func=cmd_run)
 
     p = sub.add_parser("chat", help="交互式对话（模型答完等你下一句）")
