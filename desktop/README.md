@@ -12,7 +12,7 @@ Cici 的桌面窗口：本地运行，看两个引擎（Cici / Normal Cici）跑
 
 | 引擎 | 对应 | 数据 | 标题来源 |
 |---|---|---|---|
-| **cc** | `D:\piwork\agent`（CTF 版） | `runs/<tag>/summary.json` | `challenge` + 档位 |
+| **cc** | `D:\piwork\ctf`（CTF 版） | `runs/<tag>/summary.json` | `challenge` + 档位 |
 | **ncc** | Normal Cici（通用版，不在本仓库） | 同上 | `task` + 检查命令 |
 
 两个引擎共用同一套内核，所以 `transcript.jsonl` 格式完全一致 —— 只有 `summary.json`

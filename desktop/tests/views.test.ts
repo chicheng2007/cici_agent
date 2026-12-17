@@ -25,7 +25,7 @@ vi.mock('../src/core/ipc', () => ({
   ],
   listRuns: vi.fn(async () => []),
   readTranscript: vi.fn(async () => ({ lines: [], nextBytes: 0, eof: true })),
-  defaultRoot: vi.fn(async () => 'D:/piwork/agent'),
+  defaultRoot: vi.fn(async () => 'D:/piwork/ctf'),
   sessionStart: vi.fn(),
   sessionSend: vi.fn(),
   sessionStop: vi.fn(),
@@ -62,7 +62,7 @@ import { errMsg } from '../src/views/composer'
 import { MOCK_RUNS } from '../src/core/ipc'
 
 const engine = 'cc' as const
-const root = 'D:/piwork/agent'
+const root = 'D:/piwork/ctf'
 
 beforeEach(() => {
   document.body.replaceChildren()

@@ -40,7 +40,7 @@ python3 -m cici chat --workdir /tmp/work
 ## 目录
 
 ```
-agent/
+ctf/
 ├── cici/                    agent 本体（40 个 .py）
 │   ├── core/                内核：循环、预算、事件、记录、压缩、停滞、脱困、交互
 │   ├── tools/               工具：exec / read_file / write_file / list_dir / get_hint / PTY 会话

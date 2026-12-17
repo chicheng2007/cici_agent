@@ -27,7 +27,7 @@ impl Engine {
     /// 引擎默认根目录。用户可在界面上覆盖。
     pub fn default_root(self) -> &'static str {
         match self {
-            Engine::Cc => "D:/piwork/agent",
+            Engine::Cc => "D:/piwork/ctf",
             Engine::Ncc => "D:/piwork/Normal Cici",
         }
     }

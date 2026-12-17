@@ -1,0 +1,52 @@
+{
+  "_comment": "把 /abs/path 替换成 forensics-kit 的实际绝对路径。给不同子 agent 配不同 MCP 实例，就是 profile 隔离的落地方式。",
+  "mcpServers": {
+    "forensics-disk": {
+      "command": "python3",
+      "args": ["/abs/path/forensics-kit/tools/forensics_mcp.py"],
+      "env": {
+        "FP_PROFILE": "disk",
+        "FP_E01_DIR": "/abs/path/forensics-kit/data/evidence",
+        "FP_TMP": "/abs/path/forensics-kit/data/tmp",
+        "FP_MAX_OUT": "20000",
+        "FP_TIMEOUT": "180"
+      }
+    },
+    "forensics-memory": {
+      "command": "python3",
+      "args": ["/abs/path/forensics-kit/tools/forensics_mcp.py"],
+      "env": {
+        "FP_PROFILE": "memory",
+        "FP_E01_DIR": "/abs/path/forensics-kit/data/evidence",
+        "FP_TMP": "/abs/path/forensics-kit/data/tmp"
+      }
+    },
+    "forensics-network": {
+      "command": "python3",
+      "args": ["/abs/path/forensics-kit/tools/forensics_mcp.py"],
+      "env": {
+        "FP_PROFILE": "network",
+        "FP_E01_DIR": "/abs/path/forensics-kit/data/evidence",
+        "FP_TMP": "/abs/path/forensics-kit/data/tmp"
+      }
+    },
+    "forensics-mobile": {
+      "command": "python3",
+      "args": ["/abs/path/forensics-kit/tools/forensics_mcp.py"],
+      "env": {
+        "FP_PROFILE": "mobile",
+        "FP_E01_DIR": "/abs/path/forensics-kit/data/evidence",
+        "FP_TMP": "/abs/path/forensics-kit/data/tmp"
+      }
+    },
+    "forensics-misc": {
+      "command": "python3",
+      "args": ["/abs/path/forensics-kit/tools/forensics_mcp.py"],
+      "env": {
+        "FP_PROFILE": "misc,archive",
+        "FP_E01_DIR": "/abs/path/forensics-kit/data/evidence",
+        "FP_TMP": "/abs/path/forensics-kit/data/tmp"
+      }
+    }
+  }
+}

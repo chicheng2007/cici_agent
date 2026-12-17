@@ -1,0 +1,8 @@
+data/evidence/*
+!data/evidence/.gitkeep
+data/tmp/*
+!data/tmp/.gitkeep
+logs/*
+data/rockyou.txt
+__pycache__/
+*.pyc

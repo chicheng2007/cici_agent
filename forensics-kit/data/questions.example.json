@@ -1,0 +1,23 @@
+[
+  {
+    "qid": "Q001",
+    "type": "multi",
+    "max_options": 4,
+    "format": "",
+    "note": "示例元数据：把历年真题的题号/题型/格式要求整理成这个结构，供校验器做精确格式检查"
+  },
+  {
+    "qid": "Q002",
+    "type": "fill",
+    "max_options": 1,
+    "format": "hash_md5",
+    "note": "format 取值建议: hash_md5 / hash_sha1 / hash_sha256 / time / ip / email / domain / url"
+  },
+  {
+    "qid": "Q003",
+    "type": "fill",
+    "max_options": 1,
+    "format": "time",
+    "note": "time 统一校验为 YYYY-MM-DD HH:MM:SS"
+  }
+]
