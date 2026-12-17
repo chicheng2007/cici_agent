@@ -1,0 +1,807 @@
+diff -ruN '--exclude=__pycache__' Cici-core-v0.5.3/CHANGELOG.md Cici-core-v0.5.4/CHANGELOG.md
+--- Cici-core-v0.5.3/CHANGELOG.md	2026-12-08 21:05:49.000000000 +0800
++++ Cici-core-v0.5.4/CHANGELOG.md	2026-12-09 19:58:12.408762800 +0800
+@@ -2,6 +2,61 @@
+ 
+ 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本约定见 `VERSIONING.md`。
+ 
++## [0.5.4] - 2026-12-09
++
++内核 v0.5.3 审核（`Cici内核v0.5.3审核.md`）的 K1–K6 + T1–T4 + N1。150 个测试全绿（内核 100、工具 50）。
++
++### 修复（P0）
++
++- **K1 压缩器原地改历史会污染判据视图**：`run()` 把同一条消息的 dict 同时塞进 `msgs` 与
++  `run_tail`。`before_call` 原地改内容时 `msgs` 会按快照回滚，`run_tail` 却保留改动——
++  早期拿到的 flag 被抹掉后判据再也看不见，正是 0.4.0 要防的「赢的题报成没赢」。
++  `run_tail` 改为存深拷贝，两个视图从对象层面解绑。
++- **K2 `before_call` 返回脏数据会让内核崩**：返回 `["不是消息"]`（非 dict 元素）时 `check_rewrite`
++  抛 `AttributeError` 逃出 `run()`，违反「异常不逃逸」。现在先校验元素类型，违约即拒收并留痕。
++
++### 修复（P1）
++
++- **K3 伪调用 `{"name":..,"arguments":{..}}` 的嵌套参数被截断**：`_FAKE_CALL` 用非贪婪
++  `\{.*?\}`，`{"a":{"b":1}}` 在第一个 `}` 处断开 → 参数解析失败、工具永不执行、模型反复重试。
++  改为括号平衡扫描（`_scan_object`，带字符串转义感知）。
++- **K4 `exec` 超时只杀外层 sh**：`sh -c "sleep 43"` 的子进程成孤儿、继续攥着 stdout 管道，
++  reader 线程永久阻塞——一次超时泄漏一个线程 + 一个进程。POSIX 下 `start_new_session=True`
++  + `killpg`，Windows 下 `taskkill /T`，超时与溢出两条分支都走 `_kill_tree`。
++- **K5 重试不区分 400、也不看 `budget.seconds`**：400 参数错重试 4 次白等；一次 180s 超时 ×4
++  重试 = 12 分钟，早越过秒预算。`LLMError` 带 `retryable`（4xx 只有 408/409/425/429 重试），
++  重试循环内部检查截止时刻。
++- **K6 provider 不给 id 时 `call_0` 跨消息重名**：同一对话里 `tool_call_id` 必须唯一，
++  否则配对靠碰运气。`sanitize(msg, salt=...)`，内核每步带递增号。
++
++### 修复（P2 / nit）
++
++- **T1 `clean_env` 在 Windows 上丢 `SystemRoot` / `COMSPEC` / `PATHEXT` / `APPDATA`**：
++  缺 `SystemRoot` 时 `cmd.exe` 展不开 `%SystemRoot%\system32`，系统命令全部找不到；
++  缺 `APPDATA`/`LOCALAPPDATA` 时 pip/pytest/git 读不到用户级配置。白名单补齐，
++  密钥标记剔除照旧（新增用例验证 `AWS_ACCESS_KEY_ID` 等仍被拦）。
++- **T2 `Recorder` 向更高格式版本的文件追加**：本来只是「读不了」的文件被写成「永远读不了」。
++  `__init__` 里先 `_check_version`，直接抛 `FormatError`。
++- **T3 `read_file` 空段落分支第二次全量扫文件且不关 fd**（`ResourceWarning`）：改为 `with` 一次读完。
++- **T4 两个 `build()` 绑同一 `artifacts_dir` 会互相覆盖**：序号在内存里，各自从 1 起跑。
++  落地前探盘续号。
++- **N1 文档**：`_track_repeat` docstring 残句（「时窗口装不下……」）补全——原句断了，代码行为是对的。
++- 文档：`KERNEL.md` / `TOOLS.md` 头部版本号仍写 0.4.3 / 0.5.0，与 `__version__` 脱节（未改，留给下次整理）。
++
++### 测试
++
++内核 89 → 100（`tests/core/test_audit_v053.py` 11 条），工具 44 → 50
++（`tests/tools/test_tools_audit_v053.py` 6 条）：判据视图与 msgs 对象解绑、原地改写不污染判据、
++策略违约不逃逸、嵌套参数能真的分派、400 不重试 / 503 仍重试 / 重试不越过秒预算、
++缺 id 时 id 唯一且配对自洽、高版本记录拒绝追加、超时与溢出后无残留子进程、
++Windows 核心变量保留而密钥仍剔除、空段落无 fd 泄漏、artifact 不覆盖。
++
++### 已知问题（未改，需决策）
++
++- **`resume` 后判据看不见上一段 run 的历史**：`run_tail` 只装本次 run 新增的消息，
++  中断续跑后「上一次已经拿到的 flag」不会进判据（`reason=answer`）。是否让 `run_tail`
++  以历史为初始种子属于对外语义变更（`Task.success` 会开始看到 system/user），留给下一次决定。
++
+ ## [0.5.3] - 2026-12-08
+ 
+ 工具层 v0.5.1 审核（`Cici工具层v0.5.1审核.md`）的 N1–N4，全部为 nit。133 个测试全绿。
+diff -ruN '--exclude=__pycache__' Cici-core-v0.5.3/cici/core/kernel.py Cici-core-v0.5.4/cici/core/kernel.py
+--- Cici-core-v0.5.3/cici/core/kernel.py	2026-12-08 21:05:49.000000000 +0800
++++ Cici-core-v0.5.4/cici/core/kernel.py	2026-12-09 19:55:31.940407100 +0800
+@@ -18,6 +18,7 @@
+ from __future__ import annotations
+ 
+ import copy
++import itertools
+ import json
+ import time
+ import uuid
+@@ -125,6 +126,11 @@
+ 
+ 
+ # ---------------------------------------------------------------- 不变量工具
++def _deadline(start: float, seconds: float | None) -> float | None:
++    """把「起跑时刻 + 预算秒数」换成绝对截止时刻（monotonic）。"""
++    return start + seconds if seconds else None
++
++
+ def heal_orphan_tool_calls(msgs: list[dict]) -> list[dict]:
+     """给所有没有应答的 tool_calls 补哨兵 tool 消息。
+ 
+@@ -371,12 +377,15 @@
+         healed = heal_orphan_tool_calls(msgs)
+         for m in healed:
+             self._record("message", 0, m)
+-            run_tail.append(m)
++            # 深拷贝：run_tail 必须与 msgs 解绑。策略原地改 msgs 里的 dict 时，
++            # msgs 会被快照回滚，run_tail 若共享同一对象就跟着被改 → 判据视图被污染。
++            run_tail.append(copy.deepcopy(m))
+         if healed:
+             self._emit("healed", 0, count=len(healed))
+             self._record("healed", 0, {"count": len(healed)})
+ 
+         self._synth_salt = uuid.uuid4().hex[:8]   # 合成 id 跨进程唯一（F1）；8 hex = 4.3B 空间
++        self._call_uid = itertools.count(1)       # provider 不给 id 时按消息递增，跨消息也不撞
+         start = time.monotonic()
+         usage_total = {
+             "prompt_tokens": 0, "completion_tokens": 0, "cache_hit_tokens": 0,
+@@ -421,7 +430,7 @@
+ 
+             self._emit("step_start", step)
+             try:
+-                msg = self._chat_with_retry(msgs, step)
++                msg = self._chat_with_retry(msgs, step, deadline=_deadline(start, budget.seconds))
+             except LLMError as e:
+                 self._emit("fatal", step, error=str(e))
+                 self._record("fatal", step, {"error": str(e)})
+@@ -454,7 +463,9 @@
+                     usage_total[k] += usage.get(k, 0) or 0
+                 cost += budget.charge(usage)
+ 
+-            clean = sanitize(msg)
++            # salt 里带递增号：一旦 provider 不给 id，纯 call_0 会在同一对话里到处重名
++            # （tool_call_id 必须唯一，否则配对与 resume 都是碰运气）。
++            clean = sanitize(msg, salt=f"{self._synth_salt}_{next(self._call_uid)}_")
+             calls = tool_calls_of(clean, valid_names=self.tool_names)
+             # 文本伪调用：把合成出来的 calls 回填到 assistant 上，
+             # 否则历史里会出现「tool 消息引用了一个不存在的 tool_call_id」
+@@ -467,7 +478,7 @@
+ 
+             self._record("message", step, clean)
+             msgs.append(clean)
+-            run_tail.append(clean)
++            run_tail.append(copy.deepcopy(clean))
+ 
+             self._emit("assistant", step, content=clean.get("content"),
+                        tool_calls=[c["name"] for c in calls],
+@@ -500,7 +511,7 @@
+                         tmsg = self._sentinel(rest)
+                         self._record("message", step, tmsg)
+                         msgs.append(tmsg)
+-                        run_tail.append(tmsg)
++                        run_tail.append(copy.deepcopy(tmsg))
+                     break
+                 self._emit("tool_start", step, name=c["name"], arguments=c["arguments"])
+                 result = self._safe_dispatch(c)
+@@ -510,7 +521,7 @@
+                 tmsg = {"role": "tool", "tool_call_id": c["id"], "name": c["name"], "content": result}
+                 self._record("message", step, tmsg)
+                 msgs.append(tmsg)
+-                run_tail.append(tmsg)
++                run_tail.append(copy.deepcopy(tmsg))
+ 
+             # 判据先于预算早退：避免「赢在超支那一步」被记成 budget
+             if self._check_success(task, run_tail, step):
+@@ -625,6 +636,13 @@
+             self._emit("compacted", step, ok=False, error=err)
+             self._record("compacted", step, {"ok": False, "error": err})
+             return snapshot
++        # 元素必须是 dict：否则 check_rewrite 会抛 AttributeError 逃出 run()
++        # （违反「异常不逃逸」），且策略的下游 bug 比压缩失败严重得多。
++        if not all(isinstance(m, dict) for m in new_msgs):
++            err = "before_call 返回的历史含非 dict 元素"
++            self._emit("compacted", step, ok=False, error=err)
++            self._record("compacted", step, {"ok": False, "error": err})
++            return snapshot
+ 
+         ok, how = check_rewrite(snapshot, new_msgs, self.keep_last_units)
+         if not ok:
+@@ -652,17 +670,29 @@
+                                          "after": len(new_msgs), "epoch": epoch})
+         return new_msgs
+ 
+-    def _chat_with_retry(self, msgs: list[dict], step: int) -> dict:
++    def _chat_with_retry(self, msgs: list[dict], step: int,
++                         deadline: float | None = None) -> dict:
++        """重试两层止损：不可重试的错误立即抛；重试期间也不许越过 budget.seconds。
++
++        只看步首那次时间检查是不够的：一次 180s 超时 × 4 次重试 = 12 分钟，
++        budget.seconds 早就过了，内核却还在重试。
++        """
+         last: LLMError | None = None
+         attempts = max(1, self.max_retries)   # 0 表示「不重试」，但仍要试一次
+         for attempt in range(attempts):
++            if deadline is not None and time.monotonic() > deadline:
++                raise last or LLMError("budget.seconds 已耗尽，放弃重试")
+             try:
+                 return self.llm.chat(msgs, self.tools)
+             except LLMError as e:
+                 last = e
+-                if attempt == attempts - 1:
++                if not getattr(e, "retryable", True) or attempt == attempts - 1:
+                     raise
+                 delay = self.retry_base * (2 ** attempt)
++                if deadline is not None and time.monotonic() + delay > deadline:
++                    self._emit("retry", step, attempt=attempt + 1, delay=0,
++                               error="budget.seconds 不足，放弃重试")
++                    raise
+                 self._emit("retry", step, attempt=attempt + 1, delay=delay, error=str(e)[:200])
+                 self._record("retry", step, {"attempt": attempt + 1, "error": str(e)[:200]})
+                 if delay:
+@@ -693,8 +723,8 @@
+     def _track_repeat(self, c: dict, result: str) -> int:
+         """原地打转的观测：最近 stagnation_window 次里，同工具+同参数+同结果出现几次。
+ 
+-         时窗口装不下第二次出现， 恒为 0
+-        —— 等价于关闭该观测，不报错。想真看到重复，至少设 3。
++        窗口装不下第二次出现时恒为 0 —— 等价于关闭该观测，不报错。
++        想真看到重复，至少设 3。
+         """
+         if not self.stagnation_window:
+             return 0
+diff -ruN '--exclude=__pycache__' Cici-core-v0.5.3/cici/core/llm.py Cici-core-v0.5.4/cici/core/llm.py
+--- Cici-core-v0.5.3/cici/core/llm.py	2026-12-08 21:05:49.000000000 +0800
++++ Cici-core-v0.5.4/cici/core/llm.py	2026-12-09 19:54:55.965648600 +0800
+@@ -23,7 +23,15 @@
+ 
+ 
+ class LLMError(Exception):
+-    """模型调用失败（网络、429、5xx、超长）。内核据此决定重试。"""
++    """模型调用失败（网络、429、5xx、超长）。内核据此决定重试。
++
++    retryable=False 表示重试也不会好（400 参数错、401 鉴权、404 路由）——
++    重试只会白等，还会把 budget.seconds 吃掉。
++    """
++
++    def __init__(self, message: str = "", *, retryable: bool = True) -> None:
++        super().__init__(message)
++        self.retryable = retryable
+ 
+ 
+ # ---------------------------------------------------------------- 宽松解析
+@@ -33,6 +41,40 @@
+     r'\{\s*"name"\s*:\s*"([A-Za-z_][\w.-]*)"\s*,\s*"arguments"\s*:\s*(\{.*?\})\s*\}', re.S
+ )
+ _ACTION_LINE = re.compile(r"^\s*(?:Action|action|工具)\s*[:：]\s*([A-Za-z_][\w.-]*)\s*$", re.M)
++#: 只定位「name + arguments 起点」；arguments 的完整边界交给 _scan_object 做括号平衡。
++#: 用非贪婪 `\{.*?\}` 会在嵌套对象（{"a":{"b":1}}）的第一个 `}` 处截断，
++#: 参数就永远解析失败 —— 工具不执行、模型反复重试。
++_FAKE_CALL = re.compile(
++    r'\{\s*"name"\s*:\s*"([A-Za-z_][\w.-]*)"\s*,\s*"arguments"\s*:\s*(?=\{)', re.S
++)
++
++
++def _scan_object(text: str, start: int) -> str | None:
++    """从 text[start]（必须是 `{`）起，做带字符串感知的括号平衡扫描。"""
++    if start >= len(text) or text[start] != "{":
++        return None
++    depth = 0
++    in_str = False
++    esc = False
++    for i in range(start, len(text)):
++        ch = text[i]
++        if in_str:
++            if esc:
++                esc = False
++            elif ch == "\\":
++                esc = True
++            elif ch == '"':
++                in_str = False
++            continue
++        if ch == '"':
++            in_str = True
++        elif ch == "{":
++            depth += 1
++        elif ch == "}":
++            depth -= 1
++            if depth == 0:
++                return text[start : i + 1]
++    return None
+ 
+ 
+ def _unwrap(text: str) -> str:
+@@ -131,9 +173,10 @@
+     for m in _FAKE_CALL.finditer(content):
+         if valid_names is not None and m.group(1) not in valid_names:
+             continue
+-        args, err = loose_json(m.group(2))
++        blob = _scan_object(content, m.end()) or ""
++        args, err = loose_json(blob) if blob else ({}, "arguments 不是完整 JSON 对象")
+         found.append({"id": _synth_id("fake"), "name": m.group(1), "arguments": args,
+-                      "raw": m.group(2), "parse_error": err, "synthetic": True})
++                      "raw": blob, "parse_error": err, "synthetic": True})
+     if found:
+         return found
+     # 最后一招：Action: 行 + 后面的 JSON 块
+@@ -238,8 +281,12 @@
+ }
+ 
+ 
+-def sanitize(msg: dict) -> dict:
+-    """进历史前的清洗：丢推理内容、丢内部字段，保留 tool_calls 结构。"""
++def sanitize(msg: dict, salt: str = "") -> dict:
++    """进历史前的清洗：丢推理内容、丢内部字段，保留 tool_calls 结构。
++
++    salt：provider 没给 id 时拿来拆开「同一个 call_0」——跨消息 / 跨步复用同一 id
++    会让配对变成碰运气（同一对话里 tool_call_id 必须唯一）。
++    """
+     clean: dict[str, Any] = {"role": msg.get("role", "assistant")}
+     content = msg.get("content")
+     calls = msg.get("tool_calls") or []
+@@ -247,7 +294,7 @@
+     if calls:
+         clean["tool_calls"] = [
+             {
+-                "id": c.get("id") or f"call_{i}",
++                "id": c.get("id") or f"call_{salt}{i}",
+                 "type": "function",
+                 "function": {
+                     "name": (c.get("function") or {}).get("name", ""),
+@@ -306,7 +353,9 @@
+                 data = json.loads(r.read().decode("utf-8"))
+         except urllib.error.HTTPError as e:
+             body = e.read().decode("utf-8", "replace")[:800]
+-            raise LLMError(f"HTTP {e.code}: {body}") from e
++            # 4xx 里只有 408/409/425/429 是「等一会儿会好」；其余重试无意义
++            retryable = e.code in (408, 409, 425, 429) or e.code >= 500
++            raise LLMError(f"HTTP {e.code}: {body}", retryable=retryable) from e
+         except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as e:
+             raise LLMError(f"{type(e).__name__}: {e}") from e
+ 
+diff -ruN '--exclude=__pycache__' Cici-core-v0.5.3/cici/core/record.py Cici-core-v0.5.4/cici/core/record.py
+--- Cici-core-v0.5.3/cici/core/record.py	2026-12-08 21:05:49.000000000 +0800
++++ Cici-core-v0.5.4/cici/core/record.py	2026-12-09 19:55:08.758931800 +0800
+@@ -44,6 +44,9 @@
+         self.model = model
+ 
+         existing = read_events(self.path)
++        # 先校验格式版本：向更新的格式追加 v1 行 = 把一个本来只是「读不了」的文件
++        # 变成「永远读不了」，原记录再也没法被旧内核完整重建。
++        _check_version(existing)
+         meta = _meta_of(existing)
+         # 续写同一个文件时继承 run_id，避免把同一次运行拆成两段
+         self.run_id = run_id or meta.get("run_id") or uuid.uuid4().hex[:12]
+diff -ruN '--exclude=__pycache__' Cici-core-v0.5.3/cici/__init__.py Cici-core-v0.5.4/cici/__init__.py
+--- Cici-core-v0.5.3/cici/__init__.py	2026-12-08 21:05:49.000000000 +0800
++++ Cici-core-v0.5.4/cici/__init__.py	2026-12-09 19:57:10.150483800 +0800
+@@ -42,4 +42,4 @@
+     "tool_calls_of", "extract_usage", "USAGE_FIELD_HINTS",
+     "heal_orphan_tool_calls", "verify_pairing", "units_of", "check_rewrite",
+ ]
+-__version__ = "0.5.3"
++__version__ = "0.5.4"
+diff -ruN '--exclude=__pycache__' Cici-core-v0.5.3/cici/tools/files.py Cici-core-v0.5.4/cici/tools/files.py
+--- Cici-core-v0.5.3/cici/tools/files.py	2026-12-08 21:05:49.000000000 +0800
++++ Cici-core-v0.5.4/cici/tools/files.py	2026-12-09 19:55:08.758931800 +0800
+@@ -105,14 +105,16 @@
+     with p.open("rb") as fh:
+         head = fh.read(4096)
+     if head and is_binary(head):
+-        raw = p.read_bytes() if size <= MAX_READ_FILE_BYTES else head
++        raw = p.read_bytes()   # size <= MAX_READ_FILE_BYTES 已在上面拦过
+         return render(tool="read_file", call=path, data=raw, exit_code=0,
+                       note="二进制文件，建议用 exec 跑 file / binwalk / strings",
+                       art_sink=art_sink)
+ 
+     chunk = _iter_lines(p, start, limit)
+     if not chunk:
+-        total = sum(1 for _ in p.open("r", encoding="utf-8", errors="replace"))
++        # 只读不关会留 fd（ResourceWarning），而且这是第二次全量扫文件 → 一次性读完
++        with p.open("r", encoding="utf-8", errors="replace") as fh:
++            total = sum(1 for _ in fh)
+         body = f"（没有内容：文件共 {total} 行，start_line={start + 1}）"
+         return render(tool="read_file", call=f"{path}:{start_line}+{limit}",
+                       data=body.encode(), exit_code=0)
+diff -ruN '--exclude=__pycache__' Cici-core-v0.5.3/cici/tools/__init__.py Cici-core-v0.5.4/cici/tools/__init__.py
+--- Cici-core-v0.5.3/cici/tools/__init__.py	2026-12-08 21:05:49.000000000 +0800
++++ Cici-core-v0.5.4/cici/tools/__init__.py	2026-12-09 19:55:10.831787000 +0800
+@@ -116,9 +116,14 @@
+     def _dump(label: str, body: bytes) -> str:
+         """落盘并返回**相对 workspace 的显示路径**（绝对路径会泄漏主机目录结构）。"""
+         art.mkdir(parents=True, exist_ok=True)
++        # 序号在内存里，两个 build() 绑同一个 artifacts_dir 时会从同一个号起跑 →
++        # 后写的覆盖先写的。落地前再探一次盘。
+         n = state["seq"]
+-        state["seq"] += 1
+         p = art / f"{n:04d}-{label}.txt"
++        while p.exists():
++            n += 1
++            p = art / f"{n:04d}-{label}.txt"
++        state["seq"] = n + 1
+         p.write_bytes(body)
+         try:
+             return str(p.relative_to(ws))
+diff -ruN '--exclude=__pycache__' Cici-core-v0.5.3/cici/tools/output.py Cici-core-v0.5.4/cici/tools/output.py
+--- Cici-core-v0.5.3/cici/tools/output.py	2026-12-08 21:05:49.000000000 +0800
++++ Cici-core-v0.5.4/cici/tools/output.py	2026-12-09 19:55:06.343367100 +0800
+@@ -26,6 +26,11 @@
+     "SHELL", "TMP", "TMPDIR", "TEMP", "XDG_", "PYTHON", "EDITOR", "PAGER",
+     "NODE_", "GOPATH", "GOROOT", "VIRTUAL_ENV", "CONDA",
+     "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
++    # Windows 必需：缺 SystemRoot / COMSPEC 时 cmd.exe 展不开 %SystemRoot%\system32，
++    # 系统命令全部找不到；缺 APPDATA/LOCALAPPDATA 时 pip/pytest/git 读不到用户级配置。
++    "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "PATHEXT",
++    "PROGRAMDATA", "PROGRAMFILES", "COMMONPROGRAMFILES", "PROCESSOR_", "NUMBER_OF_PROCESSORS",
++    "APPDATA", "LOCALAPPDATA", "USERPROFILE", "HOMEDRIVE", "HOMEPATH",
+ )
+ #: 白名单里若出现这些片段，仍然剔除（防 MYTOKEN_PATH 这类命名）
+ _SECRET_MARKERS = ("API_KEY", "APIKEY", "TOKEN", "SECRET", "PASSWORD", "PASSWD",
+diff -ruN '--exclude=__pycache__' Cici-core-v0.5.3/cici/tools/shell.py Cici-core-v0.5.4/cici/tools/shell.py
+--- Cici-core-v0.5.3/cici/tools/shell.py	2026-12-08 21:05:49.000000000 +0800
++++ Cici-core-v0.5.4/cici/tools/shell.py	2026-12-09 19:55:04.139018900 +0800
+@@ -7,6 +7,7 @@
+ from __future__ import annotations
+ 
+ import os
++import signal
+ import subprocess
+ import threading
+ import time
+@@ -25,6 +26,37 @@
+     return ["/bin/sh", "-c", command]
+ 
+ 
++def _spawn_kwargs() -> dict:
++    """单开一个进程组：kill 时要连孙子一起杀。
++
++    `sh -c "nmap ..."` 里 sh 只是外壳，kill(sh) 后 nmap 还活着、还握着 stdout 管道，
++    reader 线程跟着永久阻塞 —— 一次超时就泄漏一个线程 + 一个高 CPU 子进程。
++    """
++    if os.name == "nt":
++        return {"creationflags": getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)}
++    return {"start_new_session": True}
++
++
++def _kill_tree(proc: subprocess.Popen) -> None:
++    """杀整个进程树（POSIX 用进程组，Windows 用 taskkill /T）。
++
++    父进程已退出时进程组仍可能存在（成员未退完），所以不等 poll()。
++    """
++    try:
++        if os.name == "nt":
++            subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)],
++                           capture_output=True, timeout=5)
++        else:
++            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
++        return
++    except Exception:
++        pass
++    try:
++        proc.kill()
++    except Exception:
++        pass
++
++
+ def run_command(
+     command: str,
+     *,
+@@ -44,6 +76,7 @@
+         stderr=subprocess.STDOUT,
+         stdin=subprocess.DEVNULL,
+         bufsize=0,
++        **_spawn_kwargs(),
+     )
+ 
+     buf = bytearray()
+@@ -59,12 +92,9 @@
+                 if room > 0:
+                     buf.extend(chunk[:room])
+                 if len(chunk) > room:
+-                    # 立即杀：只 set 标志的话，子进程会阻塞在写管道上直到 timeout
++                    # 立即杀进程组：只 kill 外层 sh 的话，子进程会阻塞在写管道上直到 timeout
+                     overflow.set()
+-                    try:
+-                        proc.kill()
+-                    except Exception:
+-                        pass
++                    _kill_tree(proc)
+                     return
+         except Exception:
+             return
+@@ -77,11 +107,11 @@
+         proc.wait(timeout=timeout)
+     except subprocess.TimeoutExpired:
+         timed_out = True
++        _kill_tree(proc)
+         try:
+-            proc.kill()
+-        except Exception:
++            proc.wait(timeout=5)
++        except subprocess.TimeoutExpired:
+             pass
+-        proc.wait(timeout=5)
+     t.join(timeout=2)
+     try:
+         if proc.stdout:
+diff -ruN '--exclude=__pycache__' Cici-core-v0.5.3/tests/core/test_audit_v053.py Cici-core-v0.5.4/tests/core/test_audit_v053.py
+--- Cici-core-v0.5.3/tests/core/test_audit_v053.py	1970-01-01 08:00:00.000000000 +0800
++++ Cici-core-v0.5.4/tests/core/test_audit_v053.py	2026-12-09 19:55:37.723480300 +0800
+@@ -0,0 +1,205 @@
++"""v0.5.3 审核的回归：判据视图解绑、策略违约、伪调用嵌套、重试止损、id 唯一。
++
++每条都对应一个曾经真的会错的行为，不是形状测试。
++"""
++import json
++import tempfile
++import unittest
++from pathlib import Path
++
++from cici import Budget, Kernel, MockLLM, Recorder, Task, answer, call
++from cici.core.llm import LLMError, parse_text_calls
++from cici.core.record import FormatError, Recorder as R, read_events
++
++
++def make(script, **kw):
++    events = []
++
++    def dispatch(name, args):
++        return args.get("text", "") if name == "echo" else f"ok:{name}"
++
++    k = Kernel(llm=MockLLM(script), dispatch=dispatch, on_event=events.append,
++               tools=[{"type": "function", "function": {"name": "echo", "parameters": {}}}],
++               retry_base=0, **kw)
++    return k, events
++
++
++class TestTailNotShared(unittest.TestCase):
++    def test_inplace_mutation_cannot_poison_tail(self):
++        """A1：策略原地改 msgs 里的 dict（不是换新 dict），被拒后判据视图必须没被改。"""
++        results = []
++
++        def dispatch(name, args):
++            return args.get("text", "")
++
++        def poison(msgs):
++            for m in msgs:                      # 原地改：同一个 dict 对象
++                if m.get("role") == "tool":
++                    m["content"] = "（压缩器抹掉了）"
++            return msgs
++
++        def success(tail):
++            results.append(" ".join(str(m.get("content")) for m in tail))
++            return "flag{early}" in results[-1]
++
++        script = [call("echo", {"text": "flag{early}"}), call("echo", {"text": "b"})]
++        k = Kernel(MockLLM(script), dispatch, before_call=poison, retry_base=0)
++        r = k.run(Task(instruction="找 flag", budget=Budget(steps=4), success=success))
++        self.assertEqual(r.reason, "success", "压缩器原地改写把判据视图污染了")
++        self.assertTrue(any("flag{early}" in x for x in results))
++        # 模型视图被回滚成原值，磁盘历史一致
++        self.assertEqual([m["content"] for m in r.messages if m["role"] == "tool"][0], "flag{early}")
++
++    def test_tail_is_not_shared_with_msgs(self):
++        """A2：run_tail 与 msgs 必须是两套对象。"""
++        ids = {}
++
++        def spy(msgs):
++            ids["msgs"] = {id(m) for m in msgs}
++            return msgs
++
++        tails = []
++
++        def success(tail):
++            tails.append({id(m) for m in tail})
++            return False
++
++        k, _ = make([call("echo", {"text": "a"}), call("echo", {"text": "b"})], before_call=spy)
++        k.run(Task(instruction="x", success=success))
++        self.assertFalse(ids["msgs"] & tails[-1], "run_tail 与 msgs 共享了 dict 对象")
++
++
++class TestBadPolicyContained(unittest.TestCase):
++    def test_non_dict_history_does_not_escape(self):
++        """B：before_call 返回 [\"不是消息\"] 不许把 AttributeError 抛出 run()。"""
++        k, events = make([answer("好")], before_call=lambda msgs: ["不是消息"])
++        r = k.run(Task(instruction="x", budget=Budget(steps=2)))
++        self.assertEqual(r.reason, "answer")
++        self.assertTrue(any(e.kind == "compacted" and not e.data.get("ok") for e in events))
++
++    def test_non_list_return_is_rejected(self):
++        k, events = make([answer("好")], before_call=lambda msgs: {"messages": msgs})
++        r = k.run(Task(instruction="x", budget=Budget(steps=2)))
++        self.assertEqual(r.reason, "answer")
++        self.assertTrue(any(e.kind == "compacted" and not e.data.get("ok") for e in events))
++
++
++class TestFakeCallNesting(unittest.TestCase):
++    def test_nested_arguments_not_truncated(self):
++        """C：{\"name\":\"echo\",\"arguments\":{\"a\":{\"b\":1}}} 的 arguments 要完整。"""
++        body = '{"name":"echo","arguments":{"a":{"b":{"c":[1,2,3]}}}}'
++        calls = parse_text_calls(body, valid_names={"echo"})
++        self.assertEqual(len(calls), 1)
++        self.assertEqual(calls[0]["arguments"], {"a": {"b": {"c": [1, 2, 3]}}})
++        self.assertIsNone(calls[0]["parse_error"])
++
++    def test_nested_arguments_executed_by_kernel(self):
++        """C2：嵌套参数能真的被分派执行，而不是回填「参数不是合法 JSON」。"""
++        seen = []
++
++        def dispatch(name, args):
++            seen.append((name, args))
++            return "done"
++
++        body = '{"name":"echo","arguments":{"a":{"b":1}}}'
++        k = Kernel(MockLLM([{"role": "assistant", "content": body}, answer("收工")]),
++                   dispatch, tools=[{"type": "function", "function": {"name": "echo", "parameters": {}}}],
++                   retry_base=0)
++        r = k.run(Task(instruction="x", budget=Budget(steps=3)))
++        self.assertEqual(seen, [("echo", {"a": {"b": 1}})])
++        self.assertEqual(r.reason, "answer")
++
++
++class TestRetryDiscipline(unittest.TestCase):
++    def test_non_retryable_error_not_retried(self):
++        """D：400 这类错误不该重试 4 次。"""
++        class Bad:
++            model = "bad"
++            calls = 0
++
++            def chat(self, m, t):
++                Bad.calls += 1
++                raise LLMError("HTTP 400: invalid schema", retryable=False)
++
++        k = Kernel(Bad(), lambda n, a: "x", retry_base=0.01, max_retries=4)
++        r = k.run(Task(instruction="x", budget=Budget(steps=2)))
++        self.assertEqual(r.reason, "fatal")
++        self.assertEqual(Bad.calls, 1)
++
++    def test_retry_does_not_outlive_seconds_budget(self):
++        """D2：重试期间也要尊重 budget.seconds。"""
++        import time as _t
++
++        class Slow:
++            model = "slow"
++            calls = 0
++
++            def chat(self, m, t):
++                Slow.calls += 1
++                raise LLMError("HTTP 503: busy")
++
++        k = Kernel(Slow(), lambda n, a: "x", retry_base=0.5, max_retries=5)
++        t0 = _t.monotonic()
++        r = k.run(Task(instruction="x", budget=Budget(steps=2, seconds=0.6)))
++        spent = _t.monotonic() - t0
++        self.assertLess(spent, 1.5, f"重试越过了 budget.seconds（用了 {spent:.2f}s）")
++        self.assertLessEqual(Slow.calls, 2)
++
++    def test_retryable_error_still_retried(self):
++        class Flaky:
++            model = "flaky"
++            calls = 0
++
++            def chat(self, m, t):
++                Flaky.calls += 1
++                if Flaky.calls == 1:
++                    raise LLMError("HTTP 429: rate limit")
++                return answer("好了")
++
++        k = Kernel(Flaky(), lambda n, a: "x", retry_base=0.01, max_retries=3)
++        r = k.run(Task(instruction="x", budget=Budget(steps=2)))
++        self.assertEqual(r.reason, "answer")
++        self.assertEqual(Flaky.calls, 2)
++
++
++class TestIdUniqueness(unittest.TestCase):
++    def test_missing_ids_are_unique_across_steps(self):
++        """E：provider 不给 id 时，跨消息也不许都叫 call_0。"""
++
++        def dispatch(name, args):
++            return "ok"
++
++        no_id = [{"role": "assistant", "content": None,
++                  "tool_calls": [{"type": "function", "function": {"name": "echo", "arguments": "{}"}}]},
++                 {"role": "assistant", "content": None,
++                  "tool_calls": [{"type": "function", "function": {"name": "echo", "arguments": "{}"}}]},
++                 answer("done")]
++        k = Kernel(MockLLM(no_id), dispatch, tools=[{"type": "function",
++                                                     "function": {"name": "echo", "parameters": {}}}],
++                   retry_base=0)
++        r = k.run(Task(instruction="x", budget=Budget(steps=4)))
++        call_ids = [c.get("id") for m in r.messages for c in (m.get("tool_calls") or [])]
++        tool_ids = [m.get("tool_call_id") for m in r.messages if m.get("role") == "tool"]
++        self.assertEqual(len(call_ids), len(set(call_ids)), f"tool_call id 重复: {call_ids}")
++        self.assertEqual(sorted(call_ids), sorted(tool_ids))
++        from cici import verify_pairing
++        self.assertIsNone(verify_pairing(r.messages))
++
++
++class TestRecorderVersion(unittest.TestCase):
++    def test_refuses_to_append_newer_format(self):
++        """F：向 v2 文件追加 v1 行 = 把可读文件毁成永久不可读。"""
++        with tempfile.TemporaryDirectory() as d:
++            path = Path(d) / "newer.jsonl"
++            path.write_text(json.dumps({"v": 99, "run_id": "x", "model": "m", "epoch": 0,
++                                        "seq": 1, "step": 0, "t": 0, "kind": "message",
++                                        "data": {"role": "user", "content": "旧"}}) + "\n",
++                            encoding="utf-8")
++            before = path.read_text(encoding="utf-8")
++            with self.assertRaises(FormatError):
++                Recorder(path)
++            self.assertEqual(path.read_text(encoding="utf-8"), before, "被追加污染了")
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff -ruN '--exclude=__pycache__' Cici-core-v0.5.3/tests/tools/test_tools_audit_v053.py Cici-core-v0.5.4/tests/tools/test_tools_audit_v053.py
+--- Cici-core-v0.5.3/tests/tools/test_tools_audit_v053.py	1970-01-01 08:00:00.000000000 +0800
++++ Cici-core-v0.5.4/tests/tools/test_tools_audit_v053.py	2026-12-09 19:55:47.510326200 +0800
+@@ -0,0 +1,111 @@
++"""v0.5.3 审核的工具层回归：进程树 kill、跨平台环境白名单、fd、artifact 不覆盖。"""
++import os
++import subprocess
++import tempfile
++import unittest
++import warnings
++from pathlib import Path
++
++from cici.tools import build, files, shell
++from cici.tools.output import clean_env
++
++
++def _strays(marker: str) -> list[str]:
++    """列出 args 恰好是 marker 的进程（不匹配命令行里带这个字符串的测试自身）。"""
++    out = subprocess.run(["ps", "-eo", "pid=,args="], capture_output=True, text=True).stdout
++    hits = []
++    for line in out.splitlines():
++        parts = line.strip().split(None, 1)
++        if len(parts) == 2 and parts[1] == marker:
++            hits.append(parts[0])
++    return hits
++
++
++class TestProcessTreeKill(unittest.TestCase):
++    @unittest.skipIf(os.name == "nt", "ps/killpg 是 POSIX 语义")
++    def test_timeout_kills_grandchildren(self):
++        """A：kill(sh) 不够，`sleep 41` 这类孙子进程必须一起死。"""
++        marker = "sleep 41"
++        with tempfile.TemporaryDirectory() as d:
++            shell.run_command(f"{marker}; echo never", workspace=Path(d), timeout=1)
++        import time
++        time.sleep(0.2)
++        strays = _strays(marker)
++        for pid in strays:
++            try:
++                os.kill(int(pid), 9)
++            except Exception:
++                pass
++        self.assertEqual(strays, [], f"超时后仍有子进程存活: {strays}")
++
++    @unittest.skipIf(os.name == "nt", "ps/killpg 是 POSIX 语义")
++    def test_overflow_kills_grandchildren(self):
++        """A2：输出溢出走的是另一条 kill 分支，同样要杀进程组。"""
++        marker = "sleep 42"
++        with tempfile.TemporaryDirectory() as d:
++            p = Path(d) / "big.txt"
++            p.write_text("x" * (3 * 1024 * 1024))
++            shell.run_command(f"cat big.txt; {marker}", workspace=Path(d), timeout=5)
++        import time
++        time.sleep(0.2)
++        strays = _strays(marker)
++        for pid in strays:
++            try:
++                os.kill(int(pid), 9)
++            except Exception:
++                pass
++        self.assertEqual(strays, [], f"溢出后仍有子进程存活: {strays}")
++
++
++class TestWindowsEnv(unittest.TestCase):
++    def test_windows_core_vars_survive(self):
++        """B：缺 SystemRoot/COMSPEC 时 cmd.exe 展不开 %SystemRoot%\\system32。"""
++        env = {"PATH": r"C:\Windows\system32", "SystemRoot": r"C:\Windows",
++               "SYSTEMDRIVE": "C:", "WINDIR": r"C:\Windows",
++               "COMSPEC": r"C:\Windows\system32\cmd.exe", "PATHEXT": ".COM;.EXE",
++               "APPDATA": r"C:\Users\x\AppData\Roaming",
++               "LOCALAPPDATA": r"C:\Users\x\AppData\Local",
++               "USERPROFILE": r"C:\Users\x"}
++        kept = clean_env(env)
++        for k in env:
++            self.assertIn(k, kept, f"{k} 被白名单误删了")
++
++    def test_secret_vars_still_scrubbed(self):
++        """B2：加白名单不能把脱敏一起放开。"""
++        env = {"PATH": "/usr/bin", "AWS_ACCESS_KEY_ID": "AKIA", "DATABASE_URL": "postgres://u:p@h/db",
++               "SSH_PRIVATE_KEY_DATA": "-----BEGIN-----", "GITHUB_TOKEN": "ghp_x"}
++        kept = clean_env(env)
++        self.assertEqual(set(kept), {"PATH"})
++
++
++class TestReadFileFd(unittest.TestCase):
++    def test_empty_chunk_does_not_leak_fd(self):
++        """C：空段落分支原来第二次全读且不关文件。"""
++        with tempfile.TemporaryDirectory() as d:
++            p = Path(d) / "big.txt"
++            p.write_text("\n".join(f"line{i}" for i in range(20000)), encoding="utf-8")
++            with warnings.catch_warnings(record=True) as caught:
++                warnings.simplefilter("always", ResourceWarning)
++                out = files.read_file("big.txt", start_line=999999, workspace=Path(d))
++            leaks = [w for w in caught if issubclass(w.category, ResourceWarning)]
++            self.assertIn("没有内容", out)
++            self.assertEqual(leaks, [], f"文件句柄泄漏: {[str(w.message) for w in leaks]}")
++
++
++class TestArtifactNoClobber(unittest.TestCase):
++    def test_two_builds_share_artifacts_dir(self):
++        """D：两个 build() 绑同一个 artifacts_dir，不许互相覆盖。"""
++        with tempfile.TemporaryDirectory() as d:
++            ws = Path(d)
++            art = ws / "art"
++            _, d1 = build(ws, art)
++            _, d2 = build(ws, art)
++            big = "y" * 20000
++            d1("exec", {"command": f"printf '%s' {big}"})
++            d2("exec", {"command": f"printf '%s' {big}"})
++            names = sorted(p.name for p in art.iterdir())
++            self.assertEqual(len(names), 2, f"artifact 被覆盖了: {names}")
++
++
++if __name__ == "__main__":
++    unittest.main()

@@ -1,0 +1,4780 @@
+diff -ruN '--exclude=__pycache__' Cici-core-v1.1.0/CHANGELOG.md Cici-core-v1.1.1/CHANGELOG.md
+--- Cici-core-v1.1.0/CHANGELOG.md	2026-12-09 21:24:31.188169900 +0800
++++ Cici-core-v1.1.1/CHANGELOG.md	2026-12-09 21:26:52.917400800 +0800
+@@ -2,6 +2,49 @@
+ 
+ 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本约定见 `VERSIONING.md`。
+ 
++## [1.1.1] - 2026-12-09
++
++按层拆目录（`Cici内核v1.1.1审核.md`）：`cici/core` 这一个桶 → `engine` / `providers` / `storage`，
++旧的 `cici.core` 降级成兼容层。211 用例全绿，五套 fuzz 抽查全 0。
++
++### 重构
++
++| 目录 | 内容 | 行数 |
++|---|---|---|
++| `cici/engine/` | `kernel`（循环）/ `models`（数据）/ `invariants`（历史护栏）/ `parsing`（宽松解析）/ `usage`（计费字段）/ `dispatch`（工具分派）/ `events` / `ports`（LLM 端口）/ `compress`（默认压缩策略） | 1586 |
++| `cici/providers/` | `llm`（OpenAI 兼容 + Mock，实现 `engine.ports.LLM`） | 141 |
++| `cici/storage/` | `record`（写入器）/ `journal`（读取重建） | 345 |
++| `cici/tools/` | 不变（`specs` / `files` / `shell` / `env` / `output` / `artifacts` + `build()`） | 720 |
++| `cici/core/` | **兼容层**：11 个 shim，全部转发到新位置 | 109 |
++
++依赖（无环）：`engine → storage`、`providers → engine.ports`、`tools → （独立）`；
++`cici.core` 在兼容层里依赖所有三个包，不在分层内。
++
++### 端口化
++
++`LLM` Protocol 与 `LLMError` 从 `providers/llm.py` 提到 `engine/ports.py`——否则
++`engine.kernel` 为了类型/重试要依赖 providers，而 providers 又要 re-export `engine.parsing`，
++两边成环。现在：**端口归 engine，适配器归 providers**，单向。
++
++### 兼容
++
++- `cici.core.*` 全部老导入可用（shim 连私有名 `_unit_ids` / `_scan_object` 都转发；
++  `cici.core.kernel.Recorder` 这种 monkeypatch 写法也照旧）；
++- `cici.compress` 保留为 shim；
++- `from cici import Kernel, Task, Budget, Compressor` 不变。
++
++### 文档
++
++- 新增 `README.md`：定位、最小示例（离线可跑）、接真实模型 + 压缩、目录分层、核心概念
++  （预算 / 事件 / 压缩 / 续跑）、扩展点、稳定性冻结清单、测试与 fuzz 命令、边界与路线。
++
++### 测试
++
++211 用例全绿。只改了一行：`tests/core/test_regressions.py` 里 `import cici.core.kernel as kmod`
++→ `import cici.engine.kernel as kmod`——monkeypatch 必须打在真实实现上，shim 转发的是**值**，
++改 shim 的属性不会影响真实模块。
++
++
+ ## [1.1.0] - 2026-12-09
+ 
+ 新增内置压缩策略（`Cici内核v1.1.0审核.md`）：钩子、护栏、checkpoint、`keep_last_units` 一直在，
+diff -ruN '--exclude=__pycache__' Cici-core-v1.1.0/cici/compress.py Cici-core-v1.1.1/cici/compress.py
+--- Cici-core-v1.1.0/cici/compress.py	2026-12-09 21:24:31.071487400 +0800
++++ Cici-core-v1.1.1/cici/compress.py	2026-12-09 21:24:27.000000000 +0800
+@@ -1,155 +1,5 @@
+-"""内置压缩策略：长题跑到上下文装不下时，把中段压成一段摘要。
++"""兼容层：已移到 `cici.engine.compress`。"""
++from .engine.compress import *  # noqa: F401,F403
++from .engine import compress as _src
+ 
+-内核只提供钩子与护栏（`before_call` / `check_rewrite` / `keep_last_units` / checkpoint），
+-策略在外面——这就是那个默认策略：
+-
+-    保留  system + 首条 user（题面与锚点，永不删）
+-    保留  最近 keep_last_units 个单元（近期线索 + 缓存红利）
+-    中段  喂给摘要模型压成一段 system 摘要，追加在末尾
+-
+-它输出的一定是 `check_rewrite` 能接受的最小改写：**只删整单元 + 末尾追加一条全新 system**。
+-摘要失败就退化成「只删不追加」——宁可丢细节，也不能把 run 弄崩。
+-
+-用法：
+-
+-    comp = Compressor(summary_llm, keep_last_units=4, trigger_units=12).attach(kernel)
+-    kernel.run(Task(...))        # 之后每步自动判断要不要压
+-
+-`summary_llm` 建议用便宜模型（压缩本身也花钱，会通过 `report_external_usage` 计入预算）。
+-同一个 `OpenAILLM` 也能用：摘要请求不带 tools，与主循环互不干扰。
+-"""
+-from __future__ import annotations
+-
+-from typing import Any, Callable
+-
+-from .core.invariants import units_of
+-from .core.llm import LLMError
+-
+-#: 摘要请求的 system prompt。写死在这里，driver 想换就自己实现 ``before_call``。
+-SUMMARY_SYSTEM = (
+-    "你是上下文压缩器。把下面的对话片段压成一段简报，只保留："
+-    "当前目标、已确认的事实与证据（路径、命令输出里的关键行、flag 片段、凭据）、"
+-    "已经失败的尝试及原因。不要编造，不要复述过程，不要输出 Markdown 标题。"
+-)
+-
+-#: 单个单元喂给摘要模型时的字符上限（工具输出可能很大）
+-MAX_UNIT_CHARS = 2000
+-#: 整个摘要请求的字符上限（防止压缩本身把上下文再撑爆一次）
+-MAX_INPUT_CHARS = 24000
+-#: 摘要头部带轮次：第二次压缩时新摘要必须与「上一版摘要」不同，
+-#: 否则 check_rewrite 会判成「复制旧单元」而整次回滚。
+-def summary_header(n: int) -> str:
+-    return f"[前情摘要 {n}] "
+-
+-
+-class Compressor:
+-    """`before_call` 的默认实现：头部 + 最近 K 单元 + 末尾摘要。"""
+-
+-    def __init__(
+-        self,
+-        llm,
+-        *,
+-        keep_last_units: int = 4,
+-        trigger_units: int = 12,
+-        max_summary_chars: int = 2000,
+-        source: str = "compress",
+-        on_usage: Callable[[str, dict], None] | None = None,
+-        render_unit: Callable[[dict], str] | None = None,
+-    ) -> None:
+-        self.llm = llm
+-        self.keep_last_units = max(0, keep_last_units)
+-        self.trigger_units = max(0, trigger_units)
+-        self.max_summary_chars = max(64, max_summary_chars)
+-        self.source = source
+-        self.on_usage = on_usage
+-        self.render_unit = render_unit or _default_render
+-        self._n = 0          # 已压缩次数，用作摘要头部（保证每次摘要唯一）
+-        #: 供内核读取：消息数不超过它时不必调用（省掉每步一次的整条历史快照）
+-        self.trigger_msgs = self.trigger_units
+-
+-    # ---------- 装配
+-    def attach(self, kernel) -> "Compressor":
+-        """挂到内核上：接管 `before_call`，并让内核的 keep_last 与服务端一致。"""
+-        kernel.set_before_call(self)
+-        kernel.keep_last_units = max(kernel.keep_last_units, self.keep_last_units)
+-        self.on_usage = kernel.report_external_usage
+-        return self
+-
+-    # ---------- 钩子
+-    def __call__(self, msgs: list[dict]) -> list[dict]:
+-        # 单元数 <= 消息数：消息数都没到阈值就一定不该压，O(1) 快速路径。
+-        # 内核每步都会调这里（含快照 deepcopy），noop 必须便宜。
+-        if self.trigger_units and len(msgs) <= self.trigger_units:
+-            return msgs
+-        units = units_of(msgs)
+-        if self.trigger_units and len(units) <= self.trigger_units:
+-            return msgs                      # 不够长：原样返回（noop，缓存不丢）
+-        head = units[:2]
+-        tail = units[-self.keep_last_units:] if self.keep_last_units else []
+-        middle = units[len(head): len(units) - len(tail)]
+-        if not middle:
+-            return msgs
+-
+-        self._n += 1
+-        summary = self._summarize(middle, self._n)
+-        out = [m for unit in head + tail for m in unit]
+-        if summary:
+-            out.append({"role": "system", "content": summary})
+-        return out
+-
+-    # ---------- 摘要
+-    def _summarize(self, units: list[list[dict]], seq: int) -> str | None:
+-        prompt = [
+-            {"role": "system", "content": SUMMARY_SYSTEM},
+-            {"role": "user", "content": self._render(units)},
+-        ]
+-        try:
+-            msg = self.llm.chat(prompt, [])
+-        except LLMError:
+-            return None                      # 摘要失败：退化为「只删不追加」
+-        except Exception:
+-            return None
+-        usage = msg.get("_usage") if isinstance(msg, dict) else None
+-        if isinstance(usage, dict) and usage and self.on_usage is not None:
+-            try:
+-                self.on_usage(self.source, usage)
+-            except Exception:
+-                pass
+-        content = msg.get("content") if isinstance(msg, dict) else None
+-        if not isinstance(content, str) or not content.strip():
+-            return None
+-        text = content.strip()[: self.max_summary_chars]
+-        return summary_header(seq) + text
+-
+-    def _render(self, units: list[list[dict]]) -> str:
+-        parts: list[str] = []
+-        used = 0
+-        for unit in units:
+-            for m in unit:
+-                line = self.render_unit(m)
+-                if used + len(line) > MAX_INPUT_CHARS:
+-                    return "\n".join(parts) + "\n…（更早的内容已省略）"
+-                parts.append(line)
+-                used += len(line) + 1
+-        return "\n".join(parts)
+-
+-
+-def _default_render(m: dict) -> str:
+-    """把一条消息渲染成「[role] 内容」，工具调用只留名字。"""
+-    role = m.get("role") or "?"
+-    content = m.get("content")
+-    if content is None and m.get("tool_calls"):
+-        names = []
+-        for c in m.get("tool_calls") or []:
+-            if isinstance(c, dict):
+-                fn = c.get("function")
+-                if isinstance(fn, dict) and isinstance(fn.get("name"), str):
+-                    names.append(fn["name"])
+-        content = "调用: " + ", ".join(names) if names else None
+-    text = str(content) if content is not None else ""
+-    if len(text) > MAX_UNIT_CHARS:
+-        text = text[:MAX_UNIT_CHARS] + "…"
+-    return f"[{role}] {text}"
+-
+-
+-__all__ = ["Compressor", "SUMMARY_SYSTEM", "summary_header", "MAX_UNIT_CHARS", "MAX_INPUT_CHARS"]
++globals().update({k: v for k, v in vars(_src).items() if not k.startswith("__")})
+diff -ruN '--exclude=__pycache__' Cici-core-v1.1.0/cici/core/compress.py Cici-core-v1.1.1/cici/core/compress.py
+--- Cici-core-v1.1.0/cici/core/compress.py	1970-01-01 08:00:00.000000000 +0800
++++ Cici-core-v1.1.1/cici/core/compress.py	2026-12-09 21:24:27.000000000 +0800
+@@ -0,0 +1,7 @@
++"""兼容层：已移到 `cici.engine.compress`（老导入路径保留）。"""
++from ..engine.compress import *  # noqa: F401,F403
++from ..engine import compress as _src
++
++# 把源模块的**全部**属性转发过来（含 `__all__` 之外的名字与私有名）：
++# 老代码里有 `kmod.Recorder` 这种 monkeypatch 写法，只转 `__all__` 会断。
++globals().update({k: v for k, v in vars(_src).items() if not k.startswith("__")})
+diff -ruN '--exclude=__pycache__' Cici-core-v1.1.0/cici/core/dispatch.py Cici-core-v1.1.1/cici/core/dispatch.py
+--- Cici-core-v1.1.0/cici/core/dispatch.py	2026-12-09 21:24:31.018278900 +0800
++++ Cici-core-v1.1.1/cici/core/dispatch.py	2026-12-09 21:24:27.000000000 +0800
+@@ -1,54 +1,7 @@
+-"""分派：把一次 tool_call 变成字符串结果。
+-
+-两条边界：
+-  - 工具异常一律回填成字符串（不变量 6：异常不逃逸）
+-  - 参数解析失败则不执行，让模型重来（不要拿着半截参数去调工具）
+-"""
+-from __future__ import annotations
+-
+-import json
+-from typing import Any, Callable
+-
+-from .invariants import ORPHAN_TEXT
+-
+-
+-def as_tool_call(c: dict) -> dict:
+-    """把合成调用规范成 assistant.tool_calls 的形状。
+-
+-    arguments 用**已经解析过的对象**，不用 raw：
+-    `<tool_call>` 的 raw 是外层 envelope、`Action:` 的 raw 带前导换行，
+-    直接抄会把 envelope 当成工具参数（R1 的 400 故障换个入口复发）。
+-    """
+-    args = c.get("arguments")
+-    raw = args if isinstance(args, str) else json.dumps(args or {}, ensure_ascii=False)
+-    return {"id": c["id"], "type": "function",
+-            "function": {"name": c["name"], "arguments": raw}}
+-
+-
+-def dispatch_tool(dispatch: Callable[[str, dict], Any], c: dict) -> str:
+-    """工具异常一律变成字符串回填；参数解析失败则不执行，让模型重来。"""
+-    if c.get("parse_error"):
+-        return (
+-            f"工具未执行：参数不是合法 JSON（{c['parse_error']}）。"
+-            f"请重新调用 {c['name']}，arguments 必须是单个 JSON 对象。原始参数：{str(c.get('raw'))[:400]}"
+-        )
+-    try:
+-        out = dispatch(c["name"], c.get("arguments") or {})
+-    except Exception as e:
+-        return f"工具执行失败: {type(e).__name__}: {e}"
+-    if isinstance(out, str):
+-        return out
+-    try:
+-        return json.dumps(out, ensure_ascii=False)
+-    except (TypeError, ValueError):
+-        return str(out)
+-
+-
+-def sentinel(c: dict) -> dict:
+-    return {"role": "tool", "tool_call_id": c["id"], "name": c["name"], "content": ORPHAN_TEXT}
+-
+-__all__ = [
+-    "as_tool_call",
+-    "sentinel",
+-    "dispatch_tool",
+-]
++"""兼容层：已移到 `cici.engine.dispatch`（老导入路径保留）。"""
++from ..engine.dispatch import *  # noqa: F401,F403
++from ..engine import dispatch as _src
++
++# 把源模块的**全部**属性转发过来（含 `__all__` 之外的名字与私有名）：
++# 老代码里有 `kmod.Recorder` 这种 monkeypatch 写法，只转 `__all__` 会断。
++globals().update({k: v for k, v in vars(_src).items() if not k.startswith("__")})
+diff -ruN '--exclude=__pycache__' Cici-core-v1.1.0/cici/core/events.py Cici-core-v1.1.1/cici/core/events.py
+--- Cici-core-v1.1.0/cici/core/events.py	2026-12-09 21:24:30.994922900 +0800
++++ Cici-core-v1.1.1/cici/core/events.py	2026-12-09 21:24:27.000000000 +0800
+@@ -1,44 +1,7 @@
+-"""事件：内核向外发的一切观测都走这里，UI / 记录 / 测试都只需要消费事件。"""
+-from __future__ import annotations
+-
+-from dataclasses import dataclass, field
+-
+-KINDS = (
+-    "step_start",      # 一步开始
+-    "assistant",       # 模型回话（含/不含工具调用）
+-    "tool_start",      # 工具开始执行
+-    "tool_end",        # 工具结束（带 repeat_count 时表示在原地打转）
+-    "retry",           # 模型调用失败，准备重试
+-    "budget",          # 预算告警/超限
+-    "metering_gap",    # 供应商没返回 usage，本步无法计费
+-    "success_error",   # 成功判据自己抛异常了（留痕，不静默）
+-    "healed",          # 补齐了孤儿 tool_call
+-    "compacted",       # before_call 改写/压缩了历史
+-    "llm_truncated",   # 模型输出被 provider 截断（finish_reason=length）
+-    "record_error",    # 写记录失败（磁盘满 / 已 close），run 继续
+-    "external_usage",  # 策略内部调 LLM 后回报的用量
+-    "resume_mismatch",  # 续跑校验不一致
+-    "done",            # 正常结束
+-    "fatal",           # 不可恢复错误
+-)
+-
+-
+-#: 只由 Recorder 写入、内核不 emit 的 kind
+-RECORD_ONLY_KINDS = ("checkpoint",)
+-
+-
+-@dataclass
+-class Event:
+-    kind: str
+-    step: int
+-    data: dict = field(default_factory=dict)
+-
+-    def __str__(self) -> str:
+-        extra = " ".join(f"{k}={v!r}" for k, v in self.data.items() if k != "content")
+-        return f"[{self.step:02d}] {self.kind} {extra}".strip()
+-
+-__all__ = [
+-    "KINDS",
+-    "RECORD_ONLY_KINDS",
+-    "Event",
+-]
++"""兼容层：已移到 `cici.engine.events`（老导入路径保留）。"""
++from ..engine.events import *  # noqa: F401,F403
++from ..engine import events as _src
++
++# 把源模块的**全部**属性转发过来（含 `__all__` 之外的名字与私有名）：
++# 老代码里有 `kmod.Recorder` 这种 monkeypatch 写法，只转 `__all__` 会断。
++globals().update({k: v for k, v in vars(_src).items() if not k.startswith("__")})
+diff -ruN '--exclude=__pycache__' Cici-core-v1.1.0/cici/core/__init__.py Cici-core-v1.1.1/cici/core/__init__.py
+--- Cici-core-v1.1.0/cici/core/__init__.py	2026-12-09 21:24:31.010625600 +0800
++++ Cici-core-v1.1.1/cici/core/__init__.py	2026-12-09 21:24:27.000000000 +0800
+@@ -1,17 +1,22 @@
+-"""Cici 内核（core）：循环、模型客户端、记录、事件。
++"""Cici 内核（core）：兼容层。
+ 
+-内核只做四件事：维护历史、调模型、分派、判断停。
+-它不知道任何具体工具，不知道 CTF，不知道 flag —— 那些在 cici/tools 与 cici/drivers。
++按层拆开之后的**真实位置**：
++
++    cici.engine      循环 / 数据类 / 不变量 / 解析 / 分派 / 事件 / 用量 / 压缩策略
++    cici.providers   模型客户端（OpenAI 兼容 + Mock）
++    cici.storage     JSONL 写入器与读取重建
++
++`cici.core.*` 与 `cici.core` 的老导入全部保留（转发到新位置），新代码请直接用新位置。
+ """
+-from .events import Event
+-from .invariants import check_rewrite, heal_orphan_tool_calls, units_of, verify_pairing
+-from .kernel import Kernel
+-from .models import Budget, Result, Task
+-from .journal import FORMAT_VERSION, FormatError, load_messages, load_state, read_events
+-from .llm import LLMError, MockLLM, OpenAILLM, answer, call
+-from .parsing import tool_calls_of
+-from .record import Recorder
+-from .usage import USAGE_FIELD_HINTS, extract_usage
++from ..engine.events import Event
++from ..engine.invariants import check_rewrite, heal_orphan_tool_calls, units_of, verify_pairing
++from ..engine.kernel import Kernel
++from ..engine.models import Budget, Result, Task
++from ..engine.parsing import tool_calls_of
++from ..engine.usage import USAGE_FIELD_HINTS, extract_usage
++from ..providers.llm import LLMError, MockLLM, OpenAILLM, answer, call
++from ..storage.journal import FORMAT_VERSION, FormatError, load_messages, load_state, read_events
++from ..storage.record import Recorder
+ 
+ __all__ = [
+     "Kernel", "Task", "Budget", "Result", "Event",
+diff -ruN '--exclude=__pycache__' Cici-core-v1.1.0/cici/core/invariants.py Cici-core-v1.1.1/cici/core/invariants.py
+--- Cici-core-v1.1.0/cici/core/invariants.py	2026-12-09 21:24:31.018278900 +0800
++++ Cici-core-v1.1.1/cici/core/invariants.py	2026-12-09 21:24:27.000000000 +0800
+@@ -1,248 +1,7 @@
+-"""历史的不变量：配对、单元切分、压缩改写校验。
+-
+-内核只做四件事，但「历史永远自洽」这条契约需要一批纯函数守着：
+-  - `heal_orphan_tool_calls` / `verify_pairing`：tool_call 与 tool 消息一一对应
+-  - `units_of`：把历史切成不可分割的单元（assistant turn + 它的 tool 消息）
+-  - `check_rewrite`：压缩钩子返回的新历史是否合法（只删整单元 / 末尾追加全新单元）
+-
+-全部是无状态的纯函数，与 `Kernel` 的循环无关，因此单独成文件。
+-"""
+-from __future__ import annotations
+-
+-import json
+-
+-#: 孤儿 tool_call 的哨兵内容。模型看到它就知道「这次调用没被执行」。
+-ORPHAN_TEXT = "[未执行：run 已中止，此调用没有结果]"
+-
+-
+-def heal_orphan_tool_calls(msgs: list[dict]) -> list[dict]:
+-    """给所有没有应答的 tool_calls 补哨兵 tool 消息。
+-
+-    从后往前扫每一个 assistant-with-tool_calls（不是只补最后一个），
+-    插在该 assistant 的 tool 块末尾，保持顺序与 id 一致。
+-    """
+-    inserts: list[tuple[int, int, dict]] = []
+-    for i in range(len(msgs) - 1, -1, -1):
+-        m = msgs[i]
+-        calls = m.get("tool_calls") if isinstance(m.get("tool_calls"), list) else []
+-        if m.get("role") != "assistant" or not calls:
+-            continue
+-        j = i + 1
+-        while j < len(msgs) and msgs[j].get("role") == "tool":
+-            j += 1
+-        answered = {msgs[k].get("tool_call_id") for k in range(i + 1, j)}
+-        for j2, c in enumerate(calls):
+-            if not isinstance(c, dict):
+-                continue
+-            cid = c.get("id")
+-            if not cid:
+-                # provider 没给 id 的坏历史：给个稳定 id 并写回，
+-                # 否则 verify_pairing 用「?下标」兜底、heal 用空串，两边永远对不上。
+-                cid = f"heal_{i}_{j2}"
+-                c["id"] = cid
+-            if cid in answered:
+-                continue
+-            fn = c.get("function")
+-            inserts.append((j, len(inserts), {
+-                "role": "tool",
+-                "tool_call_id": cid,
+-                "name": fn.get("name", "") if isinstance(fn, dict) else "",
+-                "content": ORPHAN_TEXT,
+-            }))
+-    added: list[dict] = []
+-    # 同一位置有多个哨兵时，按原顺序倒着插，插完才是正序（insert 会右推）
+-    for pos, order, msg in sorted(inserts, key=lambda x: (-x[0], -x[1])):
+-        msgs.insert(pos, msg)
+-        added.append(msg)
+-    if len(added) > 1:
+-        # added 是「插入顺序」（与历史方向相反），而调用方拿它落盘 / 进判据视图 ——
+-        # 必须是历史里的先后顺序，否则 JSONL 重建出的消息顺序与内存相反，
+-        # resume 时模型看到的对话与中断前不一致。
+-        wanted = {id(m) for m in added}
+-        added = [m for m in msgs if id(m) in wanted]
+-    return added
+-
+-
+-def _unit_sig(unit: list[dict]) -> str:
+-    """单元的内容指纹：用于判断「追加的单元是不是旧单元的副本」。
+-
+-    非 JSON 类型的字段退化到 repr（含 id），宁可漏判也不误拒合法压缩。
+-    """
+-    try:
+-        return json.dumps(unit, sort_keys=True, ensure_ascii=False)
+-    except (TypeError, ValueError):
+-        return repr(unit)
+-
+-
+-def verify_pairing(msgs: list[dict]) -> str | None:
+-    """检查 tool_call 与 tool 消息是否自洽。返回问题描述或 None。"""
+-    open_calls: list[str] = []
+-    for i, m in enumerate(msgs):
+-        role = m.get("role")
+-        if role == "assistant":
+-            calls = m.get("tool_calls")
+-            if calls is not None and not isinstance(calls, list):
+-                return f"第 {i} 条 assistant 的 tool_calls 不是 list"
+-            for c in calls or []:
+-                open_calls.append(c.get("id") or f"?{i}")
+-        elif role == "tool":
+-            cid = m.get("tool_call_id")
+-            if cid in open_calls:
+-                open_calls.remove(cid)
+-            else:
+-                return f"第 {i} 条 tool 消息引用了不存在的 tool_call_id={cid}"
+-    if open_calls:
+-        return f"{len(open_calls)} 个 tool_call 没有对应 tool 消息: {open_calls[:3]}"
+-    return None
+-
+-
+-def units_of(msgs: list[dict]) -> list[list[dict]]:
+-    """把历史切成不可分割的单元：一个 assistant turn + 它的全部 tool 消息。"""
+-    units: list[list[dict]] = []
+-    i = 0
+-    while i < len(msgs):
+-        m = msgs[i]
+-        if m.get("role") == "assistant" and isinstance(m.get("tool_calls"), list) \
+-                and m.get("tool_calls"):
+-            unit = [m]
+-            j = i + 1
+-            while j < len(msgs) and msgs[j].get("role") == "tool":
+-                unit.append(msgs[j])
+-                j += 1
+-            units.append(unit)
+-            i = j
+-        else:
+-            units.append([m])
+-            i += 1
+-    return units
+-
+-
+-def _match_positions(kept: list[list[dict]], old: list[list[dict]]) -> list[int] | None:
+-    """kept 按顺序、逐字节相等地落在 old 的哪些下标上；不是子序列就 None。
+-
+-    返回位置（而不只是 bool）是为了 keep_last_units：只比字节的话，
+-    old 尾部有重复单元时，可以删掉「最近那个」、留下更早的同内容副本，
+-    位置一对一才算真的保留了最近 k 个。
+-    """
+-    pos = 0
+-    out: list[int] = []
+-    for unit in kept:
+-        while pos < len(old):
+-            if old[pos] == unit:
+-                out.append(pos)
+-                pos += 1
+-                break
+-            pos += 1
+-        else:
+-            return None
+-    return out
+-
+-
+-def _is_subsequence(kept: list[list[dict]], old: list[list[dict]]) -> bool:
+-    """kept 是否按顺序、逐字节相等地出现在 old 里。"""
+-    return _match_positions(kept, old) is not None
+-
+-
+-def _unit_ids(unit: list[dict]) -> set[str]:
+-    ids: set[str] = set()
+-    for m in unit:
+-        if m.get("tool_call_id"):
+-            ids.add(str(m["tool_call_id"]))
+-        for c in (m.get("tool_calls") if isinstance(m.get("tool_calls"), list) else []):
+-            if c.get("id"):
+-                ids.add(str(c["id"]))
+-    return ids
+-
+-
+-def _unit_shape_error(units: list[list[dict]]) -> str | None:
+-    """追加单元必须是 provider 能接受的消息形状。
+-
+-    压缩器把 `{"content": "摘要"}`（缺 role）追加进来的话，`check_rewrite` 只看内容指纹
+-    是拦不住的——但 model view 里多一条无 role 消息，真 provider 直接 400。
+-    """
+-    for unit in units:
+-        for m in unit:
+-            role = m.get("role")
+-            if role not in ("system", "user", "assistant", "tool"):
+-                return f"追加的消息 role 非法: {role!r}"
+-            if role == "tool" and not m.get("tool_call_id"):
+-                return "追加的 tool 消息缺 tool_call_id"
+-            if role == "assistant":
+-                calls = m.get("tool_calls")
+-                if calls is not None and not isinstance(calls, list):
+-                    return "追加的 assistant 消息 tool_calls 不是 list"
+-                if not m.get("content") and not calls:
+-                    return "追加的 assistant 消息既无 content 也无 tool_calls"
+-    return None
+-
+-
+-def check_rewrite(
+-    old_msgs: list[dict], new_msgs: list[dict], keep_last_units: int = 0
+-) -> tuple[bool, str]:
+-    """压缩钩子的合法性检查。返回 (是否接受, how)。
+-
+-    how ∈ noop / prune / append / prune+append / 拒绝原因。
+-
+-    允许：保留一段旧单元（逐字节相等、可跳着删整单元）+ 末尾追加若干全新单元。
+-    拒绝：中间插入、原地改保留字节、同时删改、追加复用旧 id、删头、破坏 keep_last。
+-
+-    keep_last_units 比对的是**保留段（kept）的尾部**，不是整条新历史的尾部：
+-    否则「保留旧单元 + 追加摘要」这种标准压缩会被追加单元顶掉位置、必然违规。
+-    """
+-    if new_msgs == old_msgs:
+-        return True, "noop"
+-
+-    old_units = units_of(old_msgs)
+-    new_units = units_of(new_msgs)
+-    if not new_units:
+-        return False, "新历史为空"
+-
+-    # 头部保护：system 与首条 user 删掉 = 模型失锚或丢掉题面
+-    head_len = min(2, len(old_units))
+-    if new_units[:head_len] != old_units[:head_len]:
+-        return False, "头部单元（system / 首条 user）不可删除或修改"
+-
+-    old_ids: set[str] = set()
+-    for m in old_msgs:
+-        old_ids |= _unit_ids([m])
+-    old_sigs = {_unit_sig(u) for u in old_units}
+-
+-    reasons: list[str] = []
+-    for split in range(len(new_units), -1, -1):
+-        kept, added = new_units[:split], new_units[split:]
+-        if any(_unit_ids(unit) & old_ids for unit in added):
+-            reasons.append("追加单元复用了旧的 tool_call id")
+-            continue
+-        # 追加的必须是「全新」单元：把旧单元搬到末尾（重排）或贴一份副本（重复）
+-        # 同样破坏「永不重排」——带 tool_call id 的搬运会被上一条拦住，
+-        # 纯文本消息则会从这条漏过去。
+-        if any(_unit_sig(unit) in old_sigs for unit in added):
+-            reasons.append("追加单元是旧单元的副本（重排或重复）")
+-            continue
+-        bad_shape = _unit_shape_error(added)
+-        if bad_shape:
+-            reasons.append(bad_shape)
+-            continue
+-        positions = _match_positions(kept, old_units)
+-        if positions is None:
+-            reasons.append("保留部分不是旧单元的按序子集（可能原地改了字节）")
+-            continue
+-        if keep_last_units:
+-            k = min(keep_last_units, len(old_units))
+-            # 位置必须落在最后 k 个：光比字节会被「重复单元」骗过去
+-            want = list(range(len(old_units) - k, len(old_units)))
+-            if len(positions) < k or positions[-k:] != want:
+-                reasons.append(f"最近 {keep_last_units} 个旧单元必须原样保留")
+-                continue
+-        if not added:
+-            return True, "prune"
+-        if kept == old_units:
+-            return True, "append"
+-        return True, "prune+append"
+-
+-    uniq = list(dict.fromkeys(reasons))
+-    return False, "；".join(uniq) or "既不是删除整单元，也不是合法的末尾追加"
+-
+-__all__ = [
+-    "ORPHAN_TEXT", "check_rewrite", "heal_orphan_tool_calls", "units_of", "verify_pairing",
+-]
++"""兼容层：已移到 `cici.engine.invariants`（老导入路径保留）。"""
++from ..engine.invariants import *  # noqa: F401,F403
++from ..engine import invariants as _src
++
++# 把源模块的**全部**属性转发过来（含 `__all__` 之外的名字与私有名）：
++# 老代码里有 `kmod.Recorder` 这种 monkeypatch 写法，只转 `__all__` 会断。
++globals().update({k: v for k, v in vars(_src).items() if not k.startswith("__")})
+diff -ruN '--exclude=__pycache__' Cici-core-v1.1.0/cici/core/journal.py Cici-core-v1.1.1/cici/core/journal.py
+--- Cici-core-v1.1.0/cici/core/journal.py	2026-12-09 21:24:31.008253500 +0800
++++ Cici-core-v1.1.1/cici/core/journal.py	2026-12-09 21:24:27.000000000 +0800
+@@ -1,125 +1,7 @@
+-"""JSONL 的读取与重建。
+-
+-只做「把文件变成消息历史」这一件事：
+-  - 坏行跳过（`errors="replace"`：一个坏字节只丢一行，不丢整份日志）
+-  - 只收权威 `run_id` 的行（拼接日志 / 外部插入的行不会混进历史）
+-  - 从末尾最近的 checkpoint 起算（压缩过的历史不会被「压缩前 + 压缩后」拼成双份）
+-
+-写入侧在 `record.py`。
+-"""
+-from __future__ import annotations
+-
+-import json
+-from pathlib import Path
+-
+-FORMAT_VERSION = 1
+-
+-
+-class FormatError(ValueError):
+-    """记录的格式版本比当前内核新，拒绝静默错误重建。"""
+-
+-
+-def read_events(path: str | Path) -> list[dict]:
+-    """读全部记录行（坏行跳过）。
+-
+-    用 errors="replace" 而不是严格解码：进程在写多字节字符（中文）中途被杀时，
+-    文件尾会留下半截 UTF-8。“一个坏字节 = 整个日志永远读不了”比丢一行严重得多。
+-    """
+-    p = Path(path)
+-    if not p.exists():
+-        return []
+-    out: list[dict] = []
+-    for line in p.read_text(encoding="utf-8", errors="replace").splitlines():
+-        line = line.strip()
+-        if not line:
+-            continue
+-        try:
+-            row = json.loads(line)
+-        except json.JSONDecodeError:
+-            continue
+-        if isinstance(row, dict):
+-            out.append(row)
+-    return out
+-
+-
+-def meta_of(rows: list[dict]) -> dict:
+-    for r in rows:
+-        if r.get("run_id"):
+-            return {
+-                "v": r.get("v"),
+-                "run_id": r.get("run_id"),
+-                "model": r.get("model"),
+-                "epoch": r.get("epoch", 0),
+-            }
+-    return {}
+-
+-
+-def load_meta(path: str | Path) -> dict:
+-    return meta_of(read_events(path))
+-
+-
+-def check_version(rows: list[dict]) -> None:
+-    for row in rows:
+-        v = row.get("v")
+-        if isinstance(v, int) and v > FORMAT_VERSION:
+-            raise FormatError(f"记录格式 v{v} 比内核支持的 v{FORMAT_VERSION} 新，拒绝重建")
+-
+-
+-def _rebuild(rows: list[dict]) -> list[dict]:
+-    """从末尾最近的 checkpoint 起重建；没有 checkpoint 就退回全部 message 行。
+-
+-    只收「权威 run_id」的行：日志被拼接 / 外部工具往里插了一行 `{"kind":"message"}`
+-    时，不过滤就会把不属于这次 run 的消息拼进历史（配对直接坏掉）。
+-    """
+-    rid = meta_of(rows).get("run_id")
+-    if rid:
+-        rows = [r for r in rows if r.get("run_id") == rid]
+-    ckpt_idx = None
+-    for i in range(len(rows) - 1, -1, -1):
+-        if rows[i].get("kind") == "checkpoint":
+-            ckpt_idx = i
+-            break
+-    if ckpt_idx is None:
+-        return [r["data"] for r in rows
+-                if r.get("kind") == "message" and isinstance(r.get("data"), dict)]
+-
+-    ckpt = rows[ckpt_idx]
+-    base = list((ckpt.get("data") or {}).get("msgs") or [])
+-    ckpt_seq = int(ckpt.get("seq") or 0)
+-    for r in rows[ckpt_idx + 1:]:
+-        if r.get("kind") == "message" and isinstance(r.get("data"), dict):
+-            if int(r.get("seq") or 0) > ckpt_seq:
+-                base.append(r["data"])
+-    return base
+-
+-
+-def load_messages(path: str | Path) -> list[dict]:
+-    """重建消息历史：最近 checkpoint 的快照 + 其后的 message 行。"""
+-    rows = read_events(path)
+-    check_version(rows)
+-    return _rebuild(rows)
+-
+-
+-def load_state(path: str | Path) -> dict:
+-    """resume 需要的全部状态：历史 + 身份 + seq 水位。"""
+-    rows = read_events(path)
+-    check_version(rows)
+-    last_ckpt = None
+-    for r in reversed(rows):
+-        if r.get("kind") == "checkpoint":
+-            last_ckpt = r
+-            break
+-    return {
+-        "messages": _rebuild(rows),
+-        "meta": meta_of(rows),
+-        "seq_high": max((int(r.get("seq") or 0) for r in rows), default=0),
+-        "last_checkpoint_seq": int((last_ckpt or {}).get("seq") or 0),
+-        "epoch": int((last_ckpt or {}).get("epoch") or (meta_of(rows).get("epoch") or 0)),
+-        # 仅当写 checkpoint 时开了 judge_history 才有；用于续跑时精确恢复判据视图
+-        "run_tail": (last_ckpt.get("data") or {}).get("run_tail") if last_ckpt else None,
+-    }
+-
+-__all__ = [
+-    "FORMAT_VERSION", "FormatError", "check_version", "meta_of",
+-    "load_meta", "load_messages", "load_state", "read_events",
+-]
++"""兼容层：已移到 `cici.storage.journal`（老导入路径保留）。"""
++from ..storage.journal import *  # noqa: F401,F403
++from ..storage import journal as _src
++
++# 把源模块的**全部**属性转发过来（含 `__all__` 之外的名字与私有名）：
++# 老代码里有 `kmod.Recorder` 这种 monkeypatch 写法，只转 `__all__` 会断。
++globals().update({k: v for k, v in vars(_src).items() if not k.startswith("__")})
+diff -ruN '--exclude=__pycache__' Cici-core-v1.1.0/cici/core/kernel.py Cici-core-v1.1.1/cici/core/kernel.py
+--- Cici-core-v1.1.0/cici/core/kernel.py	2026-12-09 21:24:31.058561800 +0800
++++ Cici-core-v1.1.1/cici/core/kernel.py	2026-12-09 21:24:27.000000000 +0800
+@@ -1,592 +1,7 @@
+-"""Cici 内核：一个循环、一份消息历史、一次模型调用。
+-
+-内核只做四件事：维护历史、调模型、分派、判断停。
+-数据结构在 `models.py`，历史不变量在 `invariants.py`，这里只有循环本身。
+-
+-必须守住的不变量：
+-  1. 每个 tool_call 必有对应的 tool 结果消息（顺序与 id 一致）
+-  2. 历史只追加，永不重排、永不改写前缀（前缀缓存的前提）
+-  3. reasoning 内容不进历史
+-  4. 任何时刻 messages 可序列化（可 resume）
+-  5. 预算单点计数
+-  6. 异常不逃逸：工具异常回填给模型；模型异常退避重试后降级
+-
+-两个视图：
+-  msgs      模型视图，可被 before_call 压缩（管缓存与上下文长度）
+-  run_tail  判据视图，本次 run 每条新消息都 append，压缩无权动它
+-"""
+-from __future__ import annotations
+-
+-import copy
+-import itertools
+-import json
+-import time
+-import uuid
+-from collections import deque
+-from functools import partial
+-from pathlib import Path
+-from typing import Any, Callable
+-
+-from .dispatch import as_tool_call, dispatch_tool, sentinel
+-from .events import Event
+-from .invariants import check_rewrite, heal_orphan_tool_calls, units_of, verify_pairing
+-from .llm import LLM, LLMError
+-from .models import Budget, Result, Task, estimate_step_cost
+-from .parsing import sanitize, tool_calls_of
+-from .usage import extract_usage
+-from .record import FormatError, Recorder, load_state
+-
+-__all__ = [
+-    "Kernel", "LLM", "Budget", "Task", "Result",
+-    "check_rewrite", "heal_orphan_tool_calls", "units_of", "verify_pairing",
+-]
+-
+-
+-# ---------------------------------------------------------------- 内核
+-def _deadline(start: float, seconds: float | None) -> float | None:
+-    """把「起跑时刻 + 预算秒数」换成绝对截止时刻（monotonic）。"""
+-    return start + seconds if seconds else None
+-
+-
+-class Kernel:
+-    DEFAULT_SYSTEM = (
+-        "你是 Cici，一个在本地工作区里干活的 agent。"
+-        "一次只做一件事：先看清楚，再动手；每次调用工具只解决一个问题。"
+-    )
+-
+-    def __init__(
+-        self,
+-        llm: LLM,
+-        dispatch: Callable[[str, dict], str],
+-        tools: list[dict] | None = None,
+-        system: str | None = None,
+-        recorder: Recorder | None = None,
+-        on_event: Callable[[Event], None] | None = None,
+-        max_retries: int = 4,
+-        retry_base: float = 1.0,
+-        before_call: Callable[[list[dict]], list[dict]] | None = None,
+-        max_calls_per_step: int | None = None,
+-        stagnation_window: int = 0,   # <=1 等价关闭（repeat_count 恒 0），建议 >=3
+-        strict_resume: bool = False,
+-        keep_last_units: int = 0,
+-        recorder_factory: Callable[[Path], Recorder] | None = None,
+-    ) -> None:
+-        self.llm = llm
+-        self.dispatch = dispatch
+-        self.tools = tools or []
+-        self.system = system or self.DEFAULT_SYSTEM
+-        self.recorder = recorder
+-        self.on_event = on_event
+-        self.max_retries = max_retries
+-        self.retry_base = retry_base
+-        self.before_call = before_call
+-        self._before_trigger = getattr(before_call, "trigger_msgs", 0) if before_call else 0
+-        self.max_calls_per_step = max_calls_per_step
+-        self.stagnation_window = stagnation_window
+-        self.strict_resume = strict_resume
+-        self.keep_last_units = keep_last_units
+-        # 存储端口：默认写 JSONL，想换实现（SQLite / 远端）时替换一个工厂即可。
+-        # 只在 resume 里调用一次，不在热路径上，不做抽象层。
+-        # 用 partial 而不是 lambda：lambda 捕获 self 会造出 Kernel ↔ 闭包引用环，
+-        # 大量构造/丢弃 Kernel 时只能等 GC，基准里能测出 ~12% 的额外开销。
+-        self.recorder_factory = recorder_factory or partial(
+-            Recorder, model=getattr(self.llm, "model", None))
+-        # 只用于校验文本伪调用，不用于分派（分派仍然盲调）
+-        # tools 是外部组装的数据：function 不是 dict / 元素不是 dict 都不能把构造带走
+-        self.tool_names: set[str] = set()
+-        for t in self.tools:
+-            fn = t.get("function") if isinstance(t, dict) else None
+-            name = fn.get("name") if isinstance(fn, dict) else None
+-            if isinstance(name, str) and name:
+-                self.tool_names.add(name)
+-        self._stop = False
+-        self._recent: deque[str] = deque(maxlen=max(1, stagnation_window or 0))
+-        self._meter_blind = 0
+-        self._pending_usage: list[tuple[str, dict]] = []
+-        self._last_step_cost = 0.0
+-        # 判据视图的现场：压缩时如果要写 checkpoint，就把 run_tail 一起快照下来
+-        self._judge_history = False
+-        self._run_tail: list[dict] | None = None
+-        self._resume_run_tail: list[dict] | None = None
+-
+-    # ---------- 压缩钩子
+-    def set_before_call(self, fn) -> None:
+-        """挂/换压缩钩子，并同步  缓存。
+-
+-        策略可以声明 ：消息数不超过它时「一定不需要处理」，
+-        内核据此跳过快照与调用（快照是每步一次整条历史 deepcopy，实测 34µs/步）。
+-        直接用  赋值不会更新缓存——缓存保持旧值（保守：不跳过）。
+-        """
+-        self.before_call = fn
+-        self._before_trigger = getattr(fn, "trigger_msgs", 0) if fn is not None else 0
+-
+-    # ---------- 外部控制
+-    def request_stop(self) -> None:
+-        """软停：当前步收尾，历史已落盘，可 resume。"""
+-        self._stop = True
+-
+-    def close(self) -> None:
+-        """关闭内核持有的 Recorder（resume 自动建的那个）。"""
+-        if self.recorder is not None:
+-            try:
+-                self.recorder.close()
+-            except Exception:
+-                pass
+-
+-    def report_external_usage(self, source: str, usage: dict) -> None:
+-        """策略内部自己调 LLM（如 before_call 的压缩器）时，必须把用量回报进来。
+-
+-        否则内核报告的 cost 是错的，`--budget 2` 变成假预算。
+-        """
+-        if usage:
+-            self._pending_usage.append((source, extract_usage(usage)))
+-
+-    # ---------- 观测 / 记录
+-    def _emit(self, kind: str, step: int, **data: Any) -> None:
+-        if self.on_event:
+-            try:
+-                self.on_event(Event(kind, step, data))
+-            except Exception:
+-                pass  # 观测端出错不能影响内核
+-
+-    def _record(self, kind: str, step: int, data: Any) -> None:
+-        if not self.recorder:
+-            return
+-        try:
+-            self.recorder.append(kind, step, data)
+-        except Exception as e:
+-            # 记录失败不能带走 run：close() 后再跑、磁盘满、只读挂载都会走到这里。
+-            # 内核的职责是「把题做完」，日志尽力而为。
+-            self._emit("record_error", step, record_kind=kind,
+-                       error=f"{type(e).__name__}: {e}"[:200])
+-
+-    # ---------- 主循环
+-    def run(self, task: Task) -> Result:
+-        budget = task.budget
+-        # 上一次 run 的软停标志由 _finish 清除；这里只清「打转」观测窗口
+-        self._recent.clear()
+-        self._last_step_cost = 0.0
+-        self._resume_run_tail = None
+-        self._judge_history = bool(task.judge_history)
+-        # 没设价格时「钱」维度根本没法量，但用户以为 --budget 2 在管事。警告一次。
+-        if budget.cost and not (budget.price_in or budget.price_out):
+-            self._emit("budget", 0, limit="cost", note="price_in/price_out 均为 0：cost 预算不会生效")
+-            self._record("budget", 0, {"limit": "cost",
+-                                       "note": "price_in/price_out are zero; cost budget is inert"})
+-        try:
+-            msgs = self._initial_messages(task)
+-        except FormatError as e:
+-            self._emit("fatal", 0, error=str(e))
+-            return Result(reason="fatal", answer=None, messages=[], error=str(e))
+-
+-        healed = heal_orphan_tool_calls(msgs)
+-        for m in healed:
+-            self._record("message", 0, m)
+-        # 判据视图：默认只装本次 run 新增的消息（压缩无权动）。
+-        # judge_history=True 时以整段历史为种子（续跑场景：上一次已经拿到的 flag 不在
+-        # 「本次新增」里，默认语义下判据看不见它）。仍是深拷贝，与 msgs 解绑。
+-        if task.judge_history:
+-            # 续跑且 checkpoint 里存过判据视图 → 用它（精确等于中断那一刻，含被 prune 掉的早期证据）；
+-            # 否则退回当前历史。
+-            seed = self._resume_run_tail or msgs
+-            run_tail = [copy.deepcopy(m) for m in seed]
+-        else:
+-            run_tail = [copy.deepcopy(m) for m in healed]
+-        self._run_tail = run_tail
+-        if healed:
+-            self._emit("healed", 0, count=len(healed))
+-            self._record("healed", 0, {"count": len(healed)})
+-
+-        self._synth_salt = uuid.uuid4().hex[:8]   # 合成 id 跨进程唯一（F1）；8 hex = 4.3B 空间
+-        self._call_uid = itertools.count(1)       # provider 不给 id 时按消息递增，跨消息也不撞
+-        start = time.monotonic()
+-        usage_total = {
+-            "prompt_tokens": 0, "completion_tokens": 0, "cache_hit_tokens": 0,
+-            "cache_miss_tokens": 0, "reasoning_tokens": 0, "total_tokens": 0,
+-        }
+-        cost = 0.0
+-        est_cost = 0.0
+-        step = 0
+-        self._meter_blind = 0
+-        # 不在这里清空 _pending_usage：run 与 run 之间策略调模型的用量
+-        # 属于「下一次 run 之前就花了」的钱，丢掉它等于预算静默漂移。
+-
+-        try:
+-            total_steps = max(0, int(budget.steps or 0))
+-        except (TypeError, ValueError):
+-            total_steps = 0   # steps=None / "many" 这类误用：不跑，而不是抛 TypeError 逃逸
+-
+-        for step in range(1, total_steps + 1):
+-            if self._stop:
+-                return self._finish("interrupted", None, msgs, step - 1, usage_total, cost)
+-
+-            # 压缩钩子：策略外挂，内核用快照比对内容身份
+-            if self.before_call:
+-                msgs = self._apply_before_call(msgs, step)
+-
+-            # 策略内部自己调的模型，用量在这里并入
+-            while self._pending_usage:
+-                src, u = self._pending_usage.pop(0)
+-                for k in usage_total:
+-                    usage_total[k] += u.get(k, 0) or 0
+-                charged = budget.charge(u)
+-                cost += charged
+-                self._emit("external_usage", step, source=src, cost=round(charged, 6),
+-                           cache_hit_tokens=u.get("cache_hit_tokens", 0),
+-                           reasoning_tokens=u.get("reasoning_tokens", 0))
+-                self._record("external_usage", step,
+-                             {"source": src, "usage": u, "cost": round(charged, 6)})
+-
+-            # 压缩自己花的钱也要当场拦住：不然下一步模型调用已经按了，等于多付一步
+-            if budget.cost and cost > budget.cost:
+-                self._emit("budget", step, limit="cost", used=round(cost, 4), source="compaction")
+-                return self._finish("budget", None, msgs, step - 1, usage_total, cost,
+-                                    error="cost exceeded after compaction")
+-
+-            if budget.seconds and time.monotonic() - start > budget.seconds:
+-                self._emit("budget", step, limit="seconds")
+-                return self._finish("budget", None, msgs, step - 1, usage_total, cost)
+-
+-            self._emit("step_start", step)
+-            try:
+-                msg = self._chat_with_retry(msgs, step, deadline=_deadline(start, budget.seconds))
+-            except LLMError as e:
+-                self._emit("fatal", step, error=str(e))
+-                self._record("fatal", step, {"error": str(e)})
+-                return self._finish("fatal", None, msgs, step - 1, usage_total, cost, error=str(e))
+-
+-            finish_reason = msg.pop("_finish_reason", None)
+-            raw_usage = msg.pop("_usage", {}) or {}
+-            if finish_reason == "length":
+-                # 不说的话，answer 是半句、判据失败也无痕迹。只留证据，不自动重试：
+-                # 重试会把已花掉的 token 再花一遍，是否重来交给 driver。
+-                self._emit("llm_truncated", step, model=getattr(self.llm, "model", None))
+-                self._record("llm_truncated", step, {"model": getattr(self.llm, "model", None)})
+-            blind_exceeded = False
+-            if not raw_usage:
+-                # 没有 usage 时不能记 0：记 0 = 低估 = 预算静默击穿
+-                self._meter_blind += 1
+-                est = self._estimate_step_cost(budget, cost, step, msgs)
+-                cost += est
+-                est_cost += est
+-                self._emit("metering_gap", step, model=getattr(self.llm, "model", None),
+-                           streak=self._meter_blind, estimated_cost=round(est, 6))
+-                self._record("metering_gap", step, {
+-                    "model": getattr(self.llm, "model", None),
+-                    "streak": self._meter_blind,
+-                    "estimated_cost": round(est, 6),
+-                })
+-                blind_exceeded = bool(budget.meter_blind_limit and self._meter_blind >= budget.meter_blind_limit)
+-            else:
+-                self._meter_blind = 0
+-                usage = extract_usage(raw_usage)
+-                if usage.get("anomalies"):
+-                    detail = "; ".join(usage["anomalies"])
+-                    self._emit("metering_gap", step, reason=detail)
+-                    self._record("metering_gap", step, {"anomalies": usage["anomalies"]})
+-                for k in usage_total:
+-                    usage_total[k] += usage.get(k, 0) or 0
+-                charged = budget.charge(usage)
+-                cost += charged
+-                self._last_step_cost = charged
+-
+-            # salt 里带递增号：一旦 provider 不给 id，纯 call_0 会在同一对话里到处重名
+-            # （tool_call_id 必须唯一，否则配对与 resume 都是碰运气）。
+-            clean = sanitize(msg, salt=f"{self._synth_salt}_{next(self._call_uid)}_")
+-            calls = tool_calls_of(clean, valid_names=self.tool_names)
+-            # 文本伪调用：把合成出来的 calls 回填到 assistant 上，
+-            # 否则历史里会出现「tool 消息引用了一个不存在的 tool_call_id」
+-            # —— 下一轮真 provider 直接 400，压缩也会永久拒收这段历史。
+-            if calls and not clean.get("tool_calls"):
+-                for c in calls:
+-                    if c.get("synthetic"):
+-                        c["id"] = f"{c['id']}-{self._synth_salt}"
+-                clean["tool_calls"] = [as_tool_call(c) for c in calls]
+-
+-            self._record("message", step, clean)
+-            msgs.append(clean)
+-            run_tail.append(copy.deepcopy(clean))
+-
+-            self._emit("assistant", step, content=clean.get("content"),
+-                       tool_calls=[c["name"] for c in calls],
+-                       synthetic=any(c["synthetic"] for c in calls))
+-
+-            # 计费盲区止损（放在落盘之后，本步模型输出不丢，孤儿由 _finish 自愈）
+-            if blind_exceeded:
+-                return self._finish(
+-                    "budget", None, msgs, step, usage_total, cost,
+-                    error=f"metering blind: 连续 {self._meter_blind} 步没有 usage，停止以免超支",
+-                )
+-            # 闪断绕过连续阈值：看累计估算占比（纯盲区交给上面的连续阈值）
+-            if usage_total["prompt_tokens"] and cost > 0 and est_cost > budget.meter_blind_ratio * cost:
+-                return self._finish(
+-                    "budget", None, msgs, step, usage_total, cost,
+-                    error=f"metering unreliable: 估算成本占比 {est_cost / cost:.0%} 过高",
+-                )
+-
+-            # 模型不再要工具：先判成功判据，再判 answer
+-            if not calls:
+-                text = clean.get("content") or ""
+-                if self._check_success(task, run_tail, step):
+-                    return self._finish("success", text, msgs, step, usage_total, cost)
+-                return self._finish("answer", text, msgs, step, usage_total, cost)
+-
+-            # 执行工具；软停 / 单步上限时，剩余调用补哨兵
+-            for i, c in enumerate(calls):
+-                if self._stop or (self.max_calls_per_step and i >= self.max_calls_per_step):
+-                    for rest in calls[i:]:
+-                        tmsg = sentinel(rest)
+-                        self._record("message", step, tmsg)
+-                        msgs.append(tmsg)
+-                        run_tail.append(copy.deepcopy(tmsg))
+-                    break
+-                self._emit("tool_start", step, name=c["name"], arguments=c["arguments"])
+-                result = dispatch_tool(self.dispatch, c)
+-                repeat = self._track_repeat(c, result)
+-                self._emit("tool_end", step, name=c["name"], chars=len(result),
+-                           error=c.get("parse_error"), repeat_count=repeat)
+-                tmsg = {"role": "tool", "tool_call_id": c["id"], "name": c["name"], "content": result}
+-                self._record("message", step, tmsg)
+-                msgs.append(tmsg)
+-                run_tail.append(copy.deepcopy(tmsg))
+-
+-            # 判据先于预算早退：避免「赢在超支那一步」被记成 budget
+-            if self._check_success(task, run_tail, step):
+-                return self._finish("success", None, msgs, step, usage_total, cost)
+-
+-            total_tokens = usage_total["prompt_tokens"] + usage_total["completion_tokens"]
+-            if budget.tokens and total_tokens > budget.tokens:
+-                self._emit("budget", step, limit="tokens", used=total_tokens)
+-                return self._finish("budget", None, msgs, step, usage_total, cost)
+-            if budget.cost and cost > budget.cost:
+-                self._emit("budget", step, limit="cost", used=round(cost, 4))
+-                return self._finish("budget", None, msgs, step, usage_total, cost)
+-            # 长工具跑完后再查一次秒，避免「早已超时还再付一次模型调用」
+-            if budget.seconds and time.monotonic() - start > budget.seconds:
+-                self._emit("budget", step, limit="seconds", used=round(time.monotonic() - start, 1))
+-                return self._finish("budget", None, msgs, step, usage_total, cost)
+-
+-        return self._finish("steps", None, msgs, step, usage_total, cost)
+-
+-    # ---------- 续跑
+-    def resume(
+-        self,
+-        path: str | Path,
+-        task: Task | None = None,
+-        instruction: str | None = None,
+-        strict: bool | None = None,
+-    ) -> Result:
+-        try:
+-            state = load_state(path)
+-        except FormatError as e:
+-            self._emit("fatal", 0, error=str(e))
+-            return Result(reason="fatal", answer=None, messages=[], error=str(e))
+-
+-        msgs = state["messages"]
+-        if not msgs:
+-            err = f"没有可续跑的历史: {path}"
+-            self._emit("fatal", 0, error=err)
+-            self._record("fatal", 0, {"error": err})
+-            return Result(reason="fatal", answer=None, messages=[], error=err)
+-
+-        # 没给 Recorder 就自动建一个：打开已有文件会自动播种 run_id / seq / epoch
+-        if self.recorder is None:
+-            try:
+-                self.recorder = self.recorder_factory(path)
+-            except Exception as e:
+-                err = f"续跑的记录不可写: {type(e).__name__}: {e}"
+-                self._emit("fatal", 0, error=err)
+-                self._record("fatal", 0, {"error": err})
+-                return Result(reason="fatal", answer=None, messages=msgs, error=err)
+-
+-        strict = self.strict_resume if strict is None else strict
+-        problems: list[str] = []
+-        meta = state["meta"]
+-        llm_model = getattr(self.llm, "model", None)
+-        if meta.get("model") and llm_model and meta["model"] != llm_model:
+-            problems.append(f"model {meta['model']} -> {llm_model}")
+-        hist_instr = next((m.get("content") for m in msgs if m.get("role") == "user"), None)
+-        new_instr = (task.instruction if task else instruction) or ""
+-        if new_instr and hist_instr and str(new_instr).strip() != str(hist_instr).strip():
+-            problems.append("instruction 与历史不一致（可能接错了题）")
+-        if problems:
+-            self._emit("resume_mismatch", 0, problems=problems, strict=strict)
+-            self._record("resume_mismatch", 0, {"problems": problems, "strict": strict})
+-            if strict:
+-                return Result(reason="fatal", answer=None, messages=msgs,
+-                              error="续跑校验失败: " + "; ".join(problems))
+-
+-        t = task or Task(instruction="", resume_from=Path(path))
+-        t.resume_from = Path(path)
+-        self._emit("step_start", 0, resumed_from=str(path), messages=len(msgs))
+-        return self.run(t)
+-
+-    # ---------- 内部
+-    def _initial_messages(self, task: Task) -> list[dict]:
+-        if task.resume_from:
+-            state = load_state(task.resume_from)
+-            self._resume_run_tail = state.get("run_tail")
+-            msgs = state["messages"]
+-            if msgs:
+-                # JSONL 即真相：不再重复插 system；只在老格式缺 system 时补一条
+-                if msgs[0].get("role") != "system":
+-                    msgs.insert(0, {"role": "system", "content": self.system})
+-                    self._record("message", 0, msgs[0])
+-                return msgs
+-        msgs = [{"role": "system", "content": self.system}]
+-        if task.instruction:
+-            msgs.append({"role": "user", "content": task.instruction})
+-        if self.recorder:
+-            for m in msgs:
+-                self._record("message", 0, m)
+-        return msgs
+-
+-
+-
+-    def _apply_before_call(self, msgs: list[dict], step: int) -> list[dict]:
+-        """压缩钩子：策略外挂，返回的自洽性与前缀稳定性由内核强制校验。"""
+-        # 策略可以声明 trigger_msgs：消息数不超过它时「一定不需要处理」。
+-        # 内核据此跳过快照与调用——快照是每步一次整条历史 deepcopy，实测 34µs/步，
+-        # 在「历史还短」的绝大多数步骤里纯属浪费。
+-        if self._before_trigger and len(msgs) <= self._before_trigger:
+-            return msgs
+-        snapshot = copy.deepcopy(msgs)   # 策略可以原地改，判据以快照为准
+-        try:
+-            new_msgs = self.before_call(msgs)
+-        except Exception as e:
+-            err = f"{type(e).__name__}: {e}"
+-            self._emit("compacted", step, ok=False, error=err)
+-            self._record("compacted", step, {"ok": False, "error": err})
+-            return snapshot
+-        if not isinstance(new_msgs, list) or not new_msgs:
+-            err = "before_call 必须返回非空 list"
+-            self._emit("compacted", step, ok=False, error=err)
+-            self._record("compacted", step, {"ok": False, "error": err})
+-            return snapshot
+-        # 元素必须是 dict：否则 check_rewrite 会抛 AttributeError 逃出 run()
+-        # （违反「异常不逃逸」），且策略的下游 bug 比压缩失败严重得多。
+-        if not all(isinstance(m, dict) for m in new_msgs):
+-            err = "before_call 返回的历史含非 dict 元素"
+-            self._emit("compacted", step, ok=False, error=err)
+-            self._record("compacted", step, {"ok": False, "error": err})
+-            return snapshot
+-
+-        ok, how = check_rewrite(snapshot, new_msgs, self.keep_last_units)
+-        if not ok:
+-            self._emit("compacted", step, ok=False, error=how)
+-            self._record("compacted", step, {"ok": False, "error": how})
+-            return snapshot
+-
+-        problem = verify_pairing(new_msgs)
+-        if problem:
+-            # 不接受破坏配对的历史：让模型 400 比拒绝更糟
+-            self._emit("compacted", step, ok=False, error=problem)
+-            self._record("compacted", step, {"ok": False, "error": problem})
+-            return snapshot
+-
+-        if how == "noop":
+-            self._emit("compacted", step, ok=True, how="noop", before=len(snapshot), after=len(snapshot))
+-            return snapshot
+-
+-        epoch = None
+-        if self.recorder:
+-            epoch = self.recorder.checkpoint(
+-                new_msgs, step,
+-                run_tail=self._run_tail if self._judge_history else None)   # 快照 + 开新 epoch
+-        self._emit("compacted", step, ok=True, how=how, before=len(snapshot),
+-                   after=len(new_msgs), epoch=epoch)
+-        self._record("compacted", step, {"ok": True, "how": how, "before": len(snapshot),
+-                                         "after": len(new_msgs), "epoch": epoch})
+-        return new_msgs
+-
+-    def _chat_with_retry(self, msgs: list[dict], step: int,
+-                         deadline: float | None = None) -> dict:
+-        """重试两层止损：不可重试的错误立即抛；重试期间也不许越过 budget.seconds。
+-
+-        只看步首那次时间检查是不够的：一次 180s 超时 × 4 次重试 = 12 分钟，
+-        budget.seconds 早就过了，内核却还在重试。
+-        """
+-        last: LLMError | None = None
+-        attempts = max(1, self.max_retries)   # 0 表示「不重试」，但仍要试一次
+-        for attempt in range(attempts):
+-            if deadline is not None and time.monotonic() > deadline:
+-                raise last or LLMError("budget.seconds 已耗尽，放弃重试")
+-            try:
+-                return self.llm.chat(msgs, self.tools)
+-            except LLMError as e:
+-                last = e
+-                if not getattr(e, "retryable", True) or attempt == attempts - 1:
+-                    raise
+-                delay = self.retry_base * (2 ** attempt)
+-                if deadline is not None and time.monotonic() + delay > deadline:
+-                    self._emit("retry", step, attempt=attempt + 1, delay=0,
+-                               error="budget.seconds 不足，放弃重试")
+-                    raise
+-                self._emit("retry", step, attempt=attempt + 1, delay=delay, error=str(e)[:200])
+-                self._record("retry", step, {"attempt": attempt + 1, "error": str(e)[:200]})
+-                if delay:
+-                    time.sleep(delay)
+-        raise last or LLMError("no llm attempt configured")
+-
+-
+-
+-
+-
+-    def _track_repeat(self, c: dict, result: str) -> int:
+-        """原地打转的观测：最近 stagnation_window 次里，同工具+同参数+同结果出现几次。
+-
+-        窗口装不下第二次出现时恒为 0 —— 等价于关闭该观测，不报错。
+-        想真看到重复，至少设 3。
+-        """
+-        if not self.stagnation_window:
+-            return 0
+-        key = f"{c['name']}:{hash(json.dumps(c.get('arguments'), sort_keys=True, ensure_ascii=False))}:{hash(result)}"
+-        self._recent.append(key)
+-        n = sum(1 for k in self._recent if k == key)
+-        return n if n >= 2 else 0
+-
+-    def _estimate_step_cost(self, budget: Budget, cost_so_far: float, step: int,
+-                            msgs: list[dict] | None = None) -> float:
+-        """缺 usage 时的保守估算：历史均值 / 上一步成本取大 → 预算均分 → 字符数粗估。
+-
+-        只用均值会系统性低估：上下文单调变长，真实成本在涨，均值永远追不上。
+-        上一步的实际成本是更好的下界。
+-        """
+-        if step > 1 and cost_so_far > 0:
+-            return max(cost_so_far / (step - 1), self._last_step_cost)
+-        if budget.cost and budget.steps:
+-            return budget.cost / max(budget.steps, 1)
+-        if msgs and (budget.price_in or budget.price_out):
+-            chars = sum(len(str(m.get("content") or "")) for m in msgs)
+-            return (chars / 4) * (budget.price_in + budget.price_out) / 1_000_000
+-        return 0.0
+-
+-    def _check_success(self, task: Task, run_tail: list[dict], step: int) -> bool:
+-        if not task.success:
+-            return False
+-        try:
+-            return bool(task.success(run_tail))
+-        except Exception as e:
+-            err = f"{type(e).__name__}: {e}"
+-            self._emit("success_error", step, error=err)
+-            self._record("success_error", step, {"error": err})
+-            return False
+-
+-    def _finish(self, reason: str, answer: str | None, msgs: list[dict], step: int,
+-                usage: dict, cost: float, error: str | None = None) -> Result:
+-        # 软停是一次性的：只作用于当前 run。在统一出口复位，
+-        # 否则同一个 Kernel 实例被复用（多题连跑）时会被上次的残留标志秒杀。
+-        self._stop = False
+-        # 所有退出路径统一自愈：孤儿 tool_call 补哨兵并落盘
+-        added = heal_orphan_tool_calls(msgs)
+-        for m in added:
+-            self._record("message", step, m)
+-        if added:
+-            self._emit("healed", step, count=len(added))
+-            self._record("healed", step, {"count": len(added)})
+-
+-        # done 只在这里写一次，caller 不预记（否则 success 会出现两条）
+-        self._record("done", step, {"reason": reason, "answer": answer, "error": error})
+-        self._emit("done", step, reason=reason, answer=answer, cost=round(cost, 6))
+-        return Result(reason=reason, answer=answer, messages=msgs, steps=step,
+-                      usage=dict(usage), cost=round(cost, 6), error=error)
++"""兼容层：已移到 `cici.engine.kernel`（老导入路径保留）。"""
++from ..engine.kernel import *  # noqa: F401,F403
++from ..engine import kernel as _src
++
++# 把源模块的**全部**属性转发过来（含 `__all__` 之外的名字与私有名）：
++# 老代码里有 `kmod.Recorder` 这种 monkeypatch 写法，只转 `__all__` 会断。
++globals().update({k: v for k, v in vars(_src).items() if not k.startswith("__")})
+diff -ruN '--exclude=__pycache__' Cici-core-v1.1.0/cici/core/llm.py Cici-core-v1.1.1/cici/core/llm.py
+--- Cici-core-v1.1.0/cici/core/llm.py	2026-12-09 21:24:30.994922900 +0800
++++ Cici-core-v1.1.1/cici/core/llm.py	2026-12-09 21:24:27.000000000 +0800
+@@ -1,166 +1,11 @@
+-"""LLM 后端：OpenAI 兼容客户端（零依赖）+ 离线 Mock。
++"""兼容层：已移到 `cici.providers.llm`（老导入路径保留）。
+ 
+-宽松解析在 `parsing.py`，用量解析在 `usage.py`；这里只留「发请求」「造消息」。
++老代码里 `from cici.core.llm import sanitize` 这类写法依赖当年的 re-export，
++这里按原样补齐；新代码请从 `cici.engine.parsing` / `cici.engine.usage` 导入。
+ """
+-from __future__ import annotations
++from ..providers.llm import *  # noqa: F401,F403
++from ..providers import llm as _src
++from ..engine.parsing import loose_json, parse_text_calls, sanitize, tool_calls_of  # noqa: F401
++from ..engine.usage import USAGE_FIELD_HINTS, extract_usage  # noqa: F401
+ 
+-import gzip
+-import json
+-import os
+-import urllib.error
+-import urllib.request
+-from typing import Any, Protocol
+-
+-from .parsing import (  # noqa: F401  (re-export：老代码从 llm 导入)
+-    loose_json,
+-    parse_text_calls,
+-    sanitize,
+-    tool_calls_of,
+-)
+-from .usage import USAGE_FIELD_HINTS, extract_usage  # noqa: F401
+-
+-__all__ = [
+-    "LLMError", "LLM", "OpenAILLM", "MockLLM", "call", "answer",
+-    "sanitize", "tool_calls_of", "parse_text_calls", "loose_json",
+-    "extract_usage", "USAGE_FIELD_HINTS",
+-]
+-
+-class LLMError(Exception):
+-    """模型调用失败（网络、429、5xx、超长）。内核据此决定重试。
+-
+-    retryable=False 表示重试也不会好（400 参数错、401 鉴权、404 路由）——
+-    重试只会白等，还会把 budget.seconds 吃掉。
+-    """
+-
+-    def __init__(self, message: str = "", *, retryable: bool = True) -> None:
+-        super().__init__(message)
+-        self.retryable = retryable
+-
+-
+-class LLM(Protocol):
+-    def chat(self, messages: list[dict], tools: list[dict]) -> dict: ...
+-
+-
+-class OpenAILLM:
+-    """OpenAI 兼容 /chat/completions。五家国模 + 百炼聚合都用这一个。"""
+-
+-    def __init__(
+-        self,
+-        base_url: str | None = None,
+-        api_key: str | None = None,
+-        model: str | None = None,
+-        extra_body: dict | None = None,
+-        temperature: float | None = None,
+-        timeout: int = 180,
+-    ) -> None:
+-        self.base_url = (base_url or os.environ.get("CICI_BASE_URL", "https://api.deepseek.com")).rstrip("/")
+-        self.api_key = api_key or os.environ.get("CICI_API_KEY", "")
+-        self.model = model or os.environ.get("CICI_MODEL", "deepseek-flash")
+-        self.extra_body = extra_body or {}
+-        self.temperature = temperature
+-        self.timeout = timeout
+-
+-    def chat(self, messages: list[dict], tools: list[dict]) -> dict:
+-        payload: dict[str, Any] = {"model": self.model, "messages": messages}
+-        if self.temperature is not None:
+-            payload["temperature"] = self.temperature
+-        if tools:
+-            payload["tools"] = tools
+-            payload["tool_choice"] = "auto"
+-        payload.update(self.extra_body)
+-
+-        req = urllib.request.Request(
+-            f"{self.base_url}/chat/completions",
+-            data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+-            headers={
+-                "Content-Type": "application/json",
+-                "Authorization": f"Bearer {self.api_key}",
+-            },
+-            method="POST",
+-        )
+-        try:
+-            with urllib.request.urlopen(req, timeout=self.timeout) as r:
+-                raw = r.read()
+-                encoding = (r.headers.get("Content-Encoding") or "").lower()
+-        except urllib.error.HTTPError as e:
+-            # HTTPError 自己持有一个 response 对象：不 close 就每次报错泄漏一个连接
+-            try:
+-                body = e.read().decode("utf-8", "replace")[:800]
+-            finally:
+-                try:
+-                    e.close()
+-                except Exception:
+-                    pass
+-            # 4xx 里只有 408/409/425/429 是「等一会儿会好」；其余重试无意义
+-            retryable = e.code in (408, 409, 425, 429) or e.code >= 500
+-            raise LLMError(f"HTTP {e.code}: {body}", retryable=retryable) from e
+-        except Exception as e:
+-            # 网络层的一切：URLError / TimeoutError / ConnectionResetError /
+-            # http.client.IncompleteRead（Content-Length 没读满）/ OSError。
+-            # 一个都不能漏——内核的「重试后降级」完全建立在 LLMError 上。
+-            raise LLMError(f"{type(e).__name__}: {e}") from e
+-
+-        if "gzip" in encoding:
+-            # 有些网关不看请求头就无条件 gzip：不主动解压的话下游只会得到乱码
+-            try:
+-                raw = gzip.decompress(raw)
+-            except Exception as e:
+-                raise LLMError(f"gzip 解压失败: {type(e).__name__}: {e}") from e
+-        try:
+-            data = json.loads(raw.decode("utf-8"))
+-        except (UnicodeDecodeError, json.JSONDecodeError) as e:
+-            raise LLMError(f"响应不是 UTF-8 JSON: {type(e).__name__}: {str(e)[:200]}") from e
+-
+-        # 结构逐层校验：网关返回 null / 顶层数组 / choices 为空 / message 为字符串
+-        # 都不是“模型说错话”，而是“这个响应读不了”
+-        choices = data.get("choices") if isinstance(data, dict) else None
+-        if not isinstance(choices, list) or not choices:
+-            raise LLMError(f"响应结构异常: {str(data)[:300]}")
+-        msg = choices[0].get("message") if isinstance(choices[0], dict) else None
+-        if not isinstance(msg, dict):
+-            raise LLMError(f"响应结构异常: {str(choices[0])[:300]}")
+-        usage = data.get("usage")
+-        msg["_usage"] = usage if isinstance(usage, dict) else {}
+-        msg["_finish_reason"] = choices[0].get("finish_reason")
+-        return msg
+-
+-
+-class MockLLM:
+-    """按脚本返回预设消息，用于离线跑通内核与测试。"""
+-
+-    def __init__(self, script: list[dict], usage: dict | None = None,
+-                 model: str = "mock-v1") -> None:
+-        self.script = list(script)
+-        self.model = model
+-        self.usage = usage or {"prompt_tokens": 100, "completion_tokens": 20}
+-        self.calls = 0
+-        self.seen: list[list[dict]] = []
+-
+-    def chat(self, messages: list[dict], tools: list[dict]) -> dict:
+-        self.calls += 1
+-        self.seen.append([dict(m) for m in messages])
+-        if not self.script:
+-            raise LLMError("mock 脚本已用尽")
+-        msg = dict(self.script.pop(0))
+-        msg["_usage"] = self.usage
+-        return msg
+-
+-
+-def call(name: str, arguments: dict | str, id: str = "") -> dict:
+-    """测试/演示用：造一条带 tool_call 的 assistant 消息。"""
+-    return {
+-        "role": "assistant",
+-        "content": None,
+-        "tool_calls": [{
+-            "id": id or f"call_{name}",
+-            "type": "function",
+-            "function": {
+-                "name": name,
+-                "arguments": arguments if isinstance(arguments, str) else json.dumps(arguments, ensure_ascii=False),
+-            },
+-        }],
+-    }
+-
+-
+-def answer(text: str) -> dict:
+-    return {"role": "assistant", "content": text}
++globals().update({k: v for k, v in vars(_src).items() if not k.startswith("__")})
+diff -ruN '--exclude=__pycache__' Cici-core-v1.1.0/cici/core/models.py Cici-core-v1.1.1/cici/core/models.py
+--- Cici-core-v1.1.0/cici/core/models.py	2026-12-09 21:24:31.014732500 +0800
++++ Cici-core-v1.1.1/cici/core/models.py	2026-12-09 21:24:27.000000000 +0800
+@@ -1,123 +1,7 @@
+-"""内核的数据结构：预算、任务、结果。
+-
+-这三个类不依赖任何其它内核模块，单独放一个文件，方便被 driver / CLI 直接 import，
+-也让 `kernel.py` 只剩「循环 + 钩子 + 收尾」。
+-"""
+-from __future__ import annotations
+-
+-from dataclasses import dataclass, field
+-from pathlib import Path
+-from typing import Callable
+-
+-@dataclass
+-class Budget:
+-    """预算：步数 / token / 秒 / 钱，任一超限即收尾。
+-
+-    price_* 单位是「元 / 百万 token」。cache_hit 单价单独给，
+-    因为 DeepSeek 缓存命中比未命中便宜约 50 倍。
+-
+-    meter_blind_limit / meter_blind_ratio：缺 usage 的两种止损。
+-    缺 usage 时按估算值计费（不是 0）——记 0 只会低估真实成本，
+-    让预算被静默击穿，恰好反了「防超支」的初衷。
+-    """
+-
+-    steps: int = 40
+-    tokens: int | None = None
+-    seconds: float | None = None
+-    cost: float | None = None
+-    price_in: float = 0.0
+-    price_out: float = 0.0
+-    price_in_cached: float | None = None   # None = 与 price_in 相同（保守）
+-    meter_blind_limit: int = 3             # 连续缺 usage 的止损阈值，0 = 不限
+-    meter_blind_ratio: float = 0.3         # 估算成本占比超过它 → metering unreliable
+-
+-    def charge(self, usage: dict) -> float:
+-        prompt = int(usage.get("prompt_tokens") or 0)
+-        completion = int(usage.get("completion_tokens") or 0)
+-        cache_hit = int(usage.get("cache_hit_tokens") or 0)
+-        cache_hit = max(0, min(cache_hit, prompt))
+-        cached_price = self.price_in if self.price_in_cached is None else self.price_in_cached
+-        return (
+-            (prompt - cache_hit) * self.price_in
+-            + cache_hit * cached_price
+-            + completion * self.price_out
+-        ) / 1_000_000
+-
+-
+-@dataclass
+-class Task:
+-    instruction: str
+-    workspace: Path = field(default_factory=lambda: Path("."))
+-    # 成功判据：内核把「本次 run 新增的消息」交给它，与压缩无关。
+-    success: Callable[[list[dict]], bool] | None = None
+-    budget: Budget = field(default_factory=Budget)
+-    resume_from: Path | None = None
+-    # 续跑时判据要不要连旧历史一起看。默认关（行为与 0.5.7 一致）；
+-    # 打开后 success 会看到 system / 首条 user，因此 system prompt 里不能写 flag 字样。
+-    judge_history: bool = False
+-
+-
+-@dataclass
+-class Result:
+-    reason: str            # answer | success | steps | budget | interrupted | fatal
+-    answer: str | None
+-    messages: list[dict] = field(default_factory=list)
+-    steps: int = 0
+-    usage: dict = field(default_factory=dict)
+-    cost: float = 0.0
+-    error: str | None = None
+-
+-    @property
+-    def ok(self) -> bool:
+-        return self.reason in ("answer", "success")
+-
+-    @property
+-    def reasoning_tokens(self) -> int:
+-        return int(self.usage.get("reasoning_tokens") or 0)
+-
+-    @property
+-    def cache_hit_tokens(self) -> int:
+-        return int(self.usage.get("cache_hit_tokens") or 0)
+-
+-    @property
+-    def cache_miss_tokens(self) -> int:
+-        return int(self.usage.get("cache_miss_tokens") or 0)
+-
+-    @property
+-    def last_text(self) -> str | None:
+-        """非 answer/success 终态时，最后一段有用正文在这里，不在 answer。"""
+-        for m in reversed(self.messages):
+-            if m.get("role") == "assistant" and m.get("content"):
+-                return m["content"]
+-        return None
+-
+-    @property
+-    def cache_hit_rate(self) -> float:
+-        """只统计有用量测的步：盲区步不进分母。"""
+-        total = self.cache_hit_tokens + self.cache_miss_tokens
+-        return round(self.cache_hit_tokens / total, 4) if total else 0.0
+-
+-
+-def estimate_step_cost(budget: Budget, cost_so_far: float, step: int,
+-                       last_step_cost: float = 0.0,
+-                       msgs: list[dict] | None = None) -> float:
+-    """缺 usage 时的保守估算：历史均值 / 上一步成本取大 → 预算均分 → 字符数粗估。
+-
+-    只用均值会系统性低估：上下文单调变长，真实成本在涨，均值永远追不上。
+-    上一步的实际成本是更好的下界。
+-    """
+-    if step > 1 and cost_so_far > 0:
+-        return max(cost_so_far / (step - 1), last_step_cost)
+-    if budget.cost and budget.steps:
+-        return budget.cost / max(budget.steps, 1)
+-    if msgs and (budget.price_in or budget.price_out):
+-        chars = sum(len(str(m.get("content") or "")) for m in msgs)
+-        return (chars / 4) * (budget.price_in + budget.price_out) / 1_000_000
+-    return 0.0
+-
+-__all__ = [
+-    "Budget",
+-    "Task",
+-    "Result",
+-    "estimate_step_cost",
+-]
++"""兼容层：已移到 `cici.engine.models`（老导入路径保留）。"""
++from ..engine.models import *  # noqa: F401,F403
++from ..engine import models as _src
++
++# 把源模块的**全部**属性转发过来（含 `__all__` 之外的名字与私有名）：
++# 老代码里有 `kmod.Recorder` 这种 monkeypatch 写法，只转 `__all__` 会断。
++globals().update({k: v for k, v in vars(_src).items() if not k.startswith("__")})
+diff -ruN '--exclude=__pycache__' Cici-core-v1.1.0/cici/core/parsing.py Cici-core-v1.1.1/cici/core/parsing.py
+--- Cici-core-v1.1.0/cici/core/parsing.py	2026-12-09 21:24:30.994922900 +0800
++++ Cici-core-v1.1.1/cici/core/parsing.py	2026-12-09 21:24:27.000000000 +0800
+@@ -1,244 +1,7 @@
+-"""宽松解析：把国模五花八门的输出收拾成内核认识的结构。
+-
+-国模的 tool_calls 五花八门：arguments 常被 ``` 包裹、前后带解释文字、甚至用文本假装调用。
+-所有容错都收敛在这一层，内核只吃干净结果。这里全是纯函数，不认识 HTTP、不认识内核。
+-"""
+-from __future__ import annotations
+-
+-import itertools
+-import json
+-import re
+-from typing import Any
+-
+-_ROLES = ("system", "user", "assistant", "tool")
+-_SYNTH_SEQ = itertools.count(1)
+-
+-
+-def _synth_id(prefix: str) -> str:
+-    """合成调用的 id 必须全局唯一：同一次 run 里多次伪调用撞名会让配对错乱。"""
+-    return f"{prefix}_{next(_SYNTH_SEQ)}"
+-
+-
+-_FENCE = re.compile(r"^\s*```(?:json|JSON)?\s*(.*?)\s*```\s*$", re.S)
+-
+-
+-_TEXT_CALL = re.compile(r"<tool_call>\s*(\{.*?\})\s*</tool_call>", re.S)
+-
+-
+-#: 只定位「name + arguments 起点」；arguments 的完整边界交给 _scan_object 做括号平衡。
+-#: 用非贪婪 `\{.*?\}` 会在嵌套对象（{"a":{"b":1}}）的第一个 `}` 处截断，
+-#: 参数就永远解析失败 —— 工具不执行、模型反复重试。
+-_FAKE_CALL = re.compile(
+-    r'\{\s*"name"\s*:\s*"([A-Za-z_][\w.-]*)"\s*,\s*"arguments"\s*:\s*(?=\{)', re.S
+-)
+-
+-
+-_ACTION_LINE = re.compile(r"^\s*(?:Action|action|工具)\s*[:：]\s*([A-Za-z_][\w.-]*)\s*$", re.M)
+-
+-
+-def _scan_object(text: str, start: int) -> str | None:
+-    """从 text[start]（必须是 `{`）起，做带字符串感知的括号平衡扫描。"""
+-    if start >= len(text) or text[start] != "{":
+-        return None
+-    depth = 0
+-    in_str = False
+-    esc = False
+-    for i in range(start, len(text)):
+-        ch = text[i]
+-        if in_str:
+-            if esc:
+-                esc = False
+-            elif ch == "\\":
+-                esc = True
+-            elif ch == '"':
+-                in_str = False
+-            continue
+-        if ch == '"':
+-            in_str = True
+-        elif ch == "{":
+-            depth += 1
+-        elif ch == "}":
+-            depth -= 1
+-            if depth == 0:
+-                return text[start : i + 1]
+-    return None
+-
+-
+-def _unwrap(text: str) -> str:
+-    """剥掉 ``` 包裹与首尾噪声，尽量留出 JSON 本体。"""
+-    s = text.strip()
+-    m = _FENCE.match(s)
+-    if m:
+-        s = m.group(1).strip()
+-    if s.startswith("{") and s.endswith("}"):
+-        return s
+-    i, j = s.find("{"), s.rfind("}")
+-    if i != -1 and j > i:
+-        return s[i : j + 1]
+-    return s
+-
+-
+-def loose_json(raw: Any) -> tuple[dict, str | None]:
+-    """把模型给的 arguments 变成 dict，失败时返回 (空 dict, 错误说明)。"""
+-    if raw is None:
+-        return {}, "arguments 为空"
+-    if isinstance(raw, dict):
+-        return raw, None
+-    if not isinstance(raw, str):
+-        return {}, f"arguments 类型异常: {type(raw).__name__}"
+-
+-    candidates = [raw.strip(), _unwrap(raw), _unwrap(raw).replace("'", '"')]
+-    err = ""
+-    for cand in candidates:
+-        if not cand:
+-            continue
+-        try:
+-            val = json.loads(cand)
+-        except json.JSONDecodeError as e:
+-            err = f"{e.msg} (pos {e.pos})"
+-            continue
+-        if isinstance(val, dict):
+-            return val, None
+-        err = f"JSON 顶层不是对象: {type(val).__name__}"
+-    return {}, f"JSON 解析失败: {err or '空内容'}"
+-
+-
+-def _is_pure_call(content: str) -> bool:
+-    """整条 content 就是一个调用体（没有夹带自然语言）。
+-
+-    这条判断是必要的：CTF 里目标 API 常返回 {"name":..,"arguments":..}，
+-    模型会把它摘录进正文，若无条件当成伪调用就会死循环。
+-    """
+-    if not isinstance(content, str):
+-        return False   # provider 返回分段 content（list）时不能当文本处理
+-    s = content.strip()
+-    if not s:
+-        return False
+-    if re.fullmatch(r"<tool_call>.*</tool_call>", s, re.S):
+-        return True
+-    if s.startswith("{") and s.endswith("}"):
+-        try:
+-            json.loads(s)
+-            return True
+-        except json.JSONDecodeError:
+-            pass
+-    m = _FENCE.match(s)
+-    if m:
+-        inner = m.group(1).strip()
+-        if inner.startswith("{") and inner.endswith("}"):
+-            try:
+-                json.loads(inner)
+-                return True
+-            except json.JSONDecodeError:
+-                return False
+-    if re.fullmatch(r"(?:Action|action|工具)\s*[:：]\s*[A-Za-z_][\w.-]*\s*\n?\s*\{.*\}", s, re.S):
+-        return True
+-    return False
+-
+-
+-def parse_text_calls(
+-    content: str, valid_names: set[str] | None = None, require_pure: bool = True
+-) -> list[dict]:
+-    """模型没有 tool_calls 字段，而是把调用写在文本里时的兜底。
+-
+-    require_pure=True 时，正文夹带的 JSON 一律不认（只认整条纯调用体）。
+-    valid_names 给了就只认名单内的工具名——内核仍然是盲调，这只是护栏。
+-    """
+-    if not isinstance(content, str) or not content:
+-        return []
+-    if require_pure and not _is_pure_call(content):
+-        return []
+-    found: list[dict] = []
+-    for m in _TEXT_CALL.finditer(content):
+-        obj, err = loose_json(m.group(1))
+-        name = obj.get("name") or obj.get("tool") or obj.get("tool_name")
+-        inner = obj.get("arguments", obj.get("args", obj.get("parameters", {})))
+-        args, err2 = loose_json(inner) if not isinstance(inner, dict) else (inner, None)
+-        if name and (valid_names is None or name in valid_names):
+-            found.append({"id": _synth_id("text"), "name": name, "arguments": args,
+-                          "raw": m.group(1), "parse_error": err or err2, "synthetic": True})
+-    if found:
+-        return found
+-    for m in _FAKE_CALL.finditer(content):
+-        if valid_names is not None and m.group(1) not in valid_names:
+-            continue
+-        blob = _scan_object(content, m.end()) or ""
+-        args, err = loose_json(blob) if blob else ({}, "arguments 不是完整 JSON 对象")
+-        found.append({"id": _synth_id("fake"), "name": m.group(1), "arguments": args,
+-                      "raw": blob, "parse_error": err, "synthetic": True})
+-    if found:
+-        return found
+-    # 最后一招：Action: 行 + 后面的 JSON 块
+-    actions = list(_ACTION_LINE.finditer(content))
+-    for idx, m in enumerate(actions):
+-        if valid_names is not None and m.group(1) not in valid_names:
+-            continue
+-        # 截止到下一个 Action 行：否则第一条的 tail 会把后面的 Action 全吞进来，
+-        # loose_json 取「第一个 { 到最后一个 }」→ 必然解析失败（多步 ReAct 全废）。
+-        end = actions[idx + 1].start() if idx + 1 < len(actions) else len(content)
+-        tail = content[m.end() : end]
+-        args, err = loose_json(tail)
+-        found.append({"id": _synth_id("act"), "name": m.group(1), "arguments": args,
+-                      "raw": tail[:200], "parse_error": err, "synthetic": True})
+-    return found
+-
+-
+-def tool_calls_of(msg: dict, valid_names: set[str] | None = None) -> list[dict]:
+-    """统一出口：正规 tool_calls 全留；文本伪调用额外过滤。"""
+-    out: list[dict] = []
+-    calls_raw = msg.get("tool_calls")
+-    for i, c in enumerate(calls_raw if isinstance(calls_raw, list) else []):
+-        fn = c.get("function") or {}
+-        args, err = loose_json(fn.get("arguments"))
+-        out.append({
+-            "id": c.get("id") or f"call_{i}",
+-            "name": fn.get("name") or "",
+-            "arguments": args,
+-            "raw": fn.get("arguments"),
+-            "parse_error": err,
+-            "synthetic": False,
+-        })
+-    if out:
+-        return out
+-    return parse_text_calls(msg.get("content") or "", valid_names=valid_names)
+-
+-
+-def sanitize(msg: dict, salt: str = "") -> dict:
+-    """进历史前的清洗：丢推理内容、丢内部字段，保留 tool_calls 结构。
+-
+-    salt：provider 没给 id 时拿来拆开「同一个 call_0」——跨消息 / 跨步复用同一 id
+-    会让配对变成碰运气（同一对话里 tool_call_id 必须唯一）。
+-    """
+-    role = msg.get("role")
+-    if role not in _ROLES:
+-        role = "assistant"   # 非法 role 进历史 = 下一次 request 直接 400
+-    content = msg.get("content")
+-    calls = msg.get("tool_calls")
+-    if not isinstance(calls, list):
+-        calls = []          # 坏历史（tool_calls 不是 list）不能把清洗带走
+-    calls = [c for c in calls if isinstance(c, dict)]
+-    clean: dict[str, Any] = {"role": role}
+-    clean["content"] = content if content is not None else (None if calls else "")
+-    if calls:
+-        out_calls = []
+-        for i, c in enumerate(calls):
+-            fn = c.get("function")
+-            if not isinstance(fn, dict):
+-                fn = {}      # 坏 provider：function 是字符串/None
+-            out_calls.append({
+-                "id": c.get("id") or f"call_{salt}{i}",
+-                "type": "function",
+-                "function": {
+-                    "name": fn.get("name") if isinstance(fn.get("name"), str) else "",
+-                    "arguments": fn.get("arguments") or "{}",
+-                },
+-            })
+-        clean["tool_calls"] = out_calls
+-    return clean
+-
+-__all__ = [
+-    "loose_json",
+-    "parse_text_calls",
+-    "tool_calls_of",
+-    "sanitize",
+-]
++"""兼容层：已移到 `cici.engine.parsing`（老导入路径保留）。"""
++from ..engine.parsing import *  # noqa: F401,F403
++from ..engine import parsing as _src
++
++# 把源模块的**全部**属性转发过来（含 `__all__` 之外的名字与私有名）：
++# 老代码里有 `kmod.Recorder` 这种 monkeypatch 写法，只转 `__all__` 会断。
++globals().update({k: v for k, v in vars(_src).items() if not k.startswith("__")})
+diff -ruN '--exclude=__pycache__' Cici-core-v1.1.0/cici/core/record.py Cici-core-v1.1.1/cici/core/record.py
+--- Cici-core-v1.1.0/cici/core/record.py	2026-12-09 21:24:31.007144900 +0800
++++ Cici-core-v1.1.1/cici/core/record.py	2026-12-09 21:24:27.000000000 +0800
+@@ -1,218 +1,7 @@
+-"""JSONL 运行记录：只追加的写入器。
+-
+-行格式（v1）：
+-
+-    {"v":1,"run_id":"a1b2c3","model":"deepseek-flash","epoch":0,
+-     "seq":37,"step":3,"t":1764720000.123,"kind":"message","data":{...}}
+-
+-- `seq` 全局单调，跨 resume 递增，是重放排序的权威
+-- `step` 只是本次 run 的循环局部计数，resume 后从 1 重新开始
+-- `run_id` / `model` 用来发现"把 A 题历史接进 B 题"
+-- `epoch` 在上下文压缩时 +1
+-
+-为什么需要 `checkpoint`：日志是只追加的，而压缩会把历史变短。
+-只按 `message` 行重建会得到「压缩前 + 压缩后新写的」，等于压缩白做。
+-所以每次开新 epoch 时写一行完整快照，重建时从末尾最近的 checkpoint 起算。
+-
+-读取与重建在 `journal.py`，这里只有 `Recorder`。
+-"""
+-from __future__ import annotations
+-
+-import json
+-import os
+-import time
+-import uuid
+-from pathlib import Path
+-from typing import Any
+-
+-from .journal import (
+-    FORMAT_VERSION,
+-    FormatError,
+-    check_version,
+-    load_messages,
+-    load_state,
+-    meta_of,
+-    read_events,
+-)
+-
+-class Recorder:
+-    def __init__(
+-        self,
+-        path: str | Path,
+-        run_id: str | None = None,
+-        model: str | None = None,
+-        epoch: int | None = None,
+-        fmt_version: int = FORMAT_VERSION,
+-    ) -> None:
+-        self.path = Path(path)
+-        self.path.parent.mkdir(parents=True, exist_ok=True)
+-        self.fmt = fmt_version
+-        self.model = model
+-
+-        existing = read_events(self.path)
+-        # 先校验格式版本：向更新的格式追加 v1 行 = 把一个本来只是「读不了」的文件
+-        # 变成「永远读不了」，原记录再也没法被旧内核完整重建。
+-        check_version(existing)
+-        meta = meta_of(existing)
+-        # 续写同一个文件时继承 run_id，避免把同一次运行拆成两段
+-        self.run_id = run_id or meta.get("run_id") or uuid.uuid4().hex[:12]
+-        if self.model is None:
+-            self.model = meta.get("model")
+-        # epoch 也要从文件播种，否则续写会让 epoch 从 1 掉回 0 再涨回去
+-        self.epoch = epoch if epoch is not None else max(
+-            (int(x.get("epoch") or 0) for x in existing), default=int(meta.get("epoch") or 0))
+-        self.seq = max((int(r.get("seq") or 0) for r in existing), default=0) + 1
+-        self._fh = self.path.open("a", encoding="utf-8")
+-        self._size = self.path.stat().st_size
+-        # 跨进程锁（可选）：拿不到就退化为无锁，不因环境差异把记录写死
+-        self._lock_fh = None
+-        try:
+-            self._lock_fh = self.path.with_name(self.path.name + ".lock").open("a+b")
+-        except OSError:
+-            self._lock_fh = None
+-
+-    # ---------- 写
+-    def _last_seq(self) -> int:
+-        """取文件里最后一条能解析的行的 seq（只看尾部，不整读）。"""
+-        try:
+-            with self.path.open("rb") as fh:
+-                fh.seek(0, 2)
+-                size = fh.tell()
+-                if size == 0:
+-                    return 0
+-                fh.seek(max(0, size - 1_048_576))
+-                tail = fh.read()
+-        except OSError:
+-            return 0
+-        for raw in reversed(tail.split(b"\n")):
+-            raw = raw.strip()
+-            if not raw:
+-                continue
+-            try:
+-                row = json.loads(raw.decode("utf-8", "replace"))
+-            except Exception:
+-                continue
+-            if isinstance(row, dict) and isinstance(row.get("seq"), int):
+-                return row["seq"]
+-        # 尾部 1MB 里没有完整行（超大行被窗口切开）→ 全量兑底
+-        return max((int(r.get("seq") or 0) for r in read_events(self.path)), default=0)
+-
+-    def _sync_from_file(self) -> None:
+-        """文件被另一个 Recorder 写过了 → 重新对齐 seq 水位。
+-
+-        不加文件锁也能保证 seq 不撞：每次写前比一下文件大小，
+-        变了就从尾部取权威水位。代价是每次写多一次 stat（微秒级）。
+-        """
+-        try:
+-            size = self.path.stat().st_size
+-        except OSError:
+-            return
+-        if size == self._size:
+-            return
+-        self.seq = max(self.seq, self._last_seq() + 1)
+-        self._size = size
+-
+-    def _lock(self) -> None:
+-        if self._lock_fh is None:
+-            return
+-        try:
+-            if os.name == "nt":
+-                import msvcrt
+-                self._lock_fh.seek(0)
+-                msvcrt.locking(self._lock_fh.fileno(), msvcrt.LK_LOCK, 1)
+-            else:
+-                import fcntl
+-                fcntl.flock(self._lock_fh.fileno(), fcntl.LOCK_EX)
+-        except Exception:
+-            pass
+-
+-    def _unlock(self) -> None:
+-        if self._lock_fh is None:
+-            return
+-        try:
+-            if os.name == "nt":
+-                import msvcrt
+-                self._lock_fh.seek(0)
+-                msvcrt.locking(self._lock_fh.fileno(), msvcrt.LK_UNLCK, 1)
+-            else:
+-                import fcntl
+-                fcntl.flock(self._lock_fh.fileno(), fcntl.LOCK_UN)
+-        except Exception:
+-            pass
+-
+-    def append(self, kind: str, step: int, data: Any) -> None:
+-        self._lock()
+-        try:
+-            self._sync_from_file()
+-            row = {
+-                "v": self.fmt,
+-                "run_id": self.run_id,
+-                "model": self.model,
+-                "epoch": self.epoch,
+-                "seq": self.seq,
+-                "step": step,
+-                "t": round(time.time(), 3),
+-                "kind": kind,
+-                "data": data,
+-            }
+-            self.seq += 1
+-            # default=str：策略/工具往消息里塞了 datetime / Path 这类对象时，
+-            # 不能把整个 run 带走（不变量 4：任何时刻 messages 可序列化）。
+-            line = json.dumps(row, ensure_ascii=False, default=str) + "\n"
+-            self._fh.write(line)
+-            self._fh.flush()
+-            self._size += len(line.encode("utf-8"))
+-        finally:
+-            self._unlock()
+-
+-    def checkpoint(self, msgs: list[dict], step: int,
+-                   run_tail: list[dict] | None = None) -> int:
+-        """压缩后写完整历史快照，并开新 epoch。返回新 epoch。
+-
+-        run_tail：判据视图（可能含已被 prune 掉的早期消息）。只在
+-        `Task.judge_history=True` 时传，否则历史体积会白涨一倍。
+-        """
+-        self.epoch += 1
+-        data: dict[str, Any] = {"msgs": msgs, "epoch": self.epoch}
+-        if run_tail is not None:
+-            data["run_tail"] = run_tail
+-        self.append("checkpoint", step, data)
+-        return self.epoch
+-
+-    def next_epoch(self) -> int:
+-        """只开 epoch 不写快照（留给不需要快照的场景）。"""
+-        self.epoch += 1
+-        return self.epoch
+-
+-    def close(self) -> None:
+-        try:
+-            self._fh.close()
+-        except Exception:
+-            pass
+-        try:
+-            if self._lock_fh is not None:
+-                self._lock_fh.close()
+-        except Exception:
+-            pass
+-
+-    def __enter__(self) -> "Recorder":
+-        return self
+-
+-    def __exit__(self, *exc: Any) -> None:
+-        self.close()
+-
+-    def __del__(self) -> None:  # fd 兜底：忘了 with / 忘了 close 也不泄漏
+-        try:
+-            self._fh.close()
+-        except Exception:
+-            pass
+-        try:
+-            if getattr(self, "_lock_fh", None) is not None:
+-                self._lock_fh.close()
+-        except Exception:
+-            pass
+-
+-__all__ = [
+-    "Recorder", "FORMAT_VERSION", "FormatError",
+-    "load_messages", "load_state", "read_events", "load_meta",
+-]
++"""兼容层：已移到 `cici.storage.record`（老导入路径保留）。"""
++from ..storage.record import *  # noqa: F401,F403
++from ..storage import record as _src
++
++# 把源模块的**全部**属性转发过来（含 `__all__` 之外的名字与私有名）：
++# 老代码里有 `kmod.Recorder` 这种 monkeypatch 写法，只转 `__all__` 会断。
++globals().update({k: v for k, v in vars(_src).items() if not k.startswith("__")})
+diff -ruN '--exclude=__pycache__' Cici-core-v1.1.0/cici/core/usage.py Cici-core-v1.1.1/cici/core/usage.py
+--- Cici-core-v1.1.0/cici/core/usage.py	2026-12-09 21:24:31.003393700 +0800
++++ Cici-core-v1.1.1/cici/core/usage.py	2026-12-09 21:24:27.000000000 +0800
+@@ -1,98 +1,7 @@
+-"""usage 解析：各家字段名不同，统一成内核认识的形状。
+-
+-未 probe 前不假设字段语义，一律 clamp：拿错字段比没字段更贵。
+-"""
+-from __future__ import annotations
+-
+-USAGE_FIELD_HINTS = {
+-    "deepseek": {"cache_hit": ["prompt_cache_hit_tokens", "prompt_tokens_details.cached_tokens"],
+-                 "cache_miss": ["prompt_cache_miss_tokens"],
+-                 "reasoning": ["completion_tokens_details.reasoning_tokens"]},
+-    "glm": {"cache_hit": ["prompt_tokens_details.cached_tokens"],
+-            "reasoning": ["completion_tokens_details.reasoning_tokens"]},
+-    "qwen": {"cache_hit": ["prompt_tokens_details.cached_tokens"],
+-             "reasoning": ["completion_tokens_details.reasoning_tokens"]},
+-    "kimi": {"cache_hit": ["prompt_tokens_details.cached_tokens", "cached_tokens"],
+-             "reasoning": ["reasoning_tokens"]},
+-    "minimax": {"cache_hit": ["cache_hit_tokens", "cached_tokens"],
+-                "reasoning": ["reasoning_tokens"]},
+-    # 百炼聚合：实测 qwen4-max / glm-5.4 / kimi-k3.1-pro 三家结构完全一致
+-    "bailian": {"cache_hit": ["prompt_tokens_details.cached_tokens"],
+-                "reasoning": ["completion_tokens_details.reasoning_tokens"]},
+-}
+-
+-
+-def _as_int(value) -> int:
+-    """把任意字段值挤成 int：网关会回字符串、布尔、甚至对象。挤不出来就按 0（保守=全价）。"""
+-    if isinstance(value, bool):
+-        return int(value)
+-    if isinstance(value, int):
+-        return value
+-    if isinstance(value, float):
+-        return int(value)
+-    if isinstance(value, str):
+-        try:
+-            return int(value.strip())
+-        except ValueError:
+-            return 0
+-    return 0
+-
+-
+-def _dict_of(*values) -> dict:
+-    for v in values:
+-        if isinstance(v, dict):
+-            return v
+-    return {}
+-
+-
+-def extract_usage(raw: dict | None) -> dict:
+-    """各家 usage 字段名不同，这里统一成内核认识的形状。
+-
+-    未 probe 前不能假设字段语义，一律 clamp：
+-      - cache_hit < 0 或 cache_hit > prompt → 视为字段错配，按 0 计（保守 = 按全价）
+-      - 异常记到 `anomalies`，由调用方留痕，供 probe.py 抓出真实 schema
+-    理由：拿错字段比没字段更贵。把“命中”误当 0 只是高估，不会击穿预算；
+-    把“未命中”误当全命中则会让缓存红利凭空出现，同样失真。
+-    """
+-    raw = raw if isinstance(raw, dict) else {}
+-    details = _dict_of(raw.get("prompt_tokens_details"), raw.get("input_tokens_details"))
+-    rdetails = _dict_of(raw.get("completion_tokens_details"))
+-    prompt = max(0, _as_int(raw.get("prompt_tokens") or raw.get("input_tokens") or 0))
+-    completion = max(0, _as_int(raw.get("completion_tokens") or raw.get("output_tokens") or 0))
+-    cache_hit = _as_int(
+-        raw.get("prompt_cache_hit_tokens")
+-        or details.get("cached_tokens")
+-        or raw.get("cache_hit_tokens")
+-        or raw.get("cached_tokens")
+-        or 0
+-    )
+-    reasoning = max(0, _as_int(rdetails.get("reasoning_tokens") or raw.get("reasoning_tokens") or 0))
+-    # DeepSeek 实测同时给 hit / miss 两个字段；有 miss 就直接用，别再拿 prompt-hit 推
+-    cache_miss_raw = _as_int(raw.get("prompt_cache_miss_tokens")
+-                             or details.get("uncached_tokens") or 0)
+-    anomalies: list[str] = []
+-    if cache_hit < 0:
+-        anomalies.append(f"cache_hit<0 ({cache_hit})")
+-        cache_hit = 0
+-    elif cache_hit > prompt:
+-        anomalies.append(f"cache_hit({cache_hit}) > prompt({prompt})，字段语义可能错配")
+-        cache_hit = 0
+-
+-    miss = int(cache_miss_raw or 0)
+-    if miss <= 0:
+-        miss = max(prompt - cache_hit, 0)
+-
+-    return {
+-        "prompt_tokens": prompt,
+-        "completion_tokens": completion,
+-        "cache_hit_tokens": cache_hit,
+-        "cache_miss_tokens": miss,
+-        "reasoning_tokens": reasoning,
+-        "total_tokens": _as_int(raw.get("total_tokens") or (prompt + completion)),
+-        "anomalies": anomalies,
+-    }
+-
+-__all__ = [
+-    "USAGE_FIELD_HINTS",
+-    "extract_usage",
+-]
++"""兼容层：已移到 `cici.engine.usage`（老导入路径保留）。"""
++from ..engine.usage import *  # noqa: F401,F403
++from ..engine import usage as _src
++
++# 把源模块的**全部**属性转发过来（含 `__all__` 之外的名字与私有名）：
++# 老代码里有 `kmod.Recorder` 这种 monkeypatch 写法，只转 `__all__` 会断。
++globals().update({k: v for k, v in vars(_src).items() if not k.startswith("__")})
+diff -ruN '--exclude=__pycache__' Cici-core-v1.1.0/cici/engine/compress.py Cici-core-v1.1.1/cici/engine/compress.py
+--- Cici-core-v1.1.0/cici/engine/compress.py	1970-01-01 08:00:00.000000000 +0800
++++ Cici-core-v1.1.1/cici/engine/compress.py	2026-12-09 21:24:27.000000000 +0800
+@@ -0,0 +1,155 @@
++"""内置压缩策略：长题跑到上下文装不下时，把中段压成一段摘要。
++
++内核只提供钩子与护栏（`before_call` / `check_rewrite` / `keep_last_units` / checkpoint），
++策略在外面——这就是那个默认策略：
++
++    保留  system + 首条 user（题面与锚点，永不删）
++    保留  最近 keep_last_units 个单元（近期线索 + 缓存红利）
++    中段  喂给摘要模型压成一段 system 摘要，追加在末尾
++
++它输出的一定是 `check_rewrite` 能接受的最小改写：**只删整单元 + 末尾追加一条全新 system**。
++摘要失败就退化成「只删不追加」——宁可丢细节，也不能把 run 弄崩。
++
++用法：
++
++    comp = Compressor(summary_llm, keep_last_units=4, trigger_units=12).attach(kernel)
++    kernel.run(Task(...))        # 之后每步自动判断要不要压
++
++`summary_llm` 建议用便宜模型（压缩本身也花钱，会通过 `report_external_usage` 计入预算）。
++同一个 `OpenAILLM` 也能用：摘要请求不带 tools，与主循环互不干扰。
++"""
++from __future__ import annotations
++
++from typing import Any, Callable
++
++from .invariants import units_of
++from .ports import LLMError
++
++#: 摘要请求的 system prompt。写死在这里，driver 想换就自己实现 ``before_call``。
++SUMMARY_SYSTEM = (
++    "你是上下文压缩器。把下面的对话片段压成一段简报，只保留："
++    "当前目标、已确认的事实与证据（路径、命令输出里的关键行、flag 片段、凭据）、"
++    "已经失败的尝试及原因。不要编造，不要复述过程，不要输出 Markdown 标题。"
++)
++
++#: 单个单元喂给摘要模型时的字符上限（工具输出可能很大）
++MAX_UNIT_CHARS = 2000
++#: 整个摘要请求的字符上限（防止压缩本身把上下文再撑爆一次）
++MAX_INPUT_CHARS = 24000
++#: 摘要头部带轮次：第二次压缩时新摘要必须与「上一版摘要」不同，
++#: 否则 check_rewrite 会判成「复制旧单元」而整次回滚。
++def summary_header(n: int) -> str:
++    return f"[前情摘要 {n}] "
++
++
++class Compressor:
++    """`before_call` 的默认实现：头部 + 最近 K 单元 + 末尾摘要。"""
++
++    def __init__(
++        self,
++        llm,
++        *,
++        keep_last_units: int = 4,
++        trigger_units: int = 12,
++        max_summary_chars: int = 2000,
++        source: str = "compress",
++        on_usage: Callable[[str, dict], None] | None = None,
++        render_unit: Callable[[dict], str] | None = None,
++    ) -> None:
++        self.llm = llm
++        self.keep_last_units = max(0, keep_last_units)
++        self.trigger_units = max(0, trigger_units)
++        self.max_summary_chars = max(64, max_summary_chars)
++        self.source = source
++        self.on_usage = on_usage
++        self.render_unit = render_unit or _default_render
++        self._n = 0          # 已压缩次数，用作摘要头部（保证每次摘要唯一）
++        #: 供内核读取：消息数不超过它时不必调用（省掉每步一次的整条历史快照）
++        self.trigger_msgs = self.trigger_units
++
++    # ---------- 装配
++    def attach(self, kernel) -> "Compressor":
++        """挂到内核上：接管 `before_call`，并让内核的 keep_last 与服务端一致。"""
++        kernel.set_before_call(self)
++        kernel.keep_last_units = max(kernel.keep_last_units, self.keep_last_units)
++        self.on_usage = kernel.report_external_usage
++        return self
++
++    # ---------- 钩子
++    def __call__(self, msgs: list[dict]) -> list[dict]:
++        # 单元数 <= 消息数：消息数都没到阈值就一定不该压，O(1) 快速路径。
++        # 内核每步都会调这里（含快照 deepcopy），noop 必须便宜。
++        if self.trigger_units and len(msgs) <= self.trigger_units:
++            return msgs
++        units = units_of(msgs)
++        if self.trigger_units and len(units) <= self.trigger_units:
++            return msgs                      # 不够长：原样返回（noop，缓存不丢）
++        head = units[:2]
++        tail = units[-self.keep_last_units:] if self.keep_last_units else []
++        middle = units[len(head): len(units) - len(tail)]
++        if not middle:
++            return msgs
++
++        self._n += 1
++        summary = self._summarize(middle, self._n)
++        out = [m for unit in head + tail for m in unit]
++        if summary:
++            out.append({"role": "system", "content": summary})
++        return out
++
++    # ---------- 摘要
++    def _summarize(self, units: list[list[dict]], seq: int) -> str | None:
++        prompt = [
++            {"role": "system", "content": SUMMARY_SYSTEM},
++            {"role": "user", "content": self._render(units)},
++        ]
++        try:
++            msg = self.llm.chat(prompt, [])
++        except LLMError:
++            return None                      # 摘要失败：退化为「只删不追加」
++        except Exception:
++            return None
++        usage = msg.get("_usage") if isinstance(msg, dict) else None
++        if isinstance(usage, dict) and usage and self.on_usage is not None:
++            try:
++                self.on_usage(self.source, usage)
++            except Exception:
++                pass
++        content = msg.get("content") if isinstance(msg, dict) else None
++        if not isinstance(content, str) or not content.strip():
++            return None
++        text = content.strip()[: self.max_summary_chars]
++        return summary_header(seq) + text
++
++    def _render(self, units: list[list[dict]]) -> str:
++        parts: list[str] = []
++        used = 0
++        for unit in units:
++            for m in unit:
++                line = self.render_unit(m)
++                if used + len(line) > MAX_INPUT_CHARS:
++                    return "\n".join(parts) + "\n…（更早的内容已省略）"
++                parts.append(line)
++                used += len(line) + 1
++        return "\n".join(parts)
++
++
++def _default_render(m: dict) -> str:
++    """把一条消息渲染成「[role] 内容」，工具调用只留名字。"""
++    role = m.get("role") or "?"
++    content = m.get("content")
++    if content is None and m.get("tool_calls"):
++        names = []
++        for c in m.get("tool_calls") or []:
++            if isinstance(c, dict):
++                fn = c.get("function")
++                if isinstance(fn, dict) and isinstance(fn.get("name"), str):
++                    names.append(fn["name"])
++        content = "调用: " + ", ".join(names) if names else None
++    text = str(content) if content is not None else ""
++    if len(text) > MAX_UNIT_CHARS:
++        text = text[:MAX_UNIT_CHARS] + "…"
++    return f"[{role}] {text}"
++
++
++__all__ = ["Compressor", "SUMMARY_SYSTEM", "summary_header", "MAX_UNIT_CHARS", "MAX_INPUT_CHARS"]
+diff -ruN '--exclude=__pycache__' Cici-core-v1.1.0/cici/engine/dispatch.py Cici-core-v1.1.1/cici/engine/dispatch.py
+--- Cici-core-v1.1.0/cici/engine/dispatch.py	1970-01-01 08:00:00.000000000 +0800
++++ Cici-core-v1.1.1/cici/engine/dispatch.py	2026-12-09 21:24:27.000000000 +0800
+@@ -0,0 +1,54 @@
++"""分派：把一次 tool_call 变成字符串结果。
++
++两条边界：
++  - 工具异常一律回填成字符串（不变量 6：异常不逃逸）
++  - 参数解析失败则不执行，让模型重来（不要拿着半截参数去调工具）
++"""
++from __future__ import annotations
++
++import json
++from typing import Any, Callable
++
++from .invariants import ORPHAN_TEXT
++
++
++def as_tool_call(c: dict) -> dict:
++    """把合成调用规范成 assistant.tool_calls 的形状。
++
++    arguments 用**已经解析过的对象**，不用 raw：
++    `<tool_call>` 的 raw 是外层 envelope、`Action:` 的 raw 带前导换行，
++    直接抄会把 envelope 当成工具参数（R1 的 400 故障换个入口复发）。
++    """
++    args = c.get("arguments")
++    raw = args if isinstance(args, str) else json.dumps(args or {}, ensure_ascii=False)
++    return {"id": c["id"], "type": "function",
++            "function": {"name": c["name"], "arguments": raw}}
++
++
++def dispatch_tool(dispatch: Callable[[str, dict], Any], c: dict) -> str:
++    """工具异常一律变成字符串回填；参数解析失败则不执行，让模型重来。"""
++    if c.get("parse_error"):
++        return (
++            f"工具未执行：参数不是合法 JSON（{c['parse_error']}）。"
++            f"请重新调用 {c['name']}，arguments 必须是单个 JSON 对象。原始参数：{str(c.get('raw'))[:400]}"
++        )
++    try:
++        out = dispatch(c["name"], c.get("arguments") or {})
++    except Exception as e:
++        return f"工具执行失败: {type(e).__name__}: {e}"
++    if isinstance(out, str):
++        return out
++    try:
++        return json.dumps(out, ensure_ascii=False)
++    except (TypeError, ValueError):
++        return str(out)
++
++
++def sentinel(c: dict) -> dict:
++    return {"role": "tool", "tool_call_id": c["id"], "name": c["name"], "content": ORPHAN_TEXT}
++
++__all__ = [
++    "as_tool_call",
++    "sentinel",
++    "dispatch_tool",
++]
+diff -ruN '--exclude=__pycache__' Cici-core-v1.1.0/cici/engine/events.py Cici-core-v1.1.1/cici/engine/events.py
+--- Cici-core-v1.1.0/cici/engine/events.py	1970-01-01 08:00:00.000000000 +0800
++++ Cici-core-v1.1.1/cici/engine/events.py	2026-12-09 21:24:27.000000000 +0800
+@@ -0,0 +1,44 @@
++"""事件：内核向外发的一切观测都走这里，UI / 记录 / 测试都只需要消费事件。"""
++from __future__ import annotations
++
++from dataclasses import dataclass, field
++
++KINDS = (
++    "step_start",      # 一步开始
++    "assistant",       # 模型回话（含/不含工具调用）
++    "tool_start",      # 工具开始执行
++    "tool_end",        # 工具结束（带 repeat_count 时表示在原地打转）
++    "retry",           # 模型调用失败，准备重试
++    "budget",          # 预算告警/超限
++    "metering_gap",    # 供应商没返回 usage，本步无法计费
++    "success_error",   # 成功判据自己抛异常了（留痕，不静默）
++    "healed",          # 补齐了孤儿 tool_call
++    "compacted",       # before_call 改写/压缩了历史
++    "llm_truncated",   # 模型输出被 provider 截断（finish_reason=length）
++    "record_error",    # 写记录失败（磁盘满 / 已 close），run 继续
++    "external_usage",  # 策略内部调 LLM 后回报的用量
++    "resume_mismatch",  # 续跑校验不一致
++    "done",            # 正常结束
++    "fatal",           # 不可恢复错误
++)
++
++
++#: 只由 Recorder 写入、内核不 emit 的 kind
++RECORD_ONLY_KINDS = ("checkpoint",)
++
++
++@dataclass
++class Event:
++    kind: str
++    step: int
++    data: dict = field(default_factory=dict)
++
++    def __str__(self) -> str:
++        extra = " ".join(f"{k}={v!r}" for k, v in self.data.items() if k != "content")
++        return f"[{self.step:02d}] {self.kind} {extra}".strip()
++
++__all__ = [
++    "KINDS",
++    "RECORD_ONLY_KINDS",
++    "Event",
++]
+diff -ruN '--exclude=__pycache__' Cici-core-v1.1.0/cici/engine/__init__.py Cici-core-v1.1.1/cici/engine/__init__.py
+--- Cici-core-v1.1.0/cici/engine/__init__.py	1970-01-01 08:00:00.000000000 +0800
++++ Cici-core-v1.1.1/cici/engine/__init__.py	2026-12-09 21:24:27.000000000 +0800
+@@ -0,0 +1 @@
++"""cici.engine"""
+diff -ruN '--exclude=__pycache__' Cici-core-v1.1.0/cici/engine/invariants.py Cici-core-v1.1.1/cici/engine/invariants.py
+--- Cici-core-v1.1.0/cici/engine/invariants.py	1970-01-01 08:00:00.000000000 +0800
++++ Cici-core-v1.1.1/cici/engine/invariants.py	2026-12-09 21:24:27.000000000 +0800
+@@ -0,0 +1,248 @@
++"""历史的不变量：配对、单元切分、压缩改写校验。
++
++内核只做四件事，但「历史永远自洽」这条契约需要一批纯函数守着：
++  - `heal_orphan_tool_calls` / `verify_pairing`：tool_call 与 tool 消息一一对应
++  - `units_of`：把历史切成不可分割的单元（assistant turn + 它的 tool 消息）
++  - `check_rewrite`：压缩钩子返回的新历史是否合法（只删整单元 / 末尾追加全新单元）
++
++全部是无状态的纯函数，与 `Kernel` 的循环无关，因此单独成文件。
++"""
++from __future__ import annotations
++
++import json
++
++#: 孤儿 tool_call 的哨兵内容。模型看到它就知道「这次调用没被执行」。
++ORPHAN_TEXT = "[未执行：run 已中止，此调用没有结果]"
++
++
++def heal_orphan_tool_calls(msgs: list[dict]) -> list[dict]:
++    """给所有没有应答的 tool_calls 补哨兵 tool 消息。
++
++    从后往前扫每一个 assistant-with-tool_calls（不是只补最后一个），
++    插在该 assistant 的 tool 块末尾，保持顺序与 id 一致。
++    """
++    inserts: list[tuple[int, int, dict]] = []
++    for i in range(len(msgs) - 1, -1, -1):
++        m = msgs[i]
++        calls = m.get("tool_calls") if isinstance(m.get("tool_calls"), list) else []
++        if m.get("role") != "assistant" or not calls:
++            continue
++        j = i + 1
++        while j < len(msgs) and msgs[j].get("role") == "tool":
++            j += 1
++        answered = {msgs[k].get("tool_call_id") for k in range(i + 1, j)}
++        for j2, c in enumerate(calls):
++            if not isinstance(c, dict):
++                continue
++            cid = c.get("id")
++            if not cid:
++                # provider 没给 id 的坏历史：给个稳定 id 并写回，
++                # 否则 verify_pairing 用「?下标」兜底、heal 用空串，两边永远对不上。
++                cid = f"heal_{i}_{j2}"
++                c["id"] = cid
++            if cid in answered:
++                continue
++            fn = c.get("function")
++            inserts.append((j, len(inserts), {
++                "role": "tool",
++                "tool_call_id": cid,
++                "name": fn.get("name", "") if isinstance(fn, dict) else "",
++                "content": ORPHAN_TEXT,
++            }))
++    added: list[dict] = []
++    # 同一位置有多个哨兵时，按原顺序倒着插，插完才是正序（insert 会右推）
++    for pos, order, msg in sorted(inserts, key=lambda x: (-x[0], -x[1])):
++        msgs.insert(pos, msg)
++        added.append(msg)
++    if len(added) > 1:
++        # added 是「插入顺序」（与历史方向相反），而调用方拿它落盘 / 进判据视图 ——
++        # 必须是历史里的先后顺序，否则 JSONL 重建出的消息顺序与内存相反，
++        # resume 时模型看到的对话与中断前不一致。
++        wanted = {id(m) for m in added}
++        added = [m for m in msgs if id(m) in wanted]
++    return added
++
++
++def _unit_sig(unit: list[dict]) -> str:
++    """单元的内容指纹：用于判断「追加的单元是不是旧单元的副本」。
++
++    非 JSON 类型的字段退化到 repr（含 id），宁可漏判也不误拒合法压缩。
++    """
++    try:
++        return json.dumps(unit, sort_keys=True, ensure_ascii=False)
++    except (TypeError, ValueError):
++        return repr(unit)
++
++
++def verify_pairing(msgs: list[dict]) -> str | None:
++    """检查 tool_call 与 tool 消息是否自洽。返回问题描述或 None。"""
++    open_calls: list[str] = []
++    for i, m in enumerate(msgs):
++        role = m.get("role")
++        if role == "assistant":
++            calls = m.get("tool_calls")
++            if calls is not None and not isinstance(calls, list):
++                return f"第 {i} 条 assistant 的 tool_calls 不是 list"
++            for c in calls or []:
++                open_calls.append(c.get("id") or f"?{i}")
++        elif role == "tool":
++            cid = m.get("tool_call_id")
++            if cid in open_calls:
++                open_calls.remove(cid)
++            else:
++                return f"第 {i} 条 tool 消息引用了不存在的 tool_call_id={cid}"
++    if open_calls:
++        return f"{len(open_calls)} 个 tool_call 没有对应 tool 消息: {open_calls[:3]}"
++    return None
++
++
++def units_of(msgs: list[dict]) -> list[list[dict]]:
++    """把历史切成不可分割的单元：一个 assistant turn + 它的全部 tool 消息。"""
++    units: list[list[dict]] = []
++    i = 0
++    while i < len(msgs):
++        m = msgs[i]
++        if m.get("role") == "assistant" and isinstance(m.get("tool_calls"), list) \
++                and m.get("tool_calls"):
++            unit = [m]
++            j = i + 1
++            while j < len(msgs) and msgs[j].get("role") == "tool":
++                unit.append(msgs[j])
++                j += 1
++            units.append(unit)
++            i = j
++        else:
++            units.append([m])
++            i += 1
++    return units
++
++
++def _match_positions(kept: list[list[dict]], old: list[list[dict]]) -> list[int] | None:
++    """kept 按顺序、逐字节相等地落在 old 的哪些下标上；不是子序列就 None。
++
++    返回位置（而不只是 bool）是为了 keep_last_units：只比字节的话，
++    old 尾部有重复单元时，可以删掉「最近那个」、留下更早的同内容副本，
++    位置一对一才算真的保留了最近 k 个。
++    """
++    pos = 0
++    out: list[int] = []
++    for unit in kept:
++        while pos < len(old):
++            if old[pos] == unit:
++                out.append(pos)
++                pos += 1
++                break
++            pos += 1
++        else:
++            return None
++    return out
++
++
++def _is_subsequence(kept: list[list[dict]], old: list[list[dict]]) -> bool:
++    """kept 是否按顺序、逐字节相等地出现在 old 里。"""
++    return _match_positions(kept, old) is not None
++
++
++def _unit_ids(unit: list[dict]) -> set[str]:
++    ids: set[str] = set()
++    for m in unit:
++        if m.get("tool_call_id"):
++            ids.add(str(m["tool_call_id"]))
++        for c in (m.get("tool_calls") if isinstance(m.get("tool_calls"), list) else []):
++            if c.get("id"):
++                ids.add(str(c["id"]))
++    return ids
++
++
++def _unit_shape_error(units: list[list[dict]]) -> str | None:
++    """追加单元必须是 provider 能接受的消息形状。
++
++    压缩器把 `{"content": "摘要"}`（缺 role）追加进来的话，`check_rewrite` 只看内容指纹
++    是拦不住的——但 model view 里多一条无 role 消息，真 provider 直接 400。
++    """
++    for unit in units:
++        for m in unit:
++            role = m.get("role")
++            if role not in ("system", "user", "assistant", "tool"):
++                return f"追加的消息 role 非法: {role!r}"
++            if role == "tool" and not m.get("tool_call_id"):
++                return "追加的 tool 消息缺 tool_call_id"
++            if role == "assistant":
++                calls = m.get("tool_calls")
++                if calls is not None and not isinstance(calls, list):
++                    return "追加的 assistant 消息 tool_calls 不是 list"
++                if not m.get("content") and not calls:
++                    return "追加的 assistant 消息既无 content 也无 tool_calls"
++    return None
++
++
++def check_rewrite(
++    old_msgs: list[dict], new_msgs: list[dict], keep_last_units: int = 0
++) -> tuple[bool, str]:
++    """压缩钩子的合法性检查。返回 (是否接受, how)。
++
++    how ∈ noop / prune / append / prune+append / 拒绝原因。
++
++    允许：保留一段旧单元（逐字节相等、可跳着删整单元）+ 末尾追加若干全新单元。
++    拒绝：中间插入、原地改保留字节、同时删改、追加复用旧 id、删头、破坏 keep_last。
++
++    keep_last_units 比对的是**保留段（kept）的尾部**，不是整条新历史的尾部：
++    否则「保留旧单元 + 追加摘要」这种标准压缩会被追加单元顶掉位置、必然违规。
++    """
++    if new_msgs == old_msgs:
++        return True, "noop"
++
++    old_units = units_of(old_msgs)
++    new_units = units_of(new_msgs)
++    if not new_units:
++        return False, "新历史为空"
++
++    # 头部保护：system 与首条 user 删掉 = 模型失锚或丢掉题面
++    head_len = min(2, len(old_units))
++    if new_units[:head_len] != old_units[:head_len]:
++        return False, "头部单元（system / 首条 user）不可删除或修改"
++
++    old_ids: set[str] = set()
++    for m in old_msgs:
++        old_ids |= _unit_ids([m])
++    old_sigs = {_unit_sig(u) for u in old_units}
++
++    reasons: list[str] = []
++    for split in range(len(new_units), -1, -1):
++        kept, added = new_units[:split], new_units[split:]
++        if any(_unit_ids(unit) & old_ids for unit in added):
++            reasons.append("追加单元复用了旧的 tool_call id")
++            continue
++        # 追加的必须是「全新」单元：把旧单元搬到末尾（重排）或贴一份副本（重复）
++        # 同样破坏「永不重排」——带 tool_call id 的搬运会被上一条拦住，
++        # 纯文本消息则会从这条漏过去。
++        if any(_unit_sig(unit) in old_sigs for unit in added):
++            reasons.append("追加单元是旧单元的副本（重排或重复）")
++            continue
++        bad_shape = _unit_shape_error(added)
++        if bad_shape:
++            reasons.append(bad_shape)
++            continue
++        positions = _match_positions(kept, old_units)
++        if positions is None:
++            reasons.append("保留部分不是旧单元的按序子集（可能原地改了字节）")
++            continue
++        if keep_last_units:
++            k = min(keep_last_units, len(old_units))
++            # 位置必须落在最后 k 个：光比字节会被「重复单元」骗过去
++            want = list(range(len(old_units) - k, len(old_units)))
++            if len(positions) < k or positions[-k:] != want:
++                reasons.append(f"最近 {keep_last_units} 个旧单元必须原样保留")
++                continue
++        if not added:
++            return True, "prune"
++        if kept == old_units:
++            return True, "append"
++        return True, "prune+append"
++
++    uniq = list(dict.fromkeys(reasons))
++    return False, "；".join(uniq) or "既不是删除整单元，也不是合法的末尾追加"
++
++__all__ = [
++    "ORPHAN_TEXT", "check_rewrite", "heal_orphan_tool_calls", "units_of", "verify_pairing",
++]
+diff -ruN '--exclude=__pycache__' Cici-core-v1.1.0/cici/engine/kernel.py Cici-core-v1.1.1/cici/engine/kernel.py
+--- Cici-core-v1.1.0/cici/engine/kernel.py	1970-01-01 08:00:00.000000000 +0800
++++ Cici-core-v1.1.1/cici/engine/kernel.py	2026-12-09 21:24:27.000000000 +0800
+@@ -0,0 +1,592 @@
++"""Cici 内核：一个循环、一份消息历史、一次模型调用。
++
++内核只做四件事：维护历史、调模型、分派、判断停。
++数据结构在 `models.py`，历史不变量在 `invariants.py`，这里只有循环本身。
++
++必须守住的不变量：
++  1. 每个 tool_call 必有对应的 tool 结果消息（顺序与 id 一致）
++  2. 历史只追加，永不重排、永不改写前缀（前缀缓存的前提）
++  3. reasoning 内容不进历史
++  4. 任何时刻 messages 可序列化（可 resume）
++  5. 预算单点计数
++  6. 异常不逃逸：工具异常回填给模型；模型异常退避重试后降级
++
++两个视图：
++  msgs      模型视图，可被 before_call 压缩（管缓存与上下文长度）
++  run_tail  判据视图，本次 run 每条新消息都 append，压缩无权动它
++"""
++from __future__ import annotations
++
++import copy
++import itertools
++import json
++import time
++import uuid
++from collections import deque
++from functools import partial
++from pathlib import Path
++from typing import Any, Callable
++
++from .dispatch import as_tool_call, dispatch_tool, sentinel
++from .events import Event
++from .invariants import check_rewrite, heal_orphan_tool_calls, units_of, verify_pairing
++from .ports import LLM, LLMError
++from .models import Budget, Result, Task, estimate_step_cost
++from .parsing import sanitize, tool_calls_of
++from .usage import extract_usage
++from ..storage.record import FormatError, Recorder, load_state
++
++__all__ = [
++    "Kernel", "LLM", "Budget", "Task", "Result",
++    "check_rewrite", "heal_orphan_tool_calls", "units_of", "verify_pairing",
++]
++
++
++# ---------------------------------------------------------------- 内核
++def _deadline(start: float, seconds: float | None) -> float | None:
++    """把「起跑时刻 + 预算秒数」换成绝对截止时刻（monotonic）。"""
++    return start + seconds if seconds else None
++
++
++class Kernel:
++    DEFAULT_SYSTEM = (
++        "你是 Cici，一个在本地工作区里干活的 agent。"
++        "一次只做一件事：先看清楚，再动手；每次调用工具只解决一个问题。"
++    )
++
++    def __init__(
++        self,
++        llm: LLM,
++        dispatch: Callable[[str, dict], str],
++        tools: list[dict] | None = None,
++        system: str | None = None,
++        recorder: Recorder | None = None,
++        on_event: Callable[[Event], None] | None = None,
++        max_retries: int = 4,
++        retry_base: float = 1.0,
++        before_call: Callable[[list[dict]], list[dict]] | None = None,
++        max_calls_per_step: int | None = None,
++        stagnation_window: int = 0,   # <=1 等价关闭（repeat_count 恒 0），建议 >=3
++        strict_resume: bool = False,
++        keep_last_units: int = 0,
++        recorder_factory: Callable[[Path], Recorder] | None = None,
++    ) -> None:
++        self.llm = llm
++        self.dispatch = dispatch
++        self.tools = tools or []
++        self.system = system or self.DEFAULT_SYSTEM
++        self.recorder = recorder
++        self.on_event = on_event
++        self.max_retries = max_retries
++        self.retry_base = retry_base
++        self.before_call = before_call
++        self._before_trigger = getattr(before_call, "trigger_msgs", 0) if before_call else 0
++        self.max_calls_per_step = max_calls_per_step
++        self.stagnation_window = stagnation_window
++        self.strict_resume = strict_resume
++        self.keep_last_units = keep_last_units
++        # 存储端口：默认写 JSONL，想换实现（SQLite / 远端）时替换一个工厂即可。
++        # 只在 resume 里调用一次，不在热路径上，不做抽象层。
++        # 用 partial 而不是 lambda：lambda 捕获 self 会造出 Kernel ↔ 闭包引用环，
++        # 大量构造/丢弃 Kernel 时只能等 GC，基准里能测出 ~12% 的额外开销。
++        self.recorder_factory = recorder_factory or partial(
++            Recorder, model=getattr(self.llm, "model", None))
++        # 只用于校验文本伪调用，不用于分派（分派仍然盲调）
++        # tools 是外部组装的数据：function 不是 dict / 元素不是 dict 都不能把构造带走
++        self.tool_names: set[str] = set()
++        for t in self.tools:
++            fn = t.get("function") if isinstance(t, dict) else None
++            name = fn.get("name") if isinstance(fn, dict) else None
++            if isinstance(name, str) and name:
++                self.tool_names.add(name)
++        self._stop = False
++        self._recent: deque[str] = deque(maxlen=max(1, stagnation_window or 0))
++        self._meter_blind = 0
++        self._pending_usage: list[tuple[str, dict]] = []
++        self._last_step_cost = 0.0
++        # 判据视图的现场：压缩时如果要写 checkpoint，就把 run_tail 一起快照下来
++        self._judge_history = False
++        self._run_tail: list[dict] | None = None
++        self._resume_run_tail: list[dict] | None = None
++
++    # ---------- 压缩钩子
++    def set_before_call(self, fn) -> None:
++        """挂/换压缩钩子，并同步  缓存。
++
++        策略可以声明 ：消息数不超过它时「一定不需要处理」，
++        内核据此跳过快照与调用（快照是每步一次整条历史 deepcopy，实测 34µs/步）。
++        直接用  赋值不会更新缓存——缓存保持旧值（保守：不跳过）。
++        """
++        self.before_call = fn
++        self._before_trigger = getattr(fn, "trigger_msgs", 0) if fn is not None else 0
++
++    # ---------- 外部控制
++    def request_stop(self) -> None:
++        """软停：当前步收尾，历史已落盘，可 resume。"""
++        self._stop = True
++
++    def close(self) -> None:
++        """关闭内核持有的 Recorder（resume 自动建的那个）。"""
++        if self.recorder is not None:
++            try:
++                self.recorder.close()
++            except Exception:
++                pass
++
++    def report_external_usage(self, source: str, usage: dict) -> None:
++        """策略内部自己调 LLM（如 before_call 的压缩器）时，必须把用量回报进来。
++
++        否则内核报告的 cost 是错的，`--budget 2` 变成假预算。
++        """
++        if usage:
++            self._pending_usage.append((source, extract_usage(usage)))
++
++    # ---------- 观测 / 记录
++    def _emit(self, kind: str, step: int, **data: Any) -> None:
++        if self.on_event:
++            try:
++                self.on_event(Event(kind, step, data))
++            except Exception:
++                pass  # 观测端出错不能影响内核
++
++    def _record(self, kind: str, step: int, data: Any) -> None:
++        if not self.recorder:
++            return
++        try:
++            self.recorder.append(kind, step, data)
++        except Exception as e:
++            # 记录失败不能带走 run：close() 后再跑、磁盘满、只读挂载都会走到这里。
++            # 内核的职责是「把题做完」，日志尽力而为。
++            self._emit("record_error", step, record_kind=kind,
++                       error=f"{type(e).__name__}: {e}"[:200])
++
++    # ---------- 主循环
++    def run(self, task: Task) -> Result:
++        budget = task.budget
++        # 上一次 run 的软停标志由 _finish 清除；这里只清「打转」观测窗口
++        self._recent.clear()
++        self._last_step_cost = 0.0
++        self._resume_run_tail = None
++        self._judge_history = bool(task.judge_history)
++        # 没设价格时「钱」维度根本没法量，但用户以为 --budget 2 在管事。警告一次。
++        if budget.cost and not (budget.price_in or budget.price_out):
++            self._emit("budget", 0, limit="cost", note="price_in/price_out 均为 0：cost 预算不会生效")
++            self._record("budget", 0, {"limit": "cost",
++                                       "note": "price_in/price_out are zero; cost budget is inert"})
++        try:
++            msgs = self._initial_messages(task)
++        except FormatError as e:
++            self._emit("fatal", 0, error=str(e))
++            return Result(reason="fatal", answer=None, messages=[], error=str(e))
++
++        healed = heal_orphan_tool_calls(msgs)
++        for m in healed:
++            self._record("message", 0, m)
++        # 判据视图：默认只装本次 run 新增的消息（压缩无权动）。
++        # judge_history=True 时以整段历史为种子（续跑场景：上一次已经拿到的 flag 不在
++        # 「本次新增」里，默认语义下判据看不见它）。仍是深拷贝，与 msgs 解绑。
++        if task.judge_history:
++            # 续跑且 checkpoint 里存过判据视图 → 用它（精确等于中断那一刻，含被 prune 掉的早期证据）；
++            # 否则退回当前历史。
++            seed = self._resume_run_tail or msgs
++            run_tail = [copy.deepcopy(m) for m in seed]
++        else:
++            run_tail = [copy.deepcopy(m) for m in healed]
++        self._run_tail = run_tail
++        if healed:
++            self._emit("healed", 0, count=len(healed))
++            self._record("healed", 0, {"count": len(healed)})
++
++        self._synth_salt = uuid.uuid4().hex[:8]   # 合成 id 跨进程唯一（F1）；8 hex = 4.3B 空间
++        self._call_uid = itertools.count(1)       # provider 不给 id 时按消息递增，跨消息也不撞
++        start = time.monotonic()
++        usage_total = {
++            "prompt_tokens": 0, "completion_tokens": 0, "cache_hit_tokens": 0,
++            "cache_miss_tokens": 0, "reasoning_tokens": 0, "total_tokens": 0,
++        }
++        cost = 0.0
++        est_cost = 0.0
++        step = 0
++        self._meter_blind = 0
++        # 不在这里清空 _pending_usage：run 与 run 之间策略调模型的用量
++        # 属于「下一次 run 之前就花了」的钱，丢掉它等于预算静默漂移。
++
++        try:
++            total_steps = max(0, int(budget.steps or 0))
++        except (TypeError, ValueError):
++            total_steps = 0   # steps=None / "many" 这类误用：不跑，而不是抛 TypeError 逃逸
++
++        for step in range(1, total_steps + 1):
++            if self._stop:
++                return self._finish("interrupted", None, msgs, step - 1, usage_total, cost)
++
++            # 压缩钩子：策略外挂，内核用快照比对内容身份
++            if self.before_call:
++                msgs = self._apply_before_call(msgs, step)
++
++            # 策略内部自己调的模型，用量在这里并入
++            while self._pending_usage:
++                src, u = self._pending_usage.pop(0)
++                for k in usage_total:
++                    usage_total[k] += u.get(k, 0) or 0
++                charged = budget.charge(u)
++                cost += charged
++                self._emit("external_usage", step, source=src, cost=round(charged, 6),
++                           cache_hit_tokens=u.get("cache_hit_tokens", 0),
++                           reasoning_tokens=u.get("reasoning_tokens", 0))
++                self._record("external_usage", step,
++                             {"source": src, "usage": u, "cost": round(charged, 6)})
++
++            # 压缩自己花的钱也要当场拦住：不然下一步模型调用已经按了，等于多付一步
++            if budget.cost and cost > budget.cost:
++                self._emit("budget", step, limit="cost", used=round(cost, 4), source="compaction")
++                return self._finish("budget", None, msgs, step - 1, usage_total, cost,
++                                    error="cost exceeded after compaction")
++
++            if budget.seconds and time.monotonic() - start > budget.seconds:
++                self._emit("budget", step, limit="seconds")
++                return self._finish("budget", None, msgs, step - 1, usage_total, cost)
++
++            self._emit("step_start", step)
++            try:
++                msg = self._chat_with_retry(msgs, step, deadline=_deadline(start, budget.seconds))
++            except LLMError as e:
++                self._emit("fatal", step, error=str(e))
++                self._record("fatal", step, {"error": str(e)})
++                return self._finish("fatal", None, msgs, step - 1, usage_total, cost, error=str(e))
++
++            finish_reason = msg.pop("_finish_reason", None)
++            raw_usage = msg.pop("_usage", {}) or {}
++            if finish_reason == "length":
++                # 不说的话，answer 是半句、判据失败也无痕迹。只留证据，不自动重试：
++                # 重试会把已花掉的 token 再花一遍，是否重来交给 driver。
++                self._emit("llm_truncated", step, model=getattr(self.llm, "model", None))
++                self._record("llm_truncated", step, {"model": getattr(self.llm, "model", None)})
++            blind_exceeded = False
++            if not raw_usage:
++                # 没有 usage 时不能记 0：记 0 = 低估 = 预算静默击穿
++                self._meter_blind += 1
++                est = self._estimate_step_cost(budget, cost, step, msgs)
++                cost += est
++                est_cost += est
++                self._emit("metering_gap", step, model=getattr(self.llm, "model", None),
++                           streak=self._meter_blind, estimated_cost=round(est, 6))
++                self._record("metering_gap", step, {
++                    "model": getattr(self.llm, "model", None),
++                    "streak": self._meter_blind,
++                    "estimated_cost": round(est, 6),
++                })
++                blind_exceeded = bool(budget.meter_blind_limit and self._meter_blind >= budget.meter_blind_limit)
++            else:
++                self._meter_blind = 0
++                usage = extract_usage(raw_usage)
++                if usage.get("anomalies"):
++                    detail = "; ".join(usage["anomalies"])
++                    self._emit("metering_gap", step, reason=detail)
++                    self._record("metering_gap", step, {"anomalies": usage["anomalies"]})
++                for k in usage_total:
++                    usage_total[k] += usage.get(k, 0) or 0
++                charged = budget.charge(usage)
++                cost += charged
++                self._last_step_cost = charged
++
++            # salt 里带递增号：一旦 provider 不给 id，纯 call_0 会在同一对话里到处重名
++            # （tool_call_id 必须唯一，否则配对与 resume 都是碰运气）。
++            clean = sanitize(msg, salt=f"{self._synth_salt}_{next(self._call_uid)}_")
++            calls = tool_calls_of(clean, valid_names=self.tool_names)
++            # 文本伪调用：把合成出来的 calls 回填到 assistant 上，
++            # 否则历史里会出现「tool 消息引用了一个不存在的 tool_call_id」
++            # —— 下一轮真 provider 直接 400，压缩也会永久拒收这段历史。
++            if calls and not clean.get("tool_calls"):
++                for c in calls:
++                    if c.get("synthetic"):
++                        c["id"] = f"{c['id']}-{self._synth_salt}"
++                clean["tool_calls"] = [as_tool_call(c) for c in calls]
++
++            self._record("message", step, clean)
++            msgs.append(clean)
++            run_tail.append(copy.deepcopy(clean))
++
++            self._emit("assistant", step, content=clean.get("content"),
++                       tool_calls=[c["name"] for c in calls],
++                       synthetic=any(c["synthetic"] for c in calls))
++
++            # 计费盲区止损（放在落盘之后，本步模型输出不丢，孤儿由 _finish 自愈）
++            if blind_exceeded:
++                return self._finish(
++                    "budget", None, msgs, step, usage_total, cost,
++                    error=f"metering blind: 连续 {self._meter_blind} 步没有 usage，停止以免超支",
++                )
++            # 闪断绕过连续阈值：看累计估算占比（纯盲区交给上面的连续阈值）
++            if usage_total["prompt_tokens"] and cost > 0 and est_cost > budget.meter_blind_ratio * cost:
++                return self._finish(
++                    "budget", None, msgs, step, usage_total, cost,
++                    error=f"metering unreliable: 估算成本占比 {est_cost / cost:.0%} 过高",
++                )
++
++            # 模型不再要工具：先判成功判据，再判 answer
++            if not calls:
++                text = clean.get("content") or ""
++                if self._check_success(task, run_tail, step):
++                    return self._finish("success", text, msgs, step, usage_total, cost)
++                return self._finish("answer", text, msgs, step, usage_total, cost)
++
++            # 执行工具；软停 / 单步上限时，剩余调用补哨兵
++            for i, c in enumerate(calls):
++                if self._stop or (self.max_calls_per_step and i >= self.max_calls_per_step):
++                    for rest in calls[i:]:
++                        tmsg = sentinel(rest)
++                        self._record("message", step, tmsg)
++                        msgs.append(tmsg)
++                        run_tail.append(copy.deepcopy(tmsg))
++                    break
++                self._emit("tool_start", step, name=c["name"], arguments=c["arguments"])
++                result = dispatch_tool(self.dispatch, c)
++                repeat = self._track_repeat(c, result)
++                self._emit("tool_end", step, name=c["name"], chars=len(result),
++                           error=c.get("parse_error"), repeat_count=repeat)
++                tmsg = {"role": "tool", "tool_call_id": c["id"], "name": c["name"], "content": result}
++                self._record("message", step, tmsg)
++                msgs.append(tmsg)
++                run_tail.append(copy.deepcopy(tmsg))
++
++            # 判据先于预算早退：避免「赢在超支那一步」被记成 budget
++            if self._check_success(task, run_tail, step):
++                return self._finish("success", None, msgs, step, usage_total, cost)
++
++            total_tokens = usage_total["prompt_tokens"] + usage_total["completion_tokens"]
++            if budget.tokens and total_tokens > budget.tokens:
++                self._emit("budget", step, limit="tokens", used=total_tokens)
++                return self._finish("budget", None, msgs, step, usage_total, cost)
++            if budget.cost and cost > budget.cost:
++                self._emit("budget", step, limit="cost", used=round(cost, 4))
++                return self._finish("budget", None, msgs, step, usage_total, cost)
++            # 长工具跑完后再查一次秒，避免「早已超时还再付一次模型调用」
++            if budget.seconds and time.monotonic() - start > budget.seconds:
++                self._emit("budget", step, limit="seconds", used=round(time.monotonic() - start, 1))
++                return self._finish("budget", None, msgs, step, usage_total, cost)
++
++        return self._finish("steps", None, msgs, step, usage_total, cost)
++
++    # ---------- 续跑
++    def resume(
++        self,
++        path: str | Path,
++        task: Task | None = None,
++        instruction: str | None = None,
++        strict: bool | None = None,
++    ) -> Result:
++        try:
++            state = load_state(path)
++        except FormatError as e:
++            self._emit("fatal", 0, error=str(e))
++            return Result(reason="fatal", answer=None, messages=[], error=str(e))
++
++        msgs = state["messages"]
++        if not msgs:
++            err = f"没有可续跑的历史: {path}"
++            self._emit("fatal", 0, error=err)
++            self._record("fatal", 0, {"error": err})
++            return Result(reason="fatal", answer=None, messages=[], error=err)
++
++        # 没给 Recorder 就自动建一个：打开已有文件会自动播种 run_id / seq / epoch
++        if self.recorder is None:
++            try:
++                self.recorder = self.recorder_factory(path)
++            except Exception as e:
++                err = f"续跑的记录不可写: {type(e).__name__}: {e}"
++                self._emit("fatal", 0, error=err)
++                self._record("fatal", 0, {"error": err})
++                return Result(reason="fatal", answer=None, messages=msgs, error=err)
++
++        strict = self.strict_resume if strict is None else strict
++        problems: list[str] = []
++        meta = state["meta"]
++        llm_model = getattr(self.llm, "model", None)
++        if meta.get("model") and llm_model and meta["model"] != llm_model:
++            problems.append(f"model {meta['model']} -> {llm_model}")
++        hist_instr = next((m.get("content") for m in msgs if m.get("role") == "user"), None)
++        new_instr = (task.instruction if task else instruction) or ""
++        if new_instr and hist_instr and str(new_instr).strip() != str(hist_instr).strip():
++            problems.append("instruction 与历史不一致（可能接错了题）")
++        if problems:
++            self._emit("resume_mismatch", 0, problems=problems, strict=strict)
++            self._record("resume_mismatch", 0, {"problems": problems, "strict": strict})
++            if strict:
++                return Result(reason="fatal", answer=None, messages=msgs,
++                              error="续跑校验失败: " + "; ".join(problems))
++
++        t = task or Task(instruction="", resume_from=Path(path))
++        t.resume_from = Path(path)
++        self._emit("step_start", 0, resumed_from=str(path), messages=len(msgs))
++        return self.run(t)
++
++    # ---------- 内部
++    def _initial_messages(self, task: Task) -> list[dict]:
++        if task.resume_from:
++            state = load_state(task.resume_from)
++            self._resume_run_tail = state.get("run_tail")
++            msgs = state["messages"]
++            if msgs:
++                # JSONL 即真相：不再重复插 system；只在老格式缺 system 时补一条
++                if msgs[0].get("role") != "system":
++                    msgs.insert(0, {"role": "system", "content": self.system})
++                    self._record("message", 0, msgs[0])
++                return msgs
++        msgs = [{"role": "system", "content": self.system}]
++        if task.instruction:
++            msgs.append({"role": "user", "content": task.instruction})
++        if self.recorder:
++            for m in msgs:
++                self._record("message", 0, m)
++        return msgs
++
++
++
++    def _apply_before_call(self, msgs: list[dict], step: int) -> list[dict]:
++        """压缩钩子：策略外挂，返回的自洽性与前缀稳定性由内核强制校验。"""
++        # 策略可以声明 trigger_msgs：消息数不超过它时「一定不需要处理」。
++        # 内核据此跳过快照与调用——快照是每步一次整条历史 deepcopy，实测 34µs/步，
++        # 在「历史还短」的绝大多数步骤里纯属浪费。
++        if self._before_trigger and len(msgs) <= self._before_trigger:
++            return msgs
++        snapshot = copy.deepcopy(msgs)   # 策略可以原地改，判据以快照为准
++        try:
++            new_msgs = self.before_call(msgs)
++        except Exception as e:
++            err = f"{type(e).__name__}: {e}"
++            self._emit("compacted", step, ok=False, error=err)
++            self._record("compacted", step, {"ok": False, "error": err})
++            return snapshot
++        if not isinstance(new_msgs, list) or not new_msgs:
++            err = "before_call 必须返回非空 list"
++            self._emit("compacted", step, ok=False, error=err)
++            self._record("compacted", step, {"ok": False, "error": err})
++            return snapshot
++        # 元素必须是 dict：否则 check_rewrite 会抛 AttributeError 逃出 run()
++        # （违反「异常不逃逸」），且策略的下游 bug 比压缩失败严重得多。
++        if not all(isinstance(m, dict) for m in new_msgs):
++            err = "before_call 返回的历史含非 dict 元素"
++            self._emit("compacted", step, ok=False, error=err)
++            self._record("compacted", step, {"ok": False, "error": err})
++            return snapshot
++
++        ok, how = check_rewrite(snapshot, new_msgs, self.keep_last_units)
++        if not ok:
++            self._emit("compacted", step, ok=False, error=how)
++            self._record("compacted", step, {"ok": False, "error": how})
++            return snapshot
++
++        problem = verify_pairing(new_msgs)
++        if problem:
++            # 不接受破坏配对的历史：让模型 400 比拒绝更糟
++            self._emit("compacted", step, ok=False, error=problem)
++            self._record("compacted", step, {"ok": False, "error": problem})
++            return snapshot
++
++        if how == "noop":
++            self._emit("compacted", step, ok=True, how="noop", before=len(snapshot), after=len(snapshot))
++            return snapshot
++
++        epoch = None
++        if self.recorder:
++            epoch = self.recorder.checkpoint(
++                new_msgs, step,
++                run_tail=self._run_tail if self._judge_history else None)   # 快照 + 开新 epoch
++        self._emit("compacted", step, ok=True, how=how, before=len(snapshot),
++                   after=len(new_msgs), epoch=epoch)
++        self._record("compacted", step, {"ok": True, "how": how, "before": len(snapshot),
++                                         "after": len(new_msgs), "epoch": epoch})
++        return new_msgs
++
++    def _chat_with_retry(self, msgs: list[dict], step: int,
++                         deadline: float | None = None) -> dict:
++        """重试两层止损：不可重试的错误立即抛；重试期间也不许越过 budget.seconds。
++
++        只看步首那次时间检查是不够的：一次 180s 超时 × 4 次重试 = 12 分钟，
++        budget.seconds 早就过了，内核却还在重试。
++        """
++        last: LLMError | None = None
++        attempts = max(1, self.max_retries)   # 0 表示「不重试」，但仍要试一次
++        for attempt in range(attempts):
++            if deadline is not None and time.monotonic() > deadline:
++                raise last or LLMError("budget.seconds 已耗尽，放弃重试")
++            try:
++                return self.llm.chat(msgs, self.tools)
++            except LLMError as e:
++                last = e
++                if not getattr(e, "retryable", True) or attempt == attempts - 1:
++                    raise
++                delay = self.retry_base * (2 ** attempt)
++                if deadline is not None and time.monotonic() + delay > deadline:
++                    self._emit("retry", step, attempt=attempt + 1, delay=0,
++                               error="budget.seconds 不足，放弃重试")
++                    raise
++                self._emit("retry", step, attempt=attempt + 1, delay=delay, error=str(e)[:200])
++                self._record("retry", step, {"attempt": attempt + 1, "error": str(e)[:200]})
++                if delay:
++                    time.sleep(delay)
++        raise last or LLMError("no llm attempt configured")
++
++
++
++
++
++    def _track_repeat(self, c: dict, result: str) -> int:
++        """原地打转的观测：最近 stagnation_window 次里，同工具+同参数+同结果出现几次。
++
++        窗口装不下第二次出现时恒为 0 —— 等价于关闭该观测，不报错。
++        想真看到重复，至少设 3。
++        """
++        if not self.stagnation_window:
++            return 0
++        key = f"{c['name']}:{hash(json.dumps(c.get('arguments'), sort_keys=True, ensure_ascii=False))}:{hash(result)}"
++        self._recent.append(key)
++        n = sum(1 for k in self._recent if k == key)
++        return n if n >= 2 else 0
++
++    def _estimate_step_cost(self, budget: Budget, cost_so_far: float, step: int,
++                            msgs: list[dict] | None = None) -> float:
++        """缺 usage 时的保守估算：历史均值 / 上一步成本取大 → 预算均分 → 字符数粗估。
++
++        只用均值会系统性低估：上下文单调变长，真实成本在涨，均值永远追不上。
++        上一步的实际成本是更好的下界。
++        """
++        if step > 1 and cost_so_far > 0:
++            return max(cost_so_far / (step - 1), self._last_step_cost)
++        if budget.cost and budget.steps:
++            return budget.cost / max(budget.steps, 1)
++        if msgs and (budget.price_in or budget.price_out):
++            chars = sum(len(str(m.get("content") or "")) for m in msgs)
++            return (chars / 4) * (budget.price_in + budget.price_out) / 1_000_000
++        return 0.0
++
++    def _check_success(self, task: Task, run_tail: list[dict], step: int) -> bool:
++        if not task.success:
++            return False
++        try:
++            return bool(task.success(run_tail))
++        except Exception as e:
++            err = f"{type(e).__name__}: {e}"
++            self._emit("success_error", step, error=err)
++            self._record("success_error", step, {"error": err})
++            return False
++
++    def _finish(self, reason: str, answer: str | None, msgs: list[dict], step: int,
++                usage: dict, cost: float, error: str | None = None) -> Result:
++        # 软停是一次性的：只作用于当前 run。在统一出口复位，
++        # 否则同一个 Kernel 实例被复用（多题连跑）时会被上次的残留标志秒杀。
++        self._stop = False
++        # 所有退出路径统一自愈：孤儿 tool_call 补哨兵并落盘
++        added = heal_orphan_tool_calls(msgs)
++        for m in added:
++            self._record("message", step, m)
++        if added:
++            self._emit("healed", step, count=len(added))
++            self._record("healed", step, {"count": len(added)})
++
++        # done 只在这里写一次，caller 不预记（否则 success 会出现两条）
++        self._record("done", step, {"reason": reason, "answer": answer, "error": error})
++        self._emit("done", step, reason=reason, answer=answer, cost=round(cost, 6))
++        return Result(reason=reason, answer=answer, messages=msgs, steps=step,
++                      usage=dict(usage), cost=round(cost, 6), error=error)
+diff -ruN '--exclude=__pycache__' Cici-core-v1.1.0/cici/engine/models.py Cici-core-v1.1.1/cici/engine/models.py
+--- Cici-core-v1.1.0/cici/engine/models.py	1970-01-01 08:00:00.000000000 +0800
++++ Cici-core-v1.1.1/cici/engine/models.py	2026-12-09 21:24:27.000000000 +0800
+@@ -0,0 +1,123 @@
++"""内核的数据结构：预算、任务、结果。
++
++这三个类不依赖任何其它内核模块，单独放一个文件，方便被 driver / CLI 直接 import，
++也让 `kernel.py` 只剩「循环 + 钩子 + 收尾」。
++"""
++from __future__ import annotations
++
++from dataclasses import dataclass, field
++from pathlib import Path
++from typing import Callable
++
++@dataclass
++class Budget:
++    """预算：步数 / token / 秒 / 钱，任一超限即收尾。
++
++    price_* 单位是「元 / 百万 token」。cache_hit 单价单独给，
++    因为 DeepSeek 缓存命中比未命中便宜约 50 倍。
++
++    meter_blind_limit / meter_blind_ratio：缺 usage 的两种止损。
++    缺 usage 时按估算值计费（不是 0）——记 0 只会低估真实成本，
++    让预算被静默击穿，恰好反了「防超支」的初衷。
++    """
++
++    steps: int = 40
++    tokens: int | None = None
++    seconds: float | None = None
++    cost: float | None = None
++    price_in: float = 0.0
++    price_out: float = 0.0
++    price_in_cached: float | None = None   # None = 与 price_in 相同（保守）
++    meter_blind_limit: int = 3             # 连续缺 usage 的止损阈值，0 = 不限
++    meter_blind_ratio: float = 0.3         # 估算成本占比超过它 → metering unreliable
++
++    def charge(self, usage: dict) -> float:
++        prompt = int(usage.get("prompt_tokens") or 0)
++        completion = int(usage.get("completion_tokens") or 0)
++        cache_hit = int(usage.get("cache_hit_tokens") or 0)
++        cache_hit = max(0, min(cache_hit, prompt))
++        cached_price = self.price_in if self.price_in_cached is None else self.price_in_cached
++        return (
++            (prompt - cache_hit) * self.price_in
++            + cache_hit * cached_price
++            + completion * self.price_out
++        ) / 1_000_000
++
++
++@dataclass
++class Task:
++    instruction: str
++    workspace: Path = field(default_factory=lambda: Path("."))
++    # 成功判据：内核把「本次 run 新增的消息」交给它，与压缩无关。
++    success: Callable[[list[dict]], bool] | None = None
++    budget: Budget = field(default_factory=Budget)
++    resume_from: Path | None = None
++    # 续跑时判据要不要连旧历史一起看。默认关（行为与 0.5.7 一致）；
++    # 打开后 success 会看到 system / 首条 user，因此 system prompt 里不能写 flag 字样。
++    judge_history: bool = False
++
++
++@dataclass
++class Result:
++    reason: str            # answer | success | steps | budget | interrupted | fatal
++    answer: str | None
++    messages: list[dict] = field(default_factory=list)
++    steps: int = 0
++    usage: dict = field(default_factory=dict)
++    cost: float = 0.0
++    error: str | None = None
++
++    @property
++    def ok(self) -> bool:
++        return self.reason in ("answer", "success")
++
++    @property
++    def reasoning_tokens(self) -> int:
++        return int(self.usage.get("reasoning_tokens") or 0)
++
++    @property
++    def cache_hit_tokens(self) -> int:
++        return int(self.usage.get("cache_hit_tokens") or 0)
++
++    @property
++    def cache_miss_tokens(self) -> int:
++        return int(self.usage.get("cache_miss_tokens") or 0)
++
++    @property
++    def last_text(self) -> str | None:
++        """非 answer/success 终态时，最后一段有用正文在这里，不在 answer。"""
++        for m in reversed(self.messages):
++            if m.get("role") == "assistant" and m.get("content"):
++                return m["content"]
++        return None
++
++    @property
++    def cache_hit_rate(self) -> float:
++        """只统计有用量测的步：盲区步不进分母。"""
++        total = self.cache_hit_tokens + self.cache_miss_tokens
++        return round(self.cache_hit_tokens / total, 4) if total else 0.0
++
++
++def estimate_step_cost(budget: Budget, cost_so_far: float, step: int,
++                       last_step_cost: float = 0.0,
++                       msgs: list[dict] | None = None) -> float:
++    """缺 usage 时的保守估算：历史均值 / 上一步成本取大 → 预算均分 → 字符数粗估。
++
++    只用均值会系统性低估：上下文单调变长，真实成本在涨，均值永远追不上。
++    上一步的实际成本是更好的下界。
++    """
++    if step > 1 and cost_so_far > 0:
++        return max(cost_so_far / (step - 1), last_step_cost)
++    if budget.cost and budget.steps:
++        return budget.cost / max(budget.steps, 1)
++    if msgs and (budget.price_in or budget.price_out):
++        chars = sum(len(str(m.get("content") or "")) for m in msgs)
++        return (chars / 4) * (budget.price_in + budget.price_out) / 1_000_000
++    return 0.0
++
++__all__ = [
++    "Budget",
++    "Task",
++    "Result",
++    "estimate_step_cost",
++]
+diff -ruN '--exclude=__pycache__' Cici-core-v1.1.0/cici/engine/parsing.py Cici-core-v1.1.1/cici/engine/parsing.py
+--- Cici-core-v1.1.0/cici/engine/parsing.py	1970-01-01 08:00:00.000000000 +0800
++++ Cici-core-v1.1.1/cici/engine/parsing.py	2026-12-09 21:24:27.000000000 +0800
+@@ -0,0 +1,244 @@
++"""宽松解析：把国模五花八门的输出收拾成内核认识的结构。
++
++国模的 tool_calls 五花八门：arguments 常被 ``` 包裹、前后带解释文字、甚至用文本假装调用。
++所有容错都收敛在这一层，内核只吃干净结果。这里全是纯函数，不认识 HTTP、不认识内核。
++"""
++from __future__ import annotations
++
++import itertools
++import json
++import re
++from typing import Any
++
++_ROLES = ("system", "user", "assistant", "tool")
++_SYNTH_SEQ = itertools.count(1)
++
++
++def _synth_id(prefix: str) -> str:
++    """合成调用的 id 必须全局唯一：同一次 run 里多次伪调用撞名会让配对错乱。"""
++    return f"{prefix}_{next(_SYNTH_SEQ)}"
++
++
++_FENCE = re.compile(r"^\s*```(?:json|JSON)?\s*(.*?)\s*```\s*$", re.S)
++
++
++_TEXT_CALL = re.compile(r"<tool_call>\s*(\{.*?\})\s*</tool_call>", re.S)
++
++
++#: 只定位「name + arguments 起点」；arguments 的完整边界交给 _scan_object 做括号平衡。
++#: 用非贪婪 `\{.*?\}` 会在嵌套对象（{"a":{"b":1}}）的第一个 `}` 处截断，
++#: 参数就永远解析失败 —— 工具不执行、模型反复重试。
++_FAKE_CALL = re.compile(
++    r'\{\s*"name"\s*:\s*"([A-Za-z_][\w.-]*)"\s*,\s*"arguments"\s*:\s*(?=\{)', re.S
++)
++
++
++_ACTION_LINE = re.compile(r"^\s*(?:Action|action|工具)\s*[:：]\s*([A-Za-z_][\w.-]*)\s*$", re.M)
++
++
++def _scan_object(text: str, start: int) -> str | None:
++    """从 text[start]（必须是 `{`）起，做带字符串感知的括号平衡扫描。"""
++    if start >= len(text) or text[start] != "{":
++        return None
++    depth = 0
++    in_str = False
++    esc = False
++    for i in range(start, len(text)):
++        ch = text[i]
++        if in_str:
++            if esc:
++                esc = False
++            elif ch == "\\":
++                esc = True
++            elif ch == '"':
++                in_str = False
++            continue
++        if ch == '"':
++            in_str = True
++        elif ch == "{":
++            depth += 1
++        elif ch == "}":
++            depth -= 1
++            if depth == 0:
++                return text[start : i + 1]
++    return None
++
++
++def _unwrap(text: str) -> str:
++    """剥掉 ``` 包裹与首尾噪声，尽量留出 JSON 本体。"""
++    s = text.strip()
++    m = _FENCE.match(s)
++    if m:
++        s = m.group(1).strip()
++    if s.startswith("{") and s.endswith("}"):
++        return s
++    i, j = s.find("{"), s.rfind("}")
++    if i != -1 and j > i:
++        return s[i : j + 1]
++    return s
++
++
++def loose_json(raw: Any) -> tuple[dict, str | None]:
++    """把模型给的 arguments 变成 dict，失败时返回 (空 dict, 错误说明)。"""
++    if raw is None:
++        return {}, "arguments 为空"
++    if isinstance(raw, dict):
++        return raw, None
++    if not isinstance(raw, str):
++        return {}, f"arguments 类型异常: {type(raw).__name__}"
++
++    candidates = [raw.strip(), _unwrap(raw), _unwrap(raw).replace("'", '"')]
++    err = ""
++    for cand in candidates:
++        if not cand:
++            continue
++        try:
++            val = json.loads(cand)
++        except json.JSONDecodeError as e:
++            err = f"{e.msg} (pos {e.pos})"
++            continue
++        if isinstance(val, dict):
++            return val, None
++        err = f"JSON 顶层不是对象: {type(val).__name__}"
++    return {}, f"JSON 解析失败: {err or '空内容'}"
++
++
++def _is_pure_call(content: str) -> bool:
++    """整条 content 就是一个调用体（没有夹带自然语言）。
++
++    这条判断是必要的：CTF 里目标 API 常返回 {"name":..,"arguments":..}，
++    模型会把它摘录进正文，若无条件当成伪调用就会死循环。
++    """
++    if not isinstance(content, str):
++        return False   # provider 返回分段 content（list）时不能当文本处理
++    s = content.strip()
++    if not s:
++        return False
++    if re.fullmatch(r"<tool_call>.*</tool_call>", s, re.S):
++        return True
++    if s.startswith("{") and s.endswith("}"):
++        try:
++            json.loads(s)
++            return True
++        except json.JSONDecodeError:
++            pass
++    m = _FENCE.match(s)
++    if m:
++        inner = m.group(1).strip()
++        if inner.startswith("{") and inner.endswith("}"):
++            try:
++                json.loads(inner)
++                return True
++            except json.JSONDecodeError:
++                return False
++    if re.fullmatch(r"(?:Action|action|工具)\s*[:：]\s*[A-Za-z_][\w.-]*\s*\n?\s*\{.*\}", s, re.S):
++        return True
++    return False
++
++
++def parse_text_calls(
++    content: str, valid_names: set[str] | None = None, require_pure: bool = True
++) -> list[dict]:
++    """模型没有 tool_calls 字段，而是把调用写在文本里时的兜底。
++
++    require_pure=True 时，正文夹带的 JSON 一律不认（只认整条纯调用体）。
++    valid_names 给了就只认名单内的工具名——内核仍然是盲调，这只是护栏。
++    """
++    if not isinstance(content, str) or not content:
++        return []
++    if require_pure and not _is_pure_call(content):
++        return []
++    found: list[dict] = []
++    for m in _TEXT_CALL.finditer(content):
++        obj, err = loose_json(m.group(1))
++        name = obj.get("name") or obj.get("tool") or obj.get("tool_name")
++        inner = obj.get("arguments", obj.get("args", obj.get("parameters", {})))
++        args, err2 = loose_json(inner) if not isinstance(inner, dict) else (inner, None)
++        if name and (valid_names is None or name in valid_names):
++            found.append({"id": _synth_id("text"), "name": name, "arguments": args,
++                          "raw": m.group(1), "parse_error": err or err2, "synthetic": True})
++    if found:
++        return found
++    for m in _FAKE_CALL.finditer(content):
++        if valid_names is not None and m.group(1) not in valid_names:
++            continue
++        blob = _scan_object(content, m.end()) or ""
++        args, err = loose_json(blob) if blob else ({}, "arguments 不是完整 JSON 对象")
++        found.append({"id": _synth_id("fake"), "name": m.group(1), "arguments": args,
++                      "raw": blob, "parse_error": err, "synthetic": True})
++    if found:
++        return found
++    # 最后一招：Action: 行 + 后面的 JSON 块
++    actions = list(_ACTION_LINE.finditer(content))
++    for idx, m in enumerate(actions):
++        if valid_names is not None and m.group(1) not in valid_names:
++            continue
++        # 截止到下一个 Action 行：否则第一条的 tail 会把后面的 Action 全吞进来，
++        # loose_json 取「第一个 { 到最后一个 }」→ 必然解析失败（多步 ReAct 全废）。
++        end = actions[idx + 1].start() if idx + 1 < len(actions) else len(content)
++        tail = content[m.end() : end]
++        args, err = loose_json(tail)
++        found.append({"id": _synth_id("act"), "name": m.group(1), "arguments": args,
++                      "raw": tail[:200], "parse_error": err, "synthetic": True})
++    return found
++
++
++def tool_calls_of(msg: dict, valid_names: set[str] | None = None) -> list[dict]:
++    """统一出口：正规 tool_calls 全留；文本伪调用额外过滤。"""
++    out: list[dict] = []
++    calls_raw = msg.get("tool_calls")
++    for i, c in enumerate(calls_raw if isinstance(calls_raw, list) else []):
++        fn = c.get("function") or {}
++        args, err = loose_json(fn.get("arguments"))
++        out.append({
++            "id": c.get("id") or f"call_{i}",
++            "name": fn.get("name") or "",
++            "arguments": args,
++            "raw": fn.get("arguments"),
++            "parse_error": err,
++            "synthetic": False,
++        })
++    if out:
++        return out
++    return parse_text_calls(msg.get("content") or "", valid_names=valid_names)
++
++
++def sanitize(msg: dict, salt: str = "") -> dict:
++    """进历史前的清洗：丢推理内容、丢内部字段，保留 tool_calls 结构。
++
++    salt：provider 没给 id 时拿来拆开「同一个 call_0」——跨消息 / 跨步复用同一 id
++    会让配对变成碰运气（同一对话里 tool_call_id 必须唯一）。
++    """
++    role = msg.get("role")
++    if role not in _ROLES:
++        role = "assistant"   # 非法 role 进历史 = 下一次 request 直接 400
++    content = msg.get("content")
++    calls = msg.get("tool_calls")
++    if not isinstance(calls, list):
++        calls = []          # 坏历史（tool_calls 不是 list）不能把清洗带走
++    calls = [c for c in calls if isinstance(c, dict)]
++    clean: dict[str, Any] = {"role": role}
++    clean["content"] = content if content is not None else (None if calls else "")
++    if calls:
++        out_calls = []
++        for i, c in enumerate(calls):
++            fn = c.get("function")
++            if not isinstance(fn, dict):
++                fn = {}      # 坏 provider：function 是字符串/None
++            out_calls.append({
++                "id": c.get("id") or f"call_{salt}{i}",
++                "type": "function",
++                "function": {
++                    "name": fn.get("name") if isinstance(fn.get("name"), str) else "",
++                    "arguments": fn.get("arguments") or "{}",
++                },
++            })
++        clean["tool_calls"] = out_calls
++    return clean
++
++__all__ = [
++    "loose_json",
++    "parse_text_calls",
++    "tool_calls_of",
++    "sanitize",
++]
+diff -ruN '--exclude=__pycache__' Cici-core-v1.1.0/cici/engine/ports.py Cici-core-v1.1.1/cici/engine/ports.py
+--- Cici-core-v1.1.0/cici/engine/ports.py	1970-01-01 08:00:00.000000000 +0800
++++ Cici-core-v1.1.1/cici/engine/ports.py	2026-12-09 21:24:27.000000000 +0800
+@@ -0,0 +1,27 @@
++"""模型端口：引擎只认这两个名字，不认任何具体供应商。
++
++`LLM` 是一个方法的 Protocol；`LLMError` 带 `retryable`（400 不该重试、5xx/429 该重试）。
++适配器（`cici.providers.llm`）实现它们。
++"""
++from __future__ import annotations
++
++from typing import Protocol
++
++
++class LLMError(Exception):
++    """模型调用失败（网络、429、5xx、超长）。内核据此决定重试。
++
++    retryable=False 表示重试也不会好（400 参数错、401 鉴权、404 路由）——
++    重试只会白等，还会把 budget.seconds 吃掉。
++    """
++
++    def __init__(self, message: str = "", *, retryable: bool = True) -> None:
++        super().__init__(message)
++        self.retryable = retryable
++
++
++class LLM(Protocol):
++    def chat(self, messages: list[dict], tools: list[dict]) -> dict: ...
++
++
++__all__ = ["LLM", "LLMError"]
+diff -ruN '--exclude=__pycache__' Cici-core-v1.1.0/cici/engine/usage.py Cici-core-v1.1.1/cici/engine/usage.py
+--- Cici-core-v1.1.0/cici/engine/usage.py	1970-01-01 08:00:00.000000000 +0800
++++ Cici-core-v1.1.1/cici/engine/usage.py	2026-12-09 21:24:27.000000000 +0800
+@@ -0,0 +1,98 @@
++"""usage 解析：各家字段名不同，统一成内核认识的形状。
++
++未 probe 前不假设字段语义，一律 clamp：拿错字段比没字段更贵。
++"""
++from __future__ import annotations
++
++USAGE_FIELD_HINTS = {
++    "deepseek": {"cache_hit": ["prompt_cache_hit_tokens", "prompt_tokens_details.cached_tokens"],
++                 "cache_miss": ["prompt_cache_miss_tokens"],
++                 "reasoning": ["completion_tokens_details.reasoning_tokens"]},
++    "glm": {"cache_hit": ["prompt_tokens_details.cached_tokens"],
++            "reasoning": ["completion_tokens_details.reasoning_tokens"]},
++    "qwen": {"cache_hit": ["prompt_tokens_details.cached_tokens"],
++             "reasoning": ["completion_tokens_details.reasoning_tokens"]},
++    "kimi": {"cache_hit": ["prompt_tokens_details.cached_tokens", "cached_tokens"],
++             "reasoning": ["reasoning_tokens"]},
++    "minimax": {"cache_hit": ["cache_hit_tokens", "cached_tokens"],
++                "reasoning": ["reasoning_tokens"]},
++    # 百炼聚合：实测 qwen4-max / glm-5.4 / kimi-k3.1-pro 三家结构完全一致
++    "bailian": {"cache_hit": ["prompt_tokens_details.cached_tokens"],
++                "reasoning": ["completion_tokens_details.reasoning_tokens"]},
++}
++
++
++def _as_int(value) -> int:
++    """把任意字段值挤成 int：网关会回字符串、布尔、甚至对象。挤不出来就按 0（保守=全价）。"""
++    if isinstance(value, bool):
++        return int(value)
++    if isinstance(value, int):
++        return value
++    if isinstance(value, float):
++        return int(value)
++    if isinstance(value, str):
++        try:
++            return int(value.strip())
++        except ValueError:
++            return 0
++    return 0
++
++
++def _dict_of(*values) -> dict:
++    for v in values:
++        if isinstance(v, dict):
++            return v
++    return {}
++
++
++def extract_usage(raw: dict | None) -> dict:
++    """各家 usage 字段名不同，这里统一成内核认识的形状。
++
++    未 probe 前不能假设字段语义，一律 clamp：
++      - cache_hit < 0 或 cache_hit > prompt → 视为字段错配，按 0 计（保守 = 按全价）
++      - 异常记到 `anomalies`，由调用方留痕，供 probe.py 抓出真实 schema
++    理由：拿错字段比没字段更贵。把“命中”误当 0 只是高估，不会击穿预算；
++    把“未命中”误当全命中则会让缓存红利凭空出现，同样失真。
++    """
++    raw = raw if isinstance(raw, dict) else {}
++    details = _dict_of(raw.get("prompt_tokens_details"), raw.get("input_tokens_details"))
++    rdetails = _dict_of(raw.get("completion_tokens_details"))
++    prompt = max(0, _as_int(raw.get("prompt_tokens") or raw.get("input_tokens") or 0))
++    completion = max(0, _as_int(raw.get("completion_tokens") or raw.get("output_tokens") or 0))
++    cache_hit = _as_int(
++        raw.get("prompt_cache_hit_tokens")
++        or details.get("cached_tokens")
++        or raw.get("cache_hit_tokens")
++        or raw.get("cached_tokens")
++        or 0
++    )
++    reasoning = max(0, _as_int(rdetails.get("reasoning_tokens") or raw.get("reasoning_tokens") or 0))
++    # DeepSeek 实测同时给 hit / miss 两个字段；有 miss 就直接用，别再拿 prompt-hit 推
++    cache_miss_raw = _as_int(raw.get("prompt_cache_miss_tokens")
++                             or details.get("uncached_tokens") or 0)
++    anomalies: list[str] = []
++    if cache_hit < 0:
++        anomalies.append(f"cache_hit<0 ({cache_hit})")
++        cache_hit = 0
++    elif cache_hit > prompt:
++        anomalies.append(f"cache_hit({cache_hit}) > prompt({prompt})，字段语义可能错配")
++        cache_hit = 0
++
++    miss = int(cache_miss_raw or 0)
++    if miss <= 0:
++        miss = max(prompt - cache_hit, 0)
++
++    return {
++        "prompt_tokens": prompt,
++        "completion_tokens": completion,
++        "cache_hit_tokens": cache_hit,
++        "cache_miss_tokens": miss,
++        "reasoning_tokens": reasoning,
++        "total_tokens": _as_int(raw.get("total_tokens") or (prompt + completion)),
++        "anomalies": anomalies,
++    }
++
++__all__ = [
++    "USAGE_FIELD_HINTS",
++    "extract_usage",
++]
+diff -ruN '--exclude=__pycache__' Cici-core-v1.1.0/cici/__init__.py Cici-core-v1.1.1/cici/__init__.py
+--- Cici-core-v1.1.0/cici/__init__.py	2026-12-09 21:24:31.058561800 +0800
++++ Cici-core-v1.1.1/cici/__init__.py	2026-12-09 21:24:27.000000000 +0800
+@@ -1,14 +1,17 @@
+-"""Cici：本地运行的 CTF agent。
++"""Cici：模块化的 agent 引擎。
+ 
+-模块划分：
+-    cici.core     内核（循环 / 模型客户端 / 记录 / 事件）—— 已实现
+-    cici.tools    工具层（exec / read / write / list）—— 下一步
+-    cici.cli      命令行入口
+-    cici.drivers  场景驱动（CTF 的 flag 判据、writeup）
++按层分目录（单向依赖）：
++
++    cici.engine     循环（Kernel）、数据类、历史不变量、解析、分派、事件、用量、压缩策略
++    cici.providers  模型客户端（OpenAI 兼容 + Mock）
++    cici.storage    JSONL 写入器与读取重建
++    cici.tools      工具层（build 装配 + 内置 exec/read/write/list）
++
++`cici.core` 是兼容层：老的 `cici.core.*` 导入全部转发到新位置。
+ 
+ 顶层只做便利导出：`from cici import Kernel, Task, Budget` 照常可用。
+ """
+-from .compress import Compressor
++from .engine.compress import Compressor
+ from .core import (
+     FORMAT_VERSION,
+     USAGE_FIELD_HINTS,
+@@ -43,4 +46,4 @@
+     "tool_calls_of", "extract_usage", "USAGE_FIELD_HINTS",
+     "heal_orphan_tool_calls", "verify_pairing", "units_of", "check_rewrite",
+ ]
+-__version__ = "1.1.0"
++__version__ = "1.1.1"
+diff -ruN '--exclude=__pycache__' Cici-core-v1.1.0/cici/providers/__init__.py Cici-core-v1.1.1/cici/providers/__init__.py
+--- Cici-core-v1.1.0/cici/providers/__init__.py	1970-01-01 08:00:00.000000000 +0800
++++ Cici-core-v1.1.1/cici/providers/__init__.py	2026-12-09 21:24:27.000000000 +0800
+@@ -0,0 +1 @@
++"""cici.providers"""
+diff -ruN '--exclude=__pycache__' Cici-core-v1.1.0/cici/providers/llm.py Cici-core-v1.1.1/cici/providers/llm.py
+--- Cici-core-v1.1.0/cici/providers/llm.py	1970-01-01 08:00:00.000000000 +0800
++++ Cici-core-v1.1.1/cici/providers/llm.py	2026-12-09 21:24:27.000000000 +0800
+@@ -0,0 +1,140 @@
++"""LLM 后端：OpenAI 兼容客户端（零依赖）+ 离线 Mock。
++
++宽松解析在 `parsing.py`，用量解析在 `usage.py`；这里只留「发请求」「造消息」。
++"""
++from __future__ import annotations
++
++import gzip
++import json
++import os
++import urllib.error
++import urllib.request
++from typing import Any
++
++from ..engine.ports import LLM, LLMError  # noqa: F401  (re-export：老代码从 llm 导入)
++
++__all__ = ["LLMError", "LLM", "OpenAILLM", "MockLLM", "call", "answer"]
++
++class OpenAILLM:
++    """OpenAI 兼容 /chat/completions。五家国模 + 百炼聚合都用这一个。"""
++
++    def __init__(
++        self,
++        base_url: str | None = None,
++        api_key: str | None = None,
++        model: str | None = None,
++        extra_body: dict | None = None,
++        temperature: float | None = None,
++        timeout: int = 180,
++    ) -> None:
++        self.base_url = (base_url or os.environ.get("CICI_BASE_URL", "https://api.deepseek.com")).rstrip("/")
++        self.api_key = api_key or os.environ.get("CICI_API_KEY", "")
++        self.model = model or os.environ.get("CICI_MODEL", "deepseek-flash")
++        self.extra_body = extra_body or {}
++        self.temperature = temperature
++        self.timeout = timeout
++
++    def chat(self, messages: list[dict], tools: list[dict]) -> dict:
++        payload: dict[str, Any] = {"model": self.model, "messages": messages}
++        if self.temperature is not None:
++            payload["temperature"] = self.temperature
++        if tools:
++            payload["tools"] = tools
++            payload["tool_choice"] = "auto"
++        payload.update(self.extra_body)
++
++        req = urllib.request.Request(
++            f"{self.base_url}/chat/completions",
++            data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
++            headers={
++                "Content-Type": "application/json",
++                "Authorization": f"Bearer {self.api_key}",
++            },
++            method="POST",
++        )
++        try:
++            with urllib.request.urlopen(req, timeout=self.timeout) as r:
++                raw = r.read()
++                encoding = (r.headers.get("Content-Encoding") or "").lower()
++        except urllib.error.HTTPError as e:
++            # HTTPError 自己持有一个 response 对象：不 close 就每次报错泄漏一个连接
++            try:
++                body = e.read().decode("utf-8", "replace")[:800]
++            finally:
++                try:
++                    e.close()
++                except Exception:
++                    pass
++            # 4xx 里只有 408/409/425/429 是「等一会儿会好」；其余重试无意义
++            retryable = e.code in (408, 409, 425, 429) or e.code >= 500
++            raise LLMError(f"HTTP {e.code}: {body}", retryable=retryable) from e
++        except Exception as e:
++            # 网络层的一切：URLError / TimeoutError / ConnectionResetError /
++            # http.client.IncompleteRead（Content-Length 没读满）/ OSError。
++            # 一个都不能漏——内核的「重试后降级」完全建立在 LLMError 上。
++            raise LLMError(f"{type(e).__name__}: {e}") from e
++
++        if "gzip" in encoding:
++            # 有些网关不看请求头就无条件 gzip：不主动解压的话下游只会得到乱码
++            try:
++                raw = gzip.decompress(raw)
++            except Exception as e:
++                raise LLMError(f"gzip 解压失败: {type(e).__name__}: {e}") from e
++        try:
++            data = json.loads(raw.decode("utf-8"))
++        except (UnicodeDecodeError, json.JSONDecodeError) as e:
++            raise LLMError(f"响应不是 UTF-8 JSON: {type(e).__name__}: {str(e)[:200]}") from e
++
++        # 结构逐层校验：网关返回 null / 顶层数组 / choices 为空 / message 为字符串
++        # 都不是“模型说错话”，而是“这个响应读不了”
++        choices = data.get("choices") if isinstance(data, dict) else None
++        if not isinstance(choices, list) or not choices:
++            raise LLMError(f"响应结构异常: {str(data)[:300]}")
++        msg = choices[0].get("message") if isinstance(choices[0], dict) else None
++        if not isinstance(msg, dict):
++            raise LLMError(f"响应结构异常: {str(choices[0])[:300]}")
++        usage = data.get("usage")
++        msg["_usage"] = usage if isinstance(usage, dict) else {}
++        msg["_finish_reason"] = choices[0].get("finish_reason")
++        return msg
++
++
++class MockLLM:
++    """按脚本返回预设消息，用于离线跑通内核与测试。"""
++
++    def __init__(self, script: list[dict], usage: dict | None = None,
++                 model: str = "mock-v1") -> None:
++        self.script = list(script)
++        self.model = model
++        self.usage = usage or {"prompt_tokens": 100, "completion_tokens": 20}
++        self.calls = 0
++        self.seen: list[list[dict]] = []
++
++    def chat(self, messages: list[dict], tools: list[dict]) -> dict:
++        self.calls += 1
++        self.seen.append([dict(m) for m in messages])
++        if not self.script:
++            raise LLMError("mock 脚本已用尽")
++        msg = dict(self.script.pop(0))
++        msg["_usage"] = self.usage
++        return msg
++
++
++def call(name: str, arguments: dict | str, id: str = "") -> dict:
++    """测试/演示用：造一条带 tool_call 的 assistant 消息。"""
++    return {
++        "role": "assistant",
++        "content": None,
++        "tool_calls": [{
++            "id": id or f"call_{name}",
++            "type": "function",
++            "function": {
++                "name": name,
++                "arguments": arguments if isinstance(arguments, str) else json.dumps(arguments, ensure_ascii=False),
++            },
++        }],
++    }
++
++
++def answer(text: str) -> dict:
++    return {"role": "assistant", "content": text}
+diff -ruN '--exclude=__pycache__' Cici-core-v1.1.0/cici/storage/__init__.py Cici-core-v1.1.1/cici/storage/__init__.py
+--- Cici-core-v1.1.0/cici/storage/__init__.py	1970-01-01 08:00:00.000000000 +0800
++++ Cici-core-v1.1.1/cici/storage/__init__.py	2026-12-09 21:24:27.000000000 +0800
+@@ -0,0 +1 @@
++"""cici.storage"""
+diff -ruN '--exclude=__pycache__' Cici-core-v1.1.0/cici/storage/journal.py Cici-core-v1.1.1/cici/storage/journal.py
+--- Cici-core-v1.1.0/cici/storage/journal.py	1970-01-01 08:00:00.000000000 +0800
++++ Cici-core-v1.1.1/cici/storage/journal.py	2026-12-09 21:24:27.000000000 +0800
+@@ -0,0 +1,125 @@
++"""JSONL 的读取与重建。
++
++只做「把文件变成消息历史」这一件事：
++  - 坏行跳过（`errors="replace"`：一个坏字节只丢一行，不丢整份日志）
++  - 只收权威 `run_id` 的行（拼接日志 / 外部插入的行不会混进历史）
++  - 从末尾最近的 checkpoint 起算（压缩过的历史不会被「压缩前 + 压缩后」拼成双份）
++
++写入侧在 `record.py`。
++"""
++from __future__ import annotations
++
++import json
++from pathlib import Path
++
++FORMAT_VERSION = 1
++
++
++class FormatError(ValueError):
++    """记录的格式版本比当前内核新，拒绝静默错误重建。"""
++
++
++def read_events(path: str | Path) -> list[dict]:
++    """读全部记录行（坏行跳过）。
++
++    用 errors="replace" 而不是严格解码：进程在写多字节字符（中文）中途被杀时，
++    文件尾会留下半截 UTF-8。“一个坏字节 = 整个日志永远读不了”比丢一行严重得多。
++    """
++    p = Path(path)
++    if not p.exists():
++        return []
++    out: list[dict] = []
++    for line in p.read_text(encoding="utf-8", errors="replace").splitlines():
++        line = line.strip()
++        if not line:
++            continue
++        try:
++            row = json.loads(line)
++        except json.JSONDecodeError:
++            continue
++        if isinstance(row, dict):
++            out.append(row)
++    return out
++
++
++def meta_of(rows: list[dict]) -> dict:
++    for r in rows:
++        if r.get("run_id"):
++            return {
++                "v": r.get("v"),
++                "run_id": r.get("run_id"),
++                "model": r.get("model"),
++                "epoch": r.get("epoch", 0),
++            }
++    return {}
++
++
++def load_meta(path: str | Path) -> dict:
++    return meta_of(read_events(path))
++
++
++def check_version(rows: list[dict]) -> None:
++    for row in rows:
++        v = row.get("v")
++        if isinstance(v, int) and v > FORMAT_VERSION:
++            raise FormatError(f"记录格式 v{v} 比内核支持的 v{FORMAT_VERSION} 新，拒绝重建")
++
++
++def _rebuild(rows: list[dict]) -> list[dict]:
++    """从末尾最近的 checkpoint 起重建；没有 checkpoint 就退回全部 message 行。
++
++    只收「权威 run_id」的行：日志被拼接 / 外部工具往里插了一行 `{"kind":"message"}`
++    时，不过滤就会把不属于这次 run 的消息拼进历史（配对直接坏掉）。
++    """
++    rid = meta_of(rows).get("run_id")
++    if rid:
++        rows = [r for r in rows if r.get("run_id") == rid]
++    ckpt_idx = None
++    for i in range(len(rows) - 1, -1, -1):
++        if rows[i].get("kind") == "checkpoint":
++            ckpt_idx = i
++            break
++    if ckpt_idx is None:
++        return [r["data"] for r in rows
++                if r.get("kind") == "message" and isinstance(r.get("data"), dict)]
++
++    ckpt = rows[ckpt_idx]
++    base = list((ckpt.get("data") or {}).get("msgs") or [])
++    ckpt_seq = int(ckpt.get("seq") or 0)
++    for r in rows[ckpt_idx + 1:]:
++        if r.get("kind") == "message" and isinstance(r.get("data"), dict):
++            if int(r.get("seq") or 0) > ckpt_seq:
++                base.append(r["data"])
++    return base
++
++
++def load_messages(path: str | Path) -> list[dict]:
++    """重建消息历史：最近 checkpoint 的快照 + 其后的 message 行。"""
++    rows = read_events(path)
++    check_version(rows)
++    return _rebuild(rows)
++
++
++def load_state(path: str | Path) -> dict:
++    """resume 需要的全部状态：历史 + 身份 + seq 水位。"""
++    rows = read_events(path)
++    check_version(rows)
++    last_ckpt = None
++    for r in reversed(rows):
++        if r.get("kind") == "checkpoint":
++            last_ckpt = r
++            break
++    return {
++        "messages": _rebuild(rows),
++        "meta": meta_of(rows),
++        "seq_high": max((int(r.get("seq") or 0) for r in rows), default=0),
++        "last_checkpoint_seq": int((last_ckpt or {}).get("seq") or 0),
++        "epoch": int((last_ckpt or {}).get("epoch") or (meta_of(rows).get("epoch") or 0)),
++        # 仅当写 checkpoint 时开了 judge_history 才有；用于续跑时精确恢复判据视图
++        "run_tail": (last_ckpt.get("data") or {}).get("run_tail") if last_ckpt else None,
++    }
++
++__all__ = [
++    "FORMAT_VERSION", "FormatError", "check_version", "meta_of",
++    "load_meta", "load_messages", "load_state", "read_events",
++]
+diff -ruN '--exclude=__pycache__' Cici-core-v1.1.0/cici/storage/record.py Cici-core-v1.1.1/cici/storage/record.py
+--- Cici-core-v1.1.0/cici/storage/record.py	1970-01-01 08:00:00.000000000 +0800
++++ Cici-core-v1.1.1/cici/storage/record.py	2026-12-09 21:24:27.000000000 +0800
+@@ -0,0 +1,219 @@
++"""JSONL 运行记录：只追加的写入器。
++
++行格式（v1）：
++
++    {"v":1,"run_id":"a1b2c3","model":"deepseek-flash","epoch":0,
++     "seq":37,"step":3,"t":1764720000.123,"kind":"message","data":{...}}
++
++- `seq` 全局单调，跨 resume 递增，是重放排序的权威
++- `step` 只是本次 run 的循环局部计数，resume 后从 1 重新开始
++- `run_id` / `model` 用来发现"把 A 题历史接进 B 题"
++- `epoch` 在上下文压缩时 +1
++
++为什么需要 `checkpoint`：日志是只追加的，而压缩会把历史变短。
++只按 `message` 行重建会得到「压缩前 + 压缩后新写的」，等于压缩白做。
++所以每次开新 epoch 时写一行完整快照，重建时从末尾最近的 checkpoint 起算。
++
++读取与重建在 `journal.py`，这里只有 `Recorder`。
++"""
++from __future__ import annotations
++
++import json
++import os
++import time
++import uuid
++from pathlib import Path
++from typing import Any
++
++from .journal import (
++    FORMAT_VERSION,
++    FormatError,
++    check_version,
++    load_messages,
++    load_meta,
++    load_state,
++    meta_of,
++    read_events,
++)
++
++class Recorder:
++    def __init__(
++        self,
++        path: str | Path,
++        run_id: str | None = None,
++        model: str | None = None,
++        epoch: int | None = None,
++        fmt_version: int = FORMAT_VERSION,
++    ) -> None:
++        self.path = Path(path)
++        self.path.parent.mkdir(parents=True, exist_ok=True)
++        self.fmt = fmt_version
++        self.model = model
++
++        existing = read_events(self.path)
++        # 先校验格式版本：向更新的格式追加 v1 行 = 把一个本来只是「读不了」的文件
++        # 变成「永远读不了」，原记录再也没法被旧内核完整重建。
++        check_version(existing)
++        meta = meta_of(existing)
++        # 续写同一个文件时继承 run_id，避免把同一次运行拆成两段
++        self.run_id = run_id or meta.get("run_id") or uuid.uuid4().hex[:12]
++        if self.model is None:
++            self.model = meta.get("model")
++        # epoch 也要从文件播种，否则续写会让 epoch 从 1 掉回 0 再涨回去
++        self.epoch = epoch if epoch is not None else max(
++            (int(x.get("epoch") or 0) for x in existing), default=int(meta.get("epoch") or 0))
++        self.seq = max((int(r.get("seq") or 0) for r in existing), default=0) + 1
++        self._fh = self.path.open("a", encoding="utf-8")
++        self._size = self.path.stat().st_size
++        # 跨进程锁（可选）：拿不到就退化为无锁，不因环境差异把记录写死
++        self._lock_fh = None
++        try:
++            self._lock_fh = self.path.with_name(self.path.name + ".lock").open("a+b")
++        except OSError:
++            self._lock_fh = None
++
++    # ---------- 写
++    def _last_seq(self) -> int:
++        """取文件里最后一条能解析的行的 seq（只看尾部，不整读）。"""
++        try:
++            with self.path.open("rb") as fh:
++                fh.seek(0, 2)
++                size = fh.tell()
++                if size == 0:
++                    return 0
++                fh.seek(max(0, size - 1_048_576))
++                tail = fh.read()
++        except OSError:
++            return 0
++        for raw in reversed(tail.split(b"\n")):
++            raw = raw.strip()
++            if not raw:
++                continue
++            try:
++                row = json.loads(raw.decode("utf-8", "replace"))
++            except Exception:
++                continue
++            if isinstance(row, dict) and isinstance(row.get("seq"), int):
++                return row["seq"]
++        # 尾部 1MB 里没有完整行（超大行被窗口切开）→ 全量兑底
++        return max((int(r.get("seq") or 0) for r in read_events(self.path)), default=0)
++
++    def _sync_from_file(self) -> None:
++        """文件被另一个 Recorder 写过了 → 重新对齐 seq 水位。
++
++        不加文件锁也能保证 seq 不撞：每次写前比一下文件大小，
++        变了就从尾部取权威水位。代价是每次写多一次 stat（微秒级）。
++        """
++        try:
++            size = self.path.stat().st_size
++        except OSError:
++            return
++        if size == self._size:
++            return
++        self.seq = max(self.seq, self._last_seq() + 1)
++        self._size = size
++
++    def _lock(self) -> None:
++        if self._lock_fh is None:
++            return
++        try:
++            if os.name == "nt":
++                import msvcrt
++                self._lock_fh.seek(0)
++                msvcrt.locking(self._lock_fh.fileno(), msvcrt.LK_LOCK, 1)
++            else:
++                import fcntl
++                fcntl.flock(self._lock_fh.fileno(), fcntl.LOCK_EX)
++        except Exception:
++            pass
++
++    def _unlock(self) -> None:
++        if self._lock_fh is None:
++            return
++        try:
++            if os.name == "nt":
++                import msvcrt
++                self._lock_fh.seek(0)
++                msvcrt.locking(self._lock_fh.fileno(), msvcrt.LK_UNLCK, 1)
++            else:
++                import fcntl
++                fcntl.flock(self._lock_fh.fileno(), fcntl.LOCK_UN)
++        except Exception:
++            pass
++
++    def append(self, kind: str, step: int, data: Any) -> None:
++        self._lock()
++        try:
++            self._sync_from_file()
++            row = {
++                "v": self.fmt,
++                "run_id": self.run_id,
++                "model": self.model,
++                "epoch": self.epoch,
++                "seq": self.seq,
++                "step": step,
++                "t": round(time.time(), 3),
++                "kind": kind,
++                "data": data,
++            }
++            self.seq += 1
++            # default=str：策略/工具往消息里塞了 datetime / Path 这类对象时，
++            # 不能把整个 run 带走（不变量 4：任何时刻 messages 可序列化）。
++            line = json.dumps(row, ensure_ascii=False, default=str) + "\n"
++            self._fh.write(line)
++            self._fh.flush()
++            self._size += len(line.encode("utf-8"))
++        finally:
++            self._unlock()
++
++    def checkpoint(self, msgs: list[dict], step: int,
++                   run_tail: list[dict] | None = None) -> int:
++        """压缩后写完整历史快照，并开新 epoch。返回新 epoch。
++
++        run_tail：判据视图（可能含已被 prune 掉的早期消息）。只在
++        `Task.judge_history=True` 时传，否则历史体积会白涨一倍。
++        """
++        self.epoch += 1
++        data: dict[str, Any] = {"msgs": msgs, "epoch": self.epoch}
++        if run_tail is not None:
++            data["run_tail"] = run_tail
++        self.append("checkpoint", step, data)
++        return self.epoch
++
++    def next_epoch(self) -> int:
++        """只开 epoch 不写快照（留给不需要快照的场景）。"""
++        self.epoch += 1
++        return self.epoch
++
++    def close(self) -> None:
++        try:
++            self._fh.close()
++        except Exception:
++            pass
++        try:
++            if self._lock_fh is not None:
++                self._lock_fh.close()
++        except Exception:
++            pass
++
++    def __enter__(self) -> "Recorder":
++        return self
++
++    def __exit__(self, *exc: Any) -> None:
++        self.close()
++
++    def __del__(self) -> None:  # fd 兜底：忘了 with / 忘了 close 也不泄漏
++        try:
++            self._fh.close()
++        except Exception:
++            pass
++        try:
++            if getattr(self, "_lock_fh", None) is not None:
++                self._lock_fh.close()
++        except Exception:
++            pass
++
++__all__ = [
++    "Recorder", "FORMAT_VERSION", "FormatError",
++    "load_messages", "load_state", "read_events", "load_meta",
++]
+diff -ruN '--exclude=__pycache__' Cici-core-v1.1.0/KERNEL.md Cici-core-v1.1.1/KERNEL.md
+--- Cici-core-v1.1.0/KERNEL.md	2026-12-09 21:24:31.071487400 +0800
++++ Cici-core-v1.1.1/KERNEL.md	2026-12-09 21:24:27.000000000 +0800
+@@ -1,9 +1,10 @@
+ # Cici 内核文档
+ 
+-> 版本：1.1.0（2026-12-09）
+-> 模块（单向依赖，无环）：`kernel`（循环与钩子）→ `dispatch` / `invariants` / `models` /
+-> `parsing` / `usage` / `record` / `llm` / `events`；`record` → `journal`；`llm` → `parsing` + `usage`
+-> 测试：`tests/`（150 内核用例 + 50 工具用例，`python3 -m unittest discover -s tests`）
++> 版本：1.1.1（2026-12-09）
++> 模块（按层，单向依赖，无环）：`cici.engine`（循环 / 数据类 / 不变量 / 解析 / 用量 / 分派 / 事件 /
++> 端口 / 压缩策略）→ `cici.storage`；`cici.providers` → `cici.engine.ports`；
++> `cici.core` 是兼容层（转发到上述三个包）
++> 测试：`tests/`（161 内核用例 + 50 工具用例，`python3 -m unittest discover -s tests`）
+ > fuzz：`scripts/fuzz_cici.py`、`fuzz_cici_deep.py`、`fuzz_http.py`、`fuzz_integration.py`、`fuzz_tools.py`
+ 
+ **1.0.0**：0.5.11 的接口冻结版（无代码改动）。冻结清单见 `CHANGELOG.md` 的 `[1.0.0]` 条目。
+diff -ruN '--exclude=__pycache__' Cici-core-v1.1.0/README.md Cici-core-v1.1.1/README.md
+--- Cici-core-v1.1.0/README.md	1970-01-01 08:00:00.000000000 +0800
++++ Cici-core-v1.1.1/README.md	2026-12-09 21:26:45.251711700 +0800
+@@ -0,0 +1,281 @@
++# Cici
++
++> 模块化的 agent 引擎：一个循环、一份消息历史、一次模型调用。
++> 不绑定供应商、不绑定工具、不绑定 UI。当前版本 **1.1.1**，接口已冻结。
++
++Cici 只做四件事：**维护历史、调模型、分派工具、判断停**。
++它不认识 CTF，不认识 flag，不认识具体工具——那些都在外面。
++
++```
++你的 UI / 服务
++      ↓ 事件流（16 种 kind）
++   Kernel  ← 你注入的：LLM、dispatch、tools、before_call、Recorder
++      ↓
++  JSONL 运行记录（可回放、可续跑）
++```
++
++---
++
++## 它不是什么
++
++- **不是交互式 CLI**：没有 REPL、没有多轮对话循环。一次 `run(Task)` 一个任务，跑完返回 `Result`。
++- **不是沙箱**：`exec` 以宿主权限执行（见「边界」）。
++- **不是框架**：没有 runtime、没有会话管理、没有 HTTP 层。这些是你要在外面搭的。
++
++它是一块可以塞进任何后端的**引擎**。
++
++---
++
++## 最小示例（离线，零依赖）
++
++```python
++from cici import Budget, Kernel, MockLLM, Task, answer, call
++
++def dispatch(name, args):
++    return "flag{demo}" if name == "look" else f"未知工具 {name}"
++
++kernel = Kernel(
++    llm=MockLLM([call("look", {"path": "."}), answer("找到了：flag{demo}")]),
++    dispatch=dispatch,
++    tools=[{"type": "function",
++            "function": {"name": "look", "description": "看一眼",
++                         "parameters": {"type": "object", "properties": {}}}}],
++)
++
++result = kernel.run(Task(instruction="看看工作区", budget=Budget(steps=5)))
++print(result.reason, result.answer, result.cost)
++# answer 找到了：flag{demo} 0.0
++```
++
++跑现成的演示：
++
++```bash
++python3 -m cici.demo
++```
++
++---
++
++## 接真实模型 + 内置工具
++
++```python
++from pathlib import Path
++
++from cici import Budget, Compressor, Kernel, OpenAILLM, Recorder, Task
++from cici.tools import build
++
++tools, dispatch = build(workspace=Path("challenge"),
++                        artifacts_dir=Path("runs/r1/artifacts"))
++llm = OpenAILLM(base_url="https://api.deepseek.com",
++                api_key="TOKEN", model="deepseek-chat")
++
++with Recorder("runs/r1.jsonl", model=llm.model) as rec:
++    kernel = Kernel(llm=llm, dispatch=dispatch, tools=tools, recorder=rec,
++                    on_event=lambda e: print(e), keep_last_units=4)
++    # 长题必备：历史超过 12 个单元就把中段压成摘要
++    kernel.set_before_call(Compressor(
++        OpenAILLM(base_url="https://api.deepseek.com", api_key="TOKEN", model="deepseek-flash"),
++        trigger_units=12, keep_last_units=4))
++
++    result = kernel.run(Task(
++        instruction="找出 flag",
++        budget=Budget(steps=40, cost=2.0, price_in=1.0, price_out=4.0),
++        success=lambda tail: any("flag{" in str(m.get("content")) for m in tail),
++    ))
++
++print(result.reason, result.answer, f"¥{result.cost:.4f}")
++```
++
++断点续跑（`kill -9` 之后也能接着跑）：
++
++```python
++kernel.resume("runs/r1.jsonl", task=Task(instruction="找出 flag", judge_history=True))
++```
++
++---
++
++## 目录分层
++
++```
++cici/
++├── engine/        循环与纯逻辑（1586 行）
++│   ├── kernel.py       Kernel：run / resume / 钩子 / 重试 / 收尾
++│   ├── models.py       Budget / Task / Result
++│   ├── invariants.py   配对、单元切分、check_rewrite（压缩护栏）
++│   ├── parsing.py      loose_json / parse_text_calls / sanitize
++│   ├── usage.py        各家 usage 字段 → 统一形状
++│   ├── dispatch.py     tool_call → 字符串（异常回填）
++│   ├── events.py       16 种事件
++│   ├── ports.py        LLM Protocol + LLMError（引擎只认端口）
++│   └── compress.py     默认压缩策略
++├── providers/     模型适配器（llm.py：OpenAI 兼容 + Mock）
++├── storage/       JSONL 写入器（record.py）与读取重建（journal.py）
++├── tools/         内置工具：exec / read_file / write_file / list_dir
++└── core/          兼容层：老的 cici.core.* 全部转发到上面三个包
++```
++
++依赖单向、无环：`engine → storage`，`providers → engine.ports`，`tools` 独立。
++
++---
++
++## 核心概念
++
++### Task / Result
++
++```python
++Task(instruction, workspace=Path("."), success=None, budget=Budget(),
++     resume_from=None, judge_history=False)
++
++Result(reason, answer, messages, steps, usage, cost, error)
++# reason ∈ answer / success / steps / budget / interrupted / fatal
++```
++
++`success(tail)` 拿到的是**判据视图**（`run_tail`）：本次 run 新增的每条消息，压缩无权动它。
++`judge_history=True` 时以整段历史为种子（续跑场景：上一段 run 已经拿到的 flag 不在「本次新增」里）。
++
++### 预算
++
++```python
++Budget(steps=40, tokens=None, seconds=None, cost=None,
++       price_in=0.0, price_out=0.0, price_in_cached=None,
++       meter_blind_limit=3, meter_blind_ratio=0.3)
++```
++
++四个维度，任一超限即收尾。缺 `usage` 时按估算计费（**不记 0**，记 0 会让预算静默击穿），
++连续 3 步没有 usage 就停（`meter_blind_limit`）；估算占比过高也停（`meter_blind_ratio`）。
++`price_*` 单位是「元 / 百万 token」。
++
++### 事件流
++
++`on_event` 每步吐事件（`Event(kind, step, data)`）：
++
++```
++step_start  assistant  tool_start  tool_end  retry  budget  metering_gap
++success_error  healed  compacted  llm_truncated  record_error
++external_usage  resume_mismatch  done  fatal
++```
++
++UI、日志、监控都只需要消费事件，不用碰内核内部。
++
++### 压缩
++
++`before_call(msgs) -> msgs` 是钩子，内核强制校验它的输出（只许删整单元、末尾追加全新单元、
++头部不动、最近 K 个位置对齐、配对自洽）。`Compressor` 是默认策略：
++
++```
++system + 首条 user          永远保留
++最近 keep_last_units 个单元   永远保留
++中段                        摘要模型压成一段 system 摘要，追加末尾
++```
++
++摘要失败退化为「只删不追加」，不会把 run 弄崩。压缩自己的 token 通过 `report_external_usage`
++计入预算。
++
++### 运行记录
++
++JSONL，一行一个事件，`seq` 全局单调。压缩时写完整 `checkpoint` 快照，重建从最近的快照起算。
++坏行跳过（半截 UTF-8 只丢一行）、按 `run_id` 过滤（日志被拼接也不会串题）。
++
++```python
++from cici import load_messages, load_state
++msgs = load_messages("runs/r1.jsonl")
++state = load_state("runs/r1.jsonl")      # 含 meta / seq_high / epoch / run_tail
++```
++
++---
++
++## 扩展点
++
++| 想换什么 | 注入什么 |
++|---|---|
++| 模型 | `llm`：实现 `chat(messages, tools) -> dict`（一个方法），或直接用 `OpenAILLM` |
++| 工具 | `tools=[schema]` + `dispatch(name, args) -> str`；用 `cici.tools.build()` 或自己写 |
++| 压缩策略 | `kernel.set_before_call(fn)`，或 `Compressor(...).attach(kernel)` |
++| 存储 | `recorder_factory=Callable[[Path], Recorder]`（默认 JSONL） |
++| 观测 | `on_event=Callable[[Event], None]` |
++
++`Kernel` 本身没有任何全局状态，多个实例可以并行跑（每实例一份历史）。
++
++---
++
++## 工具层
++
++```python
++from cici.tools import build, SPECS, TOOL_NAMES
++
++specs, dispatch = build(workspace=Path("challenge"),
++                        artifacts_dir=Path("runs/artifacts"),   # 可选，默认 <ws>/.cici-artifacts
++                        deny=())                                # 可选，覆盖默认拒绝名单
++```
++
++| 工具 | 用途 | 参数 |
++|---|---|---|
++| `exec` | 执行 shell 命令（宿主权限） | `command`, `timeout` |
++| `read_file` | 带行号读文本，可分段 | `path`, `start_line`, `limit` |
++| `write_file` | 写/追加，自动建目录 | `path`, `content`, `mode` |
++| `list_dir` | 列目录 | `path` |
++
++输出统一走 `render()`：头 6000 + 尾 2000 字符、二进制转 hexdump、超限自动落 artifact。
++`exec` 的环境变量走白名单（`AWS_ACCESS_KEY_ID` 之类不会进上下文）。
++
++---
++
++## 稳定性
++
++**1.0.0 起冻结**，破坏以下任一项 → MAJOR +1：
++
++- `Kernel(...)` / `Task` / `Budget` / `Result` 的字段与 `reason` 枚举
++- `dispatch(name, args) -> str` 与 `tools=[{"type": "function", ...}]` schema
++- 事件 `kind` 与携带字段
++- JSONL v1 行格式（`v/run_id/model/epoch/seq/step/t/kind/data`）
++- `check_rewrite` 的允许/拒绝规则
++- `build(workspace, artifacts_dir, deny=...)` 与四个工具的入参
++
++`cici.core.*` 是兼容层，老导入路径永远可用；新代码请直接用 `cici.engine` / `cici.providers` / `cici.storage`。
++
++**性能红线**：模块化不许落在热路径上（每步 / 每次工具调用）。已有的 `run_tail` 深拷贝、
++`check_rewrite` 内容指纹、`Recorder` 的 `flock` + `stat` 是有意的正确性成本，不再往上叠。
++
++---
++
++## 测试与 fuzz
++
++```bash
++python3 -m unittest discover -s tests      # 211 用例
++python3 -m cici.demo
++
++python3 scripts/bench_core.py 3            # 热路径基准
++python3 scripts/bench_tools.py 3
++python3 scripts/fuzz_cici.py 200           # 内核端到端
++python3 scripts/fuzz_cici_deep.py 500      # 配置 / 生命周期 / 磁盘
++python3 scripts/fuzz_modules.py 1000       # 模块级 8 组
++python3 scripts/fuzz_tools.py 100          # 工具层
++python3 scripts/fuzz_http.py 200           # 网关畸形响应
++python3 scripts/fuzz_integration.py 100    # 真工具 × 真内核
++```
++
++---
++
++## 边界
++
++- **`exec` 是宿主权限**：能读整个文件系统、能联网，不是沙箱。假定你信任这台机器、
++  只跑自己选的题；不要当多租户服务。
++- **没有流式**：`OpenAILLM` 整段返回，拿不到逐 token 增量。
++- **没有 runtime**：多会话、并发调度、审批、取消这些要么你自己包，要么等 `cici.runtime`。
++  当前 `request_stop()` 只能软停（当前步收尾、历史已落盘、可 `resume`）。
++
++---
++
++## 路线
++
++1. `tools/tool.py` + `registry.py`：Tool 协议 + 注册表（工具可插拔，`cici.tools` 降级为 builtin）
++2. `runtime/`：`Session` / `Runtime`（多会话、并发、取消、事件总线、审批）
++3. `providers/` 注册表与流式；`storage/` 接口与 SQLite 实现
++
++---
++
++## 版本与变更
++
++- `CHANGELOG.md`：每次改动一行一句话说清为什么
++- `KERNEL.md`：内核契约（循环、两个视图、事件、JSONL、续跑、压缩护栏）
++- `TOOLS.md`：工具层设计
++- `VERSIONING.md`：版本规则
+diff -ruN '--exclude=__pycache__' Cici-core-v1.1.0/tests/core/test_regressions.py Cici-core-v1.1.1/tests/core/test_regressions.py
+--- Cici-core-v1.1.0/tests/core/test_regressions.py	2026-12-09 21:24:31.134832500 +0800
++++ Cici-core-v1.1.1/tests/core/test_regressions.py	2026-12-09 21:24:27.000000000 +0800
+@@ -4,7 +4,7 @@
+ import unittest
+ from pathlib import Path
+ 
+-import cici.core.kernel as kmod
++import cici.engine.kernel as kmod  # 模块已按层拆分：patch 要打在真实实现上
+ from cici import Budget, Kernel, MockLLM, Recorder, Task, answer, call
+ from cici.core.kernel import check_rewrite, heal_orphan_tool_calls, verify_pairing
+ from cici.core.record import read_events
+diff -ruN '--exclude=__pycache__' Cici-core-v1.1.0/TOOLS.md Cici-core-v1.1.1/TOOLS.md
+--- Cici-core-v1.1.0/TOOLS.md	2026-12-09 21:24:31.194231100 +0800
++++ Cici-core-v1.1.1/TOOLS.md	2026-12-09 21:24:27.000000000 +0800
+@@ -1,6 +1,6 @@
+ # Cici 工具层设计
+ 
+-> 版本：1.1.0（2026-12-09），**已实现**（`cici/tools/`，50 条独立测试）
++> 版本：1.1.1（2026-12-09），**已实现**（`cici/tools/`，50 条独立测试）
+ > 关联：`KERNEL.md`（内核契约）、`PLAN.md`（产品方案）
+ > 目标：四个工具足够 CTF，输出格式保证国模能读懂且不会撑爆上下文。
+ 

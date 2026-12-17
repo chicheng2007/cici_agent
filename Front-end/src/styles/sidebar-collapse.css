@@ -1,0 +1,35 @@
+/* 会话栏收起（从 app.css 拆出，行 629-662） */
+
+/* ---------- 会话栏收起（抽屉式） ---------- */
+
+.sidebar {
+  transition: width 160ms ease;
+}
+
+.sidebar.collapsed { width: 34px; }
+.sidebar.collapsed .sidebar-head,
+.sidebar.collapsed .sidebar-list { display: none; }
+
+/* 收起时露出的展开把手；展开时不占位 */
+.sidebar-rail {
+  display: none;
+  width: 100%;
+  height: 100%;
+  border: none;
+  background: transparent;
+  color: var(--cici-text-dim);
+  align-items: flex-start;
+  justify-content: center;
+  padding-top: var(--cici-gap-2);
+}
+
+.sidebar.collapsed .sidebar-rail { display: flex; }
+.sidebar-rail:hover { color: var(--cici-text); background: var(--cici-surface-hover); }
+
+.sidebar-collapse {
+  padding: 2px 4px;
+  border: none;
+  background: transparent;
+  color: var(--cici-text-faint);
+}
+.sidebar-collapse:hover { color: var(--cici-text); background: transparent; }

@@ -1,0 +1,82 @@
+/* 左侧活动栏（从 app.css 拆出，行 1027-1111） */
+
+/* ---------- 左侧活动栏 ---------- */
+
+.activity {
+  width: 58px;
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--cici-gap-1);
+  padding: var(--cici-gap-2) 0;
+  background: var(--cici-surface);
+  border-right: 1px solid var(--cici-border);
+}
+
+.act-btn {
+  position: relative;
+  width: 52px;
+  height: auto;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 6px 0;
+  border: none;
+  background: transparent;
+  color: var(--cici-text-faint);
+  border-radius: var(--cici-radius-sm);
+  transition: color 120ms, background 120ms;
+}
+
+.act-btn:hover { color: var(--cici-text); background: var(--cici-surface-hover); }
+
+.act-btn.active {
+  color: var(--cici-accent);
+  background: var(--cici-accent-soft);
+}
+
+.act-label {
+  font-size: 10px;
+  line-height: 1;
+  letter-spacing: 0.2px;
+}
+
+.act-badge {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  border-radius: 7px;
+  background: var(--cici-accent);
+  color: var(--cici-bg);
+  font-size: 9px;
+  line-height: 14px;
+  text-align: center;
+}
+
+/* 第二栏容器（会话 / 插件 / 技能 / MCP 都渲染在这里） */
+.side-panel {
+  width: 240px;
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid var(--cici-border);
+  background: var(--cici-surface);
+  min-height: 0;
+  overflow: hidden;
+}
+
+.side-panel.collapsed { width: 0; border-right: none; }
+
+/* 面板里的 sidebar 不再自己画边框和宽度 */
+.side-panel .sidebar {
+  width: 100%;
+  border-right: none;
+  flex: 1;
+  min-height: 0;
+}

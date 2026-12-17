@@ -1,0 +1,16 @@
+/* 分组操作（从 app.css 拆出，行 1172-1212） */
+
+/* ---------- 分组操作 ---------- */
+
+/* 分组头右侧的「⋯」：hover 才显眼 */
+.group-more {
+  padding: 0 2px;
+  border: none;
+  background: transparent;
+  color: var(--cici-text-faint);
+  opacity: 0.45;
+  transition: opacity 120ms;
+}
+
+.group-head:hover .group-more { opacity: 1; }
+.group-more:hover { color: var(--cici-text); background: transparent; }

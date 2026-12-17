@@ -1,0 +1,261 @@
+diff -ruN '--exclude=__pycache__' history/Cici-core-v1.7.0/CHANGELOG.md Cici-core-v1.7.1/CHANGELOG.md
+--- history/Cici-core-v1.7.0/CHANGELOG.md	2026-12-10 21:43:49.000000000 +0800
++++ Cici-core-v1.7.1/CHANGELOG.md	2026-12-10 21:43:01.227684200 +0800
+@@ -2,6 +2,40 @@
+ 
+ 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本约定见 `VERSIONING.md`。
+ 
++## [1.7.1] - 2026-12-10
++
++代码审查（`Cici-core-v1.7.0-代码审查报告.md`）的问题逐条处理。277 用例全绿（命令与产物一致）。
++
++### 修复
++
++- **P1 `tests/` 顶层缺 `__init__.py`**：`test_fuzz_round3.py` 用 `from tests.core...` 绝对导入，
++  在把 `tests` 当顶层目录跑的 `discover -s tests` 下，Python 3.11 会报
++  `ModuleNotFoundError: No module named 'tests.core'`（3.14 的 namespace 包恰好能过）。
++  补空 `__init__.py` 后，`discover -s tests` 在所有版本都把 `tests` 当包，**无需改命令**。
++- **P2 `estimate_step_cost` 双实现**：`Kernel._estimate_step_cost` 曾是 `models.estimate_step_cost`
++  的复制版，两份实现一旦只改一处就会让「对外导出的估算」和「实际计费」悄悄分叉。
++  现在 kernel 的方法只做委托（`return estimate_step_cost(budget, cost_so_far, step,
++  self._last_step_cost, msgs)`），实现只有一份。
++- **P2 分段 content 破坏 `str | None` 契约**：多模态 provider 回
++  `content=[{"type":"text","text":"..."}]` 时，list 被原样写进历史，`Result.answer` /
++  `last_text` 出口返回 list，调用方一个 `re.search` 就 `TypeError`。
++  `sanitize` 现在把分段 content 归并成字符串（只取 `text` 段），`last_text` 出口再兜一层。
++- **P3 审批默认 fail-open 需要显式提示**：`requires_approval` 只是标记位，真正拦截靠上层注入
++  回调；README / TOOLS.md 都加了醒目说明（裸 `Registry + Kernel` = 直接执行）。
++- **P3 `ApprovalChannel` 的 `_decisions` 并发**：超时分支与 `decide()` 都对 `_decisions`
++  读写但没进锁；现在两处都在 `self._lock` 内，`decide` 仍在锁外 `evt.set()`（不持锁唤醒）。
++
++### 文档
++
++- 用例数统一为 **277**（README 的旧命令注释 211、KERNEL.md 头部的分项合计与 §13 标题的 139 都改了）。
++- 审查报告里的"观察项"（`_track_repeat` 用进程内 `hash()`）**不改**：`_recent` 是实例内 deque，
++  单次 run 内一致，本来就不用于跨进程比较。
++
++### 测试
++
++277 用例全绿（`tests/__init__.py` 补齐后 `python3 -m unittest discover -s tests` 在 3.11/3.14 一致）。
++
++
+ ## [1.7.0] - 2026-12-09
+ 
+ 审批策略（`Cici内核v1.7.0审核.md`）：哪些工具要问、批准后记不记、会话之间是否串。
+diff -ruN '--exclude=__pycache__' history/Cici-core-v1.7.0/cici/engine/kernel.py Cici-core-v1.7.1/cici/engine/kernel.py
+--- history/Cici-core-v1.7.0/cici/engine/kernel.py	2026-12-10 21:43:49.000000000 +0800
++++ Cici-core-v1.7.1/cici/engine/kernel.py	2026-12-10 21:41:58.544291800 +0800
+@@ -563,19 +563,8 @@
+ 
+     def _estimate_step_cost(self, budget: Budget, cost_so_far: float, step: int,
+                             msgs: list[dict] | None = None) -> float:
+-        """缺 usage 时的保守估算：历史均值 / 上一步成本取大 → 预算均分 → 字符数粗估。
+-
+-        只用均值会系统性低估：上下文单调变长，真实成本在涨，均值永远追不上。
+-        上一步的实际成本是更好的下界。
+-        """
+-        if step > 1 and cost_so_far > 0:
+-            return max(cost_so_far / (step - 1), self._last_step_cost)
+-        if budget.cost and budget.steps:
+-            return budget.cost / max(budget.steps, 1)
+-        if msgs and (budget.price_in or budget.price_out):
+-            chars = sum(len(str(m.get("content") or "")) for m in msgs)
+-            return (chars / 4) * (budget.price_in + budget.price_out) / 1_000_000
+-        return 0.0
++        """薄包装：实现只有一份，在 `models.estimate_step_cost`（纯函数，可单测）。"""
++        return estimate_step_cost(budget, cost_so_far, step, self._last_step_cost, msgs)
+ 
+     def _collect_stream(self, msgs: list[dict], step: int) -> dict:
+         """把增量聚合成一条 assistant 消息，同时逐段发 `assistant_delta`。
+diff -ruN '--exclude=__pycache__' history/Cici-core-v1.7.0/cici/engine/models.py Cici-core-v1.7.1/cici/engine/models.py
+--- history/Cici-core-v1.7.0/cici/engine/models.py	2026-12-10 21:20:16.000000000 +0800
++++ Cici-core-v1.7.1/cici/engine/models.py	2026-12-10 21:40:57.070393900 +0800
+@@ -88,10 +88,15 @@
+ 
+     @property
+     def last_text(self) -> str | None:
+-        """非 answer/success 终态时，最后一段有用正文在这里，不在 answer。"""
++        """非 answer/success 终态时，最后一段有用正文在这里，不在 answer。
++
++        历史里的 content 已由 `sanitize` 归一成字符串；这里再兜一层，
++        保证出口永远是 `str | None`（老记录 / 手写历史可能带 list）。
++        """
+         for m in reversed(self.messages):
+             if m.get("role") == "assistant" and m.get("content"):
+-                return m["content"]
++                c = m["content"]
++                return c if isinstance(c, str) else str(c)
+         return None
+ 
+     @property
+diff -ruN '--exclude=__pycache__' history/Cici-core-v1.7.0/cici/engine/parsing.py Cici-core-v1.7.1/cici/engine/parsing.py
+--- history/Cici-core-v1.7.0/cici/engine/parsing.py	2026-12-10 21:20:16.000000000 +0800
++++ Cici-core-v1.7.1/cici/engine/parsing.py	2026-12-10 21:41:58.561108800 +0800
+@@ -203,6 +203,25 @@
+     return parse_text_calls(msg.get("content") or "", valid_names=valid_names)
+ 
+ 
++def _content_text(content):
++    """把 provider 的分段 content（list）归并成字符串。
++
++    多模态 provider 会回 `[{"type": "text", "text": "..."}]`；历史里留 list 会让
++    `Result.answer` / `last_text` 违反 `str | None` 契约，调用方一个 re.search 就炸。
++    """
++    if content is None or isinstance(content, str):
++        return content
++    if isinstance(content, list):
++        parts = []
++        for part in content:
++            if isinstance(part, str):
++                parts.append(part)
++            elif isinstance(part, dict) and isinstance(part.get("text"), str):
++                parts.append(part["text"])
++        return "".join(parts)
++    return str(content)
++
++
+ def sanitize(msg: dict, salt: str = "") -> dict:
+     """进历史前的清洗：丢推理内容、丢内部字段，保留 tool_calls 结构。
+ 
+@@ -212,7 +231,7 @@
+     role = msg.get("role")
+     if role not in _ROLES:
+         role = "assistant"   # 非法 role 进历史 = 下一次 request 直接 400
+-    content = msg.get("content")
++    content = _content_text(msg.get("content"))     # 分段 content → 字符串
+     calls = msg.get("tool_calls")
+     if not isinstance(calls, list):
+         calls = []          # 坏历史（tool_calls 不是 list）不能把清洗带走
+diff -ruN '--exclude=__pycache__' history/Cici-core-v1.7.0/cici/__init__.py Cici-core-v1.7.1/cici/__init__.py
+--- history/Cici-core-v1.7.0/cici/__init__.py	2026-12-10 21:43:49.000000000 +0800
++++ Cici-core-v1.7.1/cici/__init__.py	2026-12-10 21:43:01.227684200 +0800
+@@ -49,4 +49,4 @@
+     "tool_calls_of", "extract_usage", "USAGE_FIELD_HINTS",
+     "heal_orphan_tool_calls", "verify_pairing", "units_of", "check_rewrite",
+ ]
+-__version__ = "1.7.0"
++__version__ = "1.7.1"
+diff -ruN '--exclude=__pycache__' history/Cici-core-v1.7.0/cici/runtime/approval.py Cici-core-v1.7.1/cici/runtime/approval.py
+--- history/Cici-core-v1.7.0/cici/runtime/approval.py	2026-12-10 21:43:49.000000000 +0800
++++ Cici-core-v1.7.1/cici/runtime/approval.py	2026-12-10 21:40:57.075509700 +0800
+@@ -44,26 +44,31 @@
+         self._emit({"type": "approval_request", "call_id": cid,
+                     "name": tool.name, "arguments": args})
+         if not evt.wait(self.timeout):
+-            self._decisions[cid] = False
+-        allowed = self._decisions.pop(cid, False)
++            with self._lock:
++                self._decisions.setdefault(cid, False)
++        with self._lock:
++            allowed = self._decisions.pop(cid, False)
+         with self._lock:
+             self._pending.pop(cid, None)
+         return allowed
+ 
+     def decide(self, call_id: str, allowed: bool) -> str | None:
+         """裁决一次审批；返回被裁决的工具名（未知 call_id 返回 None）。"""
+-        item = self._pending.get(call_id)
+-        if item is None:
+-            return None                  # 过期/未知的裁决：忽略，不报错
+-        evt, name = item
+-        self._decisions[call_id] = bool(allowed)
+-        evt.set()
++        with self._lock:
++            item = self._pending.get(call_id)
++            if item is None:
++                return None              # 过期/未知的裁决：忽略，不报错
++            evt, name = item
++            self._decisions[call_id] = bool(allowed)
++        evt.set()                        # 在锁外唤醒，避免持有锁做调度
+         return name
+ 
+     def release_all(self) -> None:
+         """会话被取消：等待中的审批按拒绝释放。"""
++        with self._lock:
++            for cid, (evt, _name) in list(self._pending.items()):
++                self._decisions[cid] = False
+         for cid, (evt, _name) in list(self._pending.items()):
+-            self._decisions[cid] = False
+             evt.set()
+ 
+ 
+diff -ruN '--exclude=__pycache__' history/Cici-core-v1.7.0/KERNEL.md Cici-core-v1.7.1/KERNEL.md
+--- history/Cici-core-v1.7.0/KERNEL.md	2026-12-10 21:43:49.000000000 +0800
++++ Cici-core-v1.7.1/KERNEL.md	2026-12-10 21:44:36.112158000 +0800
+@@ -1,11 +1,11 @@
+ # Cici 内核文档
+ 
+-> 版本：1.7.0（2026-12-09）
++> 版本：1.7.1（2026-12-10）
+ > 模块（按层，单向依赖，无环）：`cici.engine`（循环 / 数据类 / 不变量 / 解析 / 用量 / 分派 / 事件 /
+ > 端口 / 压缩策略）→ `cici.storage`；`cici.providers` → `cici.engine.ports`；
+ > `cici.runtime`（Session / Runtime）→ `tools` / `engine`；**每层只依赖相邻的下一层**；
+ > `cici.core` 是兼容层（转发到上述三个包）
+-> 测试：`tests/`（161 内核用例 + 63 工具用例 + 10 运行时用例，`python3 -m unittest discover -s tests`）
++> 测试：`tests/`（277 用例：内核 161 / 工具 63 / 运行时 20 / 架构 5 / 存储 10 / 流式 11 / 策略 7）
+ > fuzz：`scripts/fuzz_cici.py`、`fuzz_cici_deep.py`、`fuzz_http.py`、`fuzz_integration.py`、`fuzz_tools.py`
+ 
+ **1.0.0**：0.5.11 的接口冻结版（无代码改动）。冻结清单见 `CHANGELOG.md` 的 `[1.0.0]` 条目。
+@@ -534,7 +534,7 @@
+ 已有的**正确性**成本不属于"模块化预算"，不再往上叠：`run_tail` 深拷贝、`check_rewrite`
+ 的内容指纹、`Recorder` 的 `flock` + `stat`、`before_call` 的快照比对。
+ 
+-## 13. 测试覆盖（139 用例）
++## 13. 测试覆盖（277 用例）
+ 
+ ```
+ tests/core/test_kernel.py
+diff -ruN '--exclude=__pycache__' history/Cici-core-v1.7.0/README.md Cici-core-v1.7.1/README.md
+--- history/Cici-core-v1.7.0/README.md	2026-12-10 21:43:49.000000000 +0800
++++ Cici-core-v1.7.1/README.md	2026-12-10 21:44:36.112158000 +0800
+@@ -1,7 +1,7 @@
+ # Cici
+ 
+ > 模块化的 agent 引擎：一个循环、一份消息历史、一次模型调用。
+-> 不绑定供应商、不绑定工具、不绑定 UI。当前版本 **1.7.0**，接口已冻结。
++> 不绑定供应商、不绑定工具、不绑定 UI。当前版本 **1.7.1**，接口已冻结。
+ 
+ Cici 只做四件事：**维护历史、调模型、分派工具、判断停**。
+ 它不认识 CTF，不认识 flag，不认识具体工具——那些都在外面。
+@@ -133,6 +133,11 @@
+ `Tool.requires_approval` 决定「进不进通道」，`ApprovalPolicy.require` 决定「问不问」；
+ 不在名单里的只读工具直接放行。每个会话一份策略拷贝，「记住」不串会话。
+ 
++> ⚠️ **审批默认 fail-open**：`Tool.requires_approval` 只是标记位，真正拦截靠上层注入
++> `approval` 回调（`Runtime(approval=...)` 或 `Session` 的事件等待）。
++> 直接用 `Registry + Kernel` 而不注入回调 = **直接执行**（`exec` 能 `rm -rf $HOME`）。
++> 需要"没回调就拒绝"的语义，就在自己的 dispatch 外包一层。
++
+ 脚本 / 批量跑题时用 `s.send("...", sync=True)`：在调用线程里跑，省掉跨线程事件分发
+ （一轮 21 步：异步 5.3 ms、同步 1.8 ms、裸内核 1.1 ms）。`scripts/bench_runtime.py` 能量它。
+ 
+@@ -332,7 +337,7 @@
+ ## 测试与 fuzz
+ 
+ ```bash
+-python3 -m unittest discover -s tests      # 211 用例
++python3 -m unittest discover -s tests      # 277 用例
+ python3 -m cici.demo
+ 
+ python3 scripts/bench_core.py 3            # 热路径基准
+diff -ruN '--exclude=__pycache__' history/Cici-core-v1.7.0/TOOLS.md Cici-core-v1.7.1/TOOLS.md
+--- history/Cici-core-v1.7.0/TOOLS.md	2026-12-10 21:43:49.000000000 +0800
++++ Cici-core-v1.7.1/TOOLS.md	2026-12-10 21:44:36.112158000 +0800
+@@ -1,6 +1,6 @@
+ # Cici 工具层设计
+ 
+-> 版本：1.7.0（2026-12-09），**已实现**（`cici/tools/`，63 条独立测试）
++> 版本：1.7.1（2026-12-10），**已实现**（`cici/tools/`，63 条独立测试）
+ > 关联：`KERNEL.md`（内核契约）、`PLAN.md`（产品方案）
+ > 目标：四个工具足够 CTF，输出格式保证国模能读懂且不会撑爆上下文。
+ 
+@@ -42,6 +42,9 @@
+ | `write_file` | 写/追加文件，自动建目录 | `path`, `content`, `mode` |
+ | `list_dir` | 列目录，区分文件/目录与大小 | `path` |
+ 
++**审批**：`requires_approval` 只是标记位，真正拦不拦取决于上层是否注入审批回调；
++裸用 `Registry + Kernel` 时不审批、直接执行。
++
+ **不提供**：`grep`、`glob`、`http`、`session`（PTY）。
+ 理由：`exec` 能覆盖，减少工具选择成本；PTY 留到 pwn 阶段作为独立能力引入。
+ 

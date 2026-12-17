@@ -1,0 +1,187 @@
+"""cici bridge：给桌面端做 JSONL over stdio 的桥。
+
+协议（每行一个 JSON）：
+
+    stdin  <- {"type":"user","text":"帮我看看 data.csv"}
+    stdin  <- {"type":"exit"}
+    stdout -> {"kind":"ready","run":"chat-20261209-150000","workspace":"..."}
+    stdout -> {"kind":"tool_start","step":1,"data":{...}}
+    stdout -> {"kind":"assistant","step":1,"data":{"content":"..."}}
+    stdout -> {"kind":"awaiting_input","step":1,"data":{...}}
+    stdout -> {"kind":"done","data":{"reason":"answer"}}        ← 内核发的
+    stdout -> {"kind":"finished","data":{...steps,cost,usage}}     ← 桥发的汇总
+
+为什么单独做一个命令：桌面端（Rust）只需要「spawn + 逐行读写」，
+不用解析终端里的自然语言输出，也不用 PTY。
+
+    python3 -m cici bridge --workdir ./work --model deepseek-flash
+"""
+from __future__ import annotations
+
+import json
+import queue
+import sys
+import threading
+import time
+from pathlib import Path
+
+from ..core import Budget, Kernel, OpenAILLM, Recorder, Task
+from ..drivers import make_check, system_prompt
+from ..skills import SkillBook, load_skills
+from ..tools import build
+from . import runner
+
+# Windows 上 Python 的 stdin/stdout 走管道时默认是 cp936（GBK），
+# 不是 UTF-8。桌面端发的是 UTF-8 JSON，不显式改就会变成「浣犲ソ」这种乱码。
+for _stream in (sys.stdin, sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(encoding="utf-8", errors="replace")   # type: ignore[union-attr]
+    except (AttributeError, ValueError):
+        pass
+
+_out_lock = threading.Lock()
+
+
+def _emit(obj: dict) -> None:
+    """线程安全地写一行 JSON（内核事件从主线程来，ready/done 也从主线程）。"""
+    with _out_lock:
+        try:
+            sys.stdout.write(json.dumps(obj, ensure_ascii=False) + "\n")
+            sys.stdout.flush()
+        except (BrokenPipeError, OSError):
+            pass          # 前端关了，不用闹
+
+
+def _stdin_reader(inbox: "queue.Queue[str | None]") -> None:
+    """把 stdin 的 JSON 行翻译成 inbox 消息。"""
+    for line in sys.stdin:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            obj = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        kind = obj.get("type")
+        if kind == "exit":
+            inbox.put(None)
+            return
+        if kind == "user":
+            text = obj.get("text")
+            if isinstance(text, str) and text.strip():
+                inbox.put(text)
+    inbox.put(None)          # stdin EOF = 结束
+
+
+def _snapshot(ws: Path) -> dict[str, float]:
+    """工作区里的普通文件 -> mtime。用来判断这次改了什么。"""
+    out: dict[str, float] = {}
+    try:
+        for p in ws.iterdir():
+            if p.is_file() and not p.name.startswith("."):
+                try:
+                    out[p.name] = p.stat().st_mtime
+                except OSError:
+                    pass
+    except OSError:
+        pass
+    return out
+
+
+def _deliverables(ws: Path, before: dict[str, float]) -> list[dict]:
+    """这次新增或改过的文件。按大小倒序，最多 20 个。"""
+    after = _snapshot(ws)
+    changed = []
+    for name, mtime in after.items():
+        if before.get(name) == mtime:
+            continue
+        try:
+            size = (ws / name).stat().st_size
+        except OSError:
+            continue
+        changed.append({"name": name, "path": str(ws / name), "size": size,
+                        "created": name not in before})
+    changed.sort(key=lambda x: (-x["size"], x["name"]))
+    return changed[:20]
+
+
+def bridge(args) -> int:
+    ws = Path(args.workdir).resolve()
+    if not ws.exists():
+        _emit({"kind": "fatal", "data": {"error": f"工作目录不存在：{ws}"}})
+        return 1
+
+    env = runner.load_env()
+    provider = runner.provider_of(args.model)
+    key = runner.key_for(provider, env)
+    if not key:
+        _emit({"kind": "fatal",
+               "data": {"error": f"模型 {args.model} 走 {provider}，但缺 key（.env 里加 "
+                                 f"{provider.upper()}_API_KEY）"}})
+        return 1
+
+    tag = args.tag or f"chat-{time.strftime('%Y%m%d-%H%M%S')}"
+    run_dir = runner.ROOT / "runs" / tag
+    run_dir.mkdir(parents=True, exist_ok=True)
+
+    skill_book = SkillBook(load_skills(runner.skills_dir()))
+    specs, dispatch = build(ws, run_dir / "artifacts",
+                            skills=skill_book if len(skill_book) else None)
+    llm = OpenAILLM(base_url=runner.BASES[provider], api_key=key,
+                    model=args.model, timeout=300)
+    rec = Recorder(run_dir / "transcript.jsonl", model=args.model)
+    inbox: queue.Queue[str | None] = queue.Queue()
+
+    kernel = Kernel(
+        llm=llm, dispatch=dispatch, tools=specs,
+        system=system_prompt(ws, has_skills=bool(len(skill_book)),
+                                                          tools=specs),
+        recorder=rec,
+        on_event=lambda e: _emit({"kind": e.kind, "step": e.step,
+                                  "data": getattr(e, "data", None)}),
+        inbox=inbox,
+        interactive=True,
+    )
+
+    _emit({"kind": "ready", "run": tag, "workspace": str(ws),
+           "model": args.model, "transcript": str(run_dir / "transcript.jsonl")})
+
+    threading.Thread(target=_stdin_reader, args=(inbox,), daemon=True).start()
+
+    before = _snapshot(ws)      # 跑之前有哪些文件（用来算交付物）
+
+    # 没有开场白时，等用户的第一条消息当 instruction。
+    # 不能给个默认值（比如 "你好"）——那样用户自己再说一句，历史里就有两条了。
+    instruction = (args.task or "").strip()
+    if not instruction:
+        first = inbox.get()
+        if first is None:
+            _emit({"kind": "finished", "data": {
+                "reason": "interrupted", "steps": 0, "cost": 0.0,
+                "answer": None, "usage": {}, "run": tag,
+            }})
+            return 0
+        instruction = first
+
+    try:
+        result = kernel.run(Task(
+            instruction=instruction,
+            workspace=ws,
+            success=make_check(args.check or None),
+            budget=Budget(steps=args.steps, cost=args.cost, seconds=args.seconds,
+                          **runner.MODEL_PRICES.get(args.model, runner.FALLBACK_PRICE)),
+        ))
+    except Exception as e:              # 桥不能把 traceback 甩给前端
+        _emit({"kind": "fatal", "data": {"error": f"{type(e).__name__}: {e}"}})
+        return 1
+    finally:
+        kernel.close()
+
+    # 内核自己会 emit done；这里用 finished 带汇总，避免同名冲突
+    _emit({"kind": "finished", "data": {
+        "reason": result.reason, "steps": result.steps,
+        "cost": result.cost, "answer": result.answer,
+        "usage": result.usage, "run": tag,
+        "files": _deliverables(ws, before),
+    }})
+    return 0

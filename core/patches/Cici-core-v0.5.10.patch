@@ -1,0 +1,1190 @@
+diff -ruN '--exclude=__pycache__' Cici-core-v0.5.9/CHANGELOG.md Cici-core-v0.5.10/CHANGELOG.md
+--- Cici-core-v0.5.9/CHANGELOG.md	2026-12-09 20:33:12.801102300 +0800
++++ Cici-core-v0.5.10/CHANGELOG.md	2026-12-09 20:32:59.000000000 +0800
+@@ -2,6 +2,41 @@
+ 
+ 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本约定见 `VERSIONING.md`。
+ 
++## [0.5.10] - 2026-12-09
++
++内核模块化收尾（`Cici内核v0.5.9审核.md`）：把 `kernel.py` 之外的三块混装也拆开，
++并清掉一个从 0.5.6 起就存在的重复定义。200 个测试（内核 150、工具 50）。
++
++### 重构（不影响对外契约）
++
++| 模块 | 行数 | 职责 |
++|---|---|---|
++| `parsing.py` | 229 | 宽松解析：`loose_json` / `parse_text_calls` / `tool_calls_of` / `sanitize` |
++| `usage.py` | 73 | `extract_usage` + 字段候选表 |
++| `llm.py` | 166 | `OpenAILLM` / `MockLLM` / `LLMError` / `call` / `answer`（只发请求） |
++| `journal.py` | 120 | 读取与重建：坏行跳过、`run_id` 过滤、checkpoint 起算 |
++| `record.py` | 214 | 只追加的 `Recorder`（seq 同步 + 跨进程锁） |
++| `dispatch.py` | 48 | `as_tool_call` / `sentinel` / `dispatch_tool`（工具异常回填） |
++| `models.py` | 116 | 数据类 + `estimate_step_cost` 纯函数 |
++| `kernel.py` | 575 | `Kernel`：循环 + 压缩钩子 + 重试 + 分派调用 + 收尾 |
++
++依赖单向无环：`kernel → {dispatch, events, invariants, llm, models, parsing, record, usage}`，
++`llm → {parsing, usage}`，`record → journal`，`dispatch → invariants`。
++`llm.py` / `record.py` / `kernel.py` 全部保留旧名字的 re-export，老导入路径照常可用。
++
++### 修复
++
++- **0.5.6 起 `_FAKE_CALL` 有重复定义**：那次修嵌套参数时保留了旧的
++  `(\{.*?\})\s*\}`（40 行）并新增了 lookahead 版（47 行），后者生效、前者是死代码。
++  本轮按名字抽取模块时拿到死的那份，导致 `{"name":"x","arguments":{"a":{"b":1}}}` 的
++  arguments 又变空（工具不执行、模型死循环）。已删除死定义，只留 lookahead + `_scan_object`。
++  教训：同一模块里同名定义会让「按名字搬代码」这类重构静默取错。
++
++### 测试
++
++200 用例全绿（未变），五套 fuzz 抽查：深 300 / 常规 100 / HTTP 60 / 集成 40 / 工具 40 全 0。
++
++
+ ## [0.5.9] - 2026-12-09
+ 
+ 内核 v0.5.8 复审（`Cici内核v0.5.8审核.md`）：清掉最后一批已知问题，并按职责拆分内核模块。
+diff -ruN '--exclude=__pycache__' Cici-core-v0.5.9/cici/core/dispatch.py Cici-core-v0.5.10/cici/core/dispatch.py
+--- Cici-core-v0.5.9/cici/core/dispatch.py	1970-01-01 08:00:00.000000000 +0800
++++ Cici-core-v0.5.10/cici/core/dispatch.py	2026-12-09 20:32:59.000000000 +0800
+@@ -0,0 +1,48 @@
++"""分派：把一次 tool_call 变成字符串结果。
++
++两条边界：
++  - 工具异常一律回填成字符串（不变量 6：异常不逃逸）
++  - 参数解析失败则不执行，让模型重来（不要拿着半截参数去调工具）
++"""
++from __future__ import annotations
++
++import json
++from typing import Any, Callable
++
++from .invariants import ORPHAN_TEXT
++
++
++def as_tool_call(c: dict) -> dict:
++    """把合成调用规范成 assistant.tool_calls 的形状。
++
++    arguments 用**已经解析过的对象**，不用 raw：
++    `<tool_call>` 的 raw 是外层 envelope、`Action:` 的 raw 带前导换行，
++    直接抄会把 envelope 当成工具参数（R1 的 400 故障换个入口复发）。
++    """
++    args = c.get("arguments")
++    raw = args if isinstance(args, str) else json.dumps(args or {}, ensure_ascii=False)
++    return {"id": c["id"], "type": "function",
++            "function": {"name": c["name"], "arguments": raw}}
++
++
++def dispatch_tool(dispatch: Callable[[str, dict], Any], c: dict) -> str:
++    """工具异常一律变成字符串回填；参数解析失败则不执行，让模型重来。"""
++    if c.get("parse_error"):
++        return (
++            f"工具未执行：参数不是合法 JSON（{c['parse_error']}）。"
++            f"请重新调用 {c['name']}，arguments 必须是单个 JSON 对象。原始参数：{str(c.get('raw'))[:400]}"
++        )
++    try:
++        out = dispatch(c["name"], c.get("arguments") or {})
++    except Exception as e:
++        return f"工具执行失败: {type(e).__name__}: {e}"
++    if isinstance(out, str):
++        return out
++    try:
++        return json.dumps(out, ensure_ascii=False)
++    except (TypeError, ValueError):
++        return str(out)
++
++
++def sentinel(c: dict) -> dict:
++    return {"role": "tool", "tool_call_id": c["id"], "name": c["name"], "content": ORPHAN_TEXT}
+diff -ruN '--exclude=__pycache__' Cici-core-v0.5.9/cici/core/__init__.py Cici-core-v0.5.10/cici/core/__init__.py
+--- Cici-core-v0.5.9/cici/core/__init__.py	2026-12-09 20:33:12.578436100 +0800
++++ Cici-core-v0.5.10/cici/core/__init__.py	2026-12-09 20:32:59.000000000 +0800
+@@ -7,24 +7,11 @@
+ from .invariants import check_rewrite, heal_orphan_tool_calls, units_of, verify_pairing
+ from .kernel import Kernel
+ from .models import Budget, Result, Task
+-from .llm import (
+-    USAGE_FIELD_HINTS,
+-    LLMError,
+-    MockLLM,
+-    OpenAILLM,
+-    answer,
+-    call,
+-    extract_usage,
+-    tool_calls_of,
+-)
+-from .record import (
+-    FORMAT_VERSION,
+-    FormatError,
+-    Recorder,
+-    load_messages,
+-    load_state,
+-    read_events,
+-)
++from .journal import FORMAT_VERSION, FormatError, load_messages, load_state, read_events
++from .llm import LLMError, MockLLM, OpenAILLM, answer, call
++from .parsing import tool_calls_of
++from .record import Recorder
++from .usage import USAGE_FIELD_HINTS, extract_usage
+ 
+ __all__ = [
+     "Kernel", "Task", "Budget", "Result", "Event",
+diff -ruN '--exclude=__pycache__' Cici-core-v0.5.9/cici/core/journal.py Cici-core-v0.5.10/cici/core/journal.py
+--- Cici-core-v0.5.9/cici/core/journal.py	1970-01-01 08:00:00.000000000 +0800
++++ Cici-core-v0.5.10/cici/core/journal.py	2026-12-09 20:32:59.000000000 +0800
+@@ -0,0 +1,120 @@
++"""JSONL 的读取与重建。
++
++只做「把文件变成消息历史」这一件事：
++  - 坏行跳过（`errors="replace"`：一个坏字节只丢一行，不丢整份日志）
++  - 只收权威 `run_id` 的行（拼接日志 / 外部插入的行不会混进历史）
++  - 从末尾最近的 checkpoint 起算（压缩过的历史不会被「压缩前 + 压缩后」拼成双份）
++
++写入侧在 `record.py`。
++"""
++from __future__ import annotations
++
++import json
++from pathlib import Path
++
++FORMAT_VERSION = 1
++
++
++class FormatError(ValueError):
++    """记录的格式版本比当前内核新，拒绝静默错误重建。"""
++
++
++def read_events(path: str | Path) -> list[dict]:
++    """读全部记录行（坏行跳过）。
++
++    用 errors="replace" 而不是严格解码：进程在写多字节字符（中文）中途被杀时，
++    文件尾会留下半截 UTF-8。“一个坏字节 = 整个日志永远读不了”比丢一行严重得多。
++    """
++    p = Path(path)
++    if not p.exists():
++        return []
++    out: list[dict] = []
++    for line in p.read_text(encoding="utf-8", errors="replace").splitlines():
++        line = line.strip()
++        if not line:
++            continue
++        try:
++            row = json.loads(line)
++        except json.JSONDecodeError:
++            continue
++        if isinstance(row, dict):
++            out.append(row)
++    return out
++
++
++def _meta_of(rows: list[dict]) -> dict:
++    for r in rows:
++        if r.get("run_id"):
++            return {
++                "v": r.get("v"),
++                "run_id": r.get("run_id"),
++                "model": r.get("model"),
++                "epoch": r.get("epoch", 0),
++            }
++    return {}
++
++
++def load_meta(path: str | Path) -> dict:
++    return _meta_of(read_events(path))
++
++
++def _check_version(rows: list[dict]) -> None:
++    for row in rows:
++        v = row.get("v")
++        if isinstance(v, int) and v > FORMAT_VERSION:
++            raise FormatError(f"记录格式 v{v} 比内核支持的 v{FORMAT_VERSION} 新，拒绝重建")
++
++
++def _rebuild(rows: list[dict]) -> list[dict]:
++    """从末尾最近的 checkpoint 起重建；没有 checkpoint 就退回全部 message 行。
++
++    只收「权威 run_id」的行：日志被拼接 / 外部工具往里插了一行 `{"kind":"message"}`
++    时，不过滤就会把不属于这次 run 的消息拼进历史（配对直接坏掉）。
++    """
++    rid = _meta_of(rows).get("run_id")
++    if rid:
++        rows = [r for r in rows if r.get("run_id") == rid]
++    ckpt_idx = None
++    for i in range(len(rows) - 1, -1, -1):
++        if rows[i].get("kind") == "checkpoint":
++            ckpt_idx = i
++            break
++    if ckpt_idx is None:
++        return [r["data"] for r in rows
++                if r.get("kind") == "message" and isinstance(r.get("data"), dict)]
++
++    ckpt = rows[ckpt_idx]
++    base = list((ckpt.get("data") or {}).get("msgs") or [])
++    ckpt_seq = int(ckpt.get("seq") or 0)
++    for r in rows[ckpt_idx + 1:]:
++        if r.get("kind") == "message" and isinstance(r.get("data"), dict):
++            if int(r.get("seq") or 0) > ckpt_seq:
++                base.append(r["data"])
++    return base
++
++
++def load_messages(path: str | Path) -> list[dict]:
++    """重建消息历史：最近 checkpoint 的快照 + 其后的 message 行。"""
++    rows = read_events(path)
++    _check_version(rows)
++    return _rebuild(rows)
++
++
++def load_state(path: str | Path) -> dict:
++    """resume 需要的全部状态：历史 + 身份 + seq 水位。"""
++    rows = read_events(path)
++    _check_version(rows)
++    last_ckpt = None
++    for r in reversed(rows):
++        if r.get("kind") == "checkpoint":
++            last_ckpt = r
++            break
++    return {
++        "messages": _rebuild(rows),
++        "meta": _meta_of(rows),
++        "seq_high": max((int(r.get("seq") or 0) for r in rows), default=0),
++        "last_checkpoint_seq": int((last_ckpt or {}).get("seq") or 0),
++        "epoch": int((last_ckpt or {}).get("epoch") or (_meta_of(rows).get("epoch") or 0)),
++        # 仅当写 checkpoint 时开了 judge_history 才有；用于续跑时精确恢复判据视图
++        "run_tail": (last_ckpt.get("data") or {}).get("run_tail") if last_ckpt else None,
++    }
+diff -ruN '--exclude=__pycache__' Cici-core-v0.5.9/cici/core/kernel.py Cici-core-v0.5.10/cici/core/kernel.py
+--- Cici-core-v0.5.9/cici/core/kernel.py	2026-12-09 20:33:12.616748000 +0800
++++ Cici-core-v0.5.10/cici/core/kernel.py	2026-12-09 20:32:59.000000000 +0800
+@@ -26,6 +26,7 @@
+ from pathlib import Path
+ from typing import Any, Callable, Protocol
+ 
++from .dispatch import as_tool_call, dispatch_tool, sentinel
+ from .events import Event
+ from .invariants import (
+     ORPHAN_TEXT,  # noqa: F401  (re-export：老代码从 kernel 导入它)
+@@ -39,8 +40,10 @@
+     units_of,
+     verify_pairing,
+ )
+-from .llm import LLMError, extract_usage, sanitize, tool_calls_of
+-from .models import Budget, Result, Task
++from .llm import LLMError
++from .models import Budget, Result, Task, estimate_step_cost
++from .parsing import sanitize, tool_calls_of
++from .usage import extract_usage
+ from .record import FormatError, Recorder, load_state
+ 
+ __all__ = [
+@@ -288,7 +291,7 @@
+                 for c in calls:
+                     if c.get("synthetic"):
+                         c["id"] = f"{c['id']}-{self._synth_salt}"
+-                clean["tool_calls"] = [self._as_tool_call(c) for c in calls]
++                clean["tool_calls"] = [as_tool_call(c) for c in calls]
+ 
+             self._record("message", step, clean)
+             msgs.append(clean)
+@@ -322,13 +325,13 @@
+             for i, c in enumerate(calls):
+                 if self._stop or (self.max_calls_per_step and i >= self.max_calls_per_step):
+                     for rest in calls[i:]:
+-                        tmsg = self._sentinel(rest)
++                        tmsg = sentinel(rest)
+                         self._record("message", step, tmsg)
+                         msgs.append(tmsg)
+                         run_tail.append(copy.deepcopy(tmsg))
+                     break
+                 self._emit("tool_start", step, name=c["name"], arguments=c["arguments"])
+-                result = self._safe_dispatch(c)
++                result = dispatch_tool(self.dispatch, c)
+                 repeat = self._track_repeat(c, result)
+                 self._emit("tool_end", step, name=c["name"], chars=len(result),
+                            error=c.get("parse_error"), repeat_count=repeat)
+@@ -428,17 +431,7 @@
+                 self._record("message", 0, m)
+         return msgs
+ 
+-    def _as_tool_call(self, c: dict) -> dict:
+-        """把合成调用规范成 assistant.tool_calls 的形状。
+ 
+-        arguments 用**已经解析过的对象**，不用 raw：
+-        `<tool_call>` 的 raw 是外层 envelope、`Action:` 的 raw 带前导换行，
+-        直接抄会把 envelope 当成工具参数（R1 的 400 故障换个入口复发）。
+-        """
+-        args = c.get("arguments")
+-        raw = args if isinstance(args, str) else json.dumps(args or {}, ensure_ascii=False)
+-        return {"id": c["id"], "type": "function",
+-                "function": {"name": c["name"], "arguments": raw}}
+ 
+     def _apply_before_call(self, msgs: list[dict], step: int) -> list[dict]:
+         """压缩钩子：策略外挂，返回的自洽性与前缀稳定性由内核强制校验。"""
+@@ -520,26 +513,9 @@
+                     time.sleep(delay)
+         raise last or LLMError("no llm attempt configured")
+ 
+-    def _safe_dispatch(self, c: dict) -> str:
+-        """工具异常一律变成字符串回填；参数解析失败则不执行，让模型重来。"""
+-        if c.get("parse_error"):
+-            return (
+-                f"工具未执行：参数不是合法 JSON（{c['parse_error']}）。"
+-                f"请重新调用 {c['name']}，arguments 必须是单个 JSON 对象。原始参数：{str(c.get('raw'))[:400]}"
+-            )
+-        try:
+-            out = self.dispatch(c["name"], c.get("arguments") or {})
+-        except Exception as e:
+-            return f"工具执行失败: {type(e).__name__}: {e}"
+-        if isinstance(out, str):
+-            return out
+-        try:
+-            return json.dumps(out, ensure_ascii=False)
+-        except (TypeError, ValueError):
+-            return str(out)
+ 
+-    def _sentinel(self, c: dict) -> dict:
+-        return {"role": "tool", "tool_call_id": c["id"], "name": c["name"], "content": ORPHAN_TEXT}
++
++
+ 
+     def _track_repeat(self, c: dict, result: str) -> int:
+         """原地打转的观测：最近 stagnation_window 次里，同工具+同参数+同结果出现几次。
+diff -ruN '--exclude=__pycache__' Cici-core-v0.5.9/cici/core/llm.py Cici-core-v0.5.10/cici/core/llm.py
+--- Cici-core-v0.5.9/cici/core/llm.py	2026-12-09 20:33:12.581877800 +0800
++++ Cici-core-v0.5.10/cici/core/llm.py	2026-12-09 20:32:59.000000000 +0800
+@@ -1,27 +1,29 @@
+-"""LLM 后端：OpenAI 兼容客户端（零依赖）+ 宽松解析 + 离线 Mock。
++"""LLM 后端：OpenAI 兼容客户端（零依赖）+ 离线 Mock。
+ 
+-国模的 tool_calls 五花八门：arguments 常被 ``` 包裹、前后带解释文字、
+-甚至用文本假装调用。所有容错都收敛在这一层，内核只吃干净结果。
++宽松解析在 `parsing.py`，用量解析在 `usage.py`；这里只留「发请求」「造消息」。
+ """
+ from __future__ import annotations
+ 
+-import itertools
+-import json
+ import gzip
++import json
+ import os
+-import re
+ import urllib.error
+ import urllib.request
+ from typing import Any, Protocol
+ 
++from .parsing import (  # noqa: F401  (re-export：老代码从 llm 导入)
++    loose_json,
++    parse_text_calls,
++    sanitize,
++    tool_calls_of,
++)
++from .usage import USAGE_FIELD_HINTS, extract_usage  # noqa: F401
+ 
+-_SYNTH_SEQ = itertools.count(1)
+-
+-
+-def _synth_id(prefix: str) -> str:
+-    """合成调用的 id 必须全局唯一：同一次 run 里多次伪调用撞名会让配对错乱。"""
+-    return f"{prefix}_{next(_SYNTH_SEQ)}"
+-
++__all__ = [
++    "LLMError", "LLM", "OpenAILLM", "MockLLM", "call", "answer",
++    "sanitize", "tool_calls_of", "parse_text_calls", "loose_json",
++    "extract_usage", "USAGE_FIELD_HINTS",
++]
+ 
+ class LLMError(Exception):
+     """模型调用失败（网络、429、5xx、超长）。内核据此决定重试。
+@@ -35,287 +37,6 @@
+         self.retryable = retryable
+ 
+ 
+-# ---------------------------------------------------------------- 宽松解析
+-_FENCE = re.compile(r"^\s*```(?:json|JSON)?\s*(.*?)\s*```\s*$", re.S)
+-_TEXT_CALL = re.compile(r"<tool_call>\s*(\{.*?\})\s*</tool_call>", re.S)
+-_FAKE_CALL = re.compile(
+-    r'\{\s*"name"\s*:\s*"([A-Za-z_][\w.-]*)"\s*,\s*"arguments"\s*:\s*(\{.*?\})\s*\}', re.S
+-)
+-_ACTION_LINE = re.compile(r"^\s*(?:Action|action|工具)\s*[:：]\s*([A-Za-z_][\w.-]*)\s*$", re.M)
+-#: 只定位「name + arguments 起点」；arguments 的完整边界交给 _scan_object 做括号平衡。
+-#: 用非贪婪 `\{.*?\}` 会在嵌套对象（{"a":{"b":1}}）的第一个 `}` 处截断，
+-#: 参数就永远解析失败 —— 工具不执行、模型反复重试。
+-_FAKE_CALL = re.compile(
+-    r'\{\s*"name"\s*:\s*"([A-Za-z_][\w.-]*)"\s*,\s*"arguments"\s*:\s*(?=\{)', re.S
+-)
+-
+-
+-def _scan_object(text: str, start: int) -> str | None:
+-    """从 text[start]（必须是 `{`）起，做带字符串感知的括号平衡扫描。"""
+-    if start >= len(text) or text[start] != "{":
+-        return None
+-    depth = 0
+-    in_str = False
+-    esc = False
+-    for i in range(start, len(text)):
+-        ch = text[i]
+-        if in_str:
+-            if esc:
+-                esc = False
+-            elif ch == "\\":
+-                esc = True
+-            elif ch == '"':
+-                in_str = False
+-            continue
+-        if ch == '"':
+-            in_str = True
+-        elif ch == "{":
+-            depth += 1
+-        elif ch == "}":
+-            depth -= 1
+-            if depth == 0:
+-                return text[start : i + 1]
+-    return None
+-
+-
+-def _unwrap(text: str) -> str:
+-    """剥掉 ``` 包裹与首尾噪声，尽量留出 JSON 本体。"""
+-    s = text.strip()
+-    m = _FENCE.match(s)
+-    if m:
+-        s = m.group(1).strip()
+-    if s.startswith("{") and s.endswith("}"):
+-        return s
+-    i, j = s.find("{"), s.rfind("}")
+-    if i != -1 and j > i:
+-        return s[i : j + 1]
+-    return s
+-
+-
+-def loose_json(raw: Any) -> tuple[dict, str | None]:
+-    """把模型给的 arguments 变成 dict，失败时返回 (空 dict, 错误说明)。"""
+-    if raw is None:
+-        return {}, "arguments 为空"
+-    if isinstance(raw, dict):
+-        return raw, None
+-    if not isinstance(raw, str):
+-        return {}, f"arguments 类型异常: {type(raw).__name__}"
+-
+-    candidates = [raw.strip(), _unwrap(raw), _unwrap(raw).replace("'", '"')]
+-    err = ""
+-    for cand in candidates:
+-        if not cand:
+-            continue
+-        try:
+-            val = json.loads(cand)
+-        except json.JSONDecodeError as e:
+-            err = f"{e.msg} (pos {e.pos})"
+-            continue
+-        if isinstance(val, dict):
+-            return val, None
+-        err = f"JSON 顶层不是对象: {type(val).__name__}"
+-    return {}, f"JSON 解析失败: {err or '空内容'}"
+-
+-
+-def _is_pure_call(content: str) -> bool:
+-    """整条 content 就是一个调用体（没有夹带自然语言）。
+-
+-    这条判断是必要的：CTF 里目标 API 常返回 {"name":..,"arguments":..}，
+-    模型会把它摘录进正文，若无条件当成伪调用就会死循环。
+-    """
+-    if not isinstance(content, str):
+-        return False   # provider 返回分段 content（list）时不能当文本处理
+-    s = content.strip()
+-    if not s:
+-        return False
+-    if re.fullmatch(r"<tool_call>.*</tool_call>", s, re.S):
+-        return True
+-    if s.startswith("{") and s.endswith("}"):
+-        try:
+-            json.loads(s)
+-            return True
+-        except json.JSONDecodeError:
+-            pass
+-    m = _FENCE.match(s)
+-    if m:
+-        inner = m.group(1).strip()
+-        if inner.startswith("{") and inner.endswith("}"):
+-            try:
+-                json.loads(inner)
+-                return True
+-            except json.JSONDecodeError:
+-                return False
+-    if re.fullmatch(r"(?:Action|action|工具)\s*[:：]\s*[A-Za-z_][\w.-]*\s*\n?\s*\{.*\}", s, re.S):
+-        return True
+-    return False
+-
+-
+-def parse_text_calls(
+-    content: str, valid_names: set[str] | None = None, require_pure: bool = True
+-) -> list[dict]:
+-    """模型没有 tool_calls 字段，而是把调用写在文本里时的兜底。
+-
+-    require_pure=True 时，正文夹带的 JSON 一律不认（只认整条纯调用体）。
+-    valid_names 给了就只认名单内的工具名——内核仍然是盲调，这只是护栏。
+-    """
+-    if not isinstance(content, str) or not content:
+-        return []
+-    if require_pure and not _is_pure_call(content):
+-        return []
+-    found: list[dict] = []
+-    for m in _TEXT_CALL.finditer(content):
+-        obj, err = loose_json(m.group(1))
+-        name = obj.get("name") or obj.get("tool") or obj.get("tool_name")
+-        inner = obj.get("arguments", obj.get("args", obj.get("parameters", {})))
+-        args, err2 = loose_json(inner) if not isinstance(inner, dict) else (inner, None)
+-        if name and (valid_names is None or name in valid_names):
+-            found.append({"id": _synth_id("text"), "name": name, "arguments": args,
+-                          "raw": m.group(1), "parse_error": err or err2, "synthetic": True})
+-    if found:
+-        return found
+-    for m in _FAKE_CALL.finditer(content):
+-        if valid_names is not None and m.group(1) not in valid_names:
+-            continue
+-        blob = _scan_object(content, m.end()) or ""
+-        args, err = loose_json(blob) if blob else ({}, "arguments 不是完整 JSON 对象")
+-        found.append({"id": _synth_id("fake"), "name": m.group(1), "arguments": args,
+-                      "raw": blob, "parse_error": err, "synthetic": True})
+-    if found:
+-        return found
+-    # 最后一招：Action: 行 + 后面的 JSON 块
+-    actions = list(_ACTION_LINE.finditer(content))
+-    for idx, m in enumerate(actions):
+-        if valid_names is not None and m.group(1) not in valid_names:
+-            continue
+-        # 截止到下一个 Action 行：否则第一条的 tail 会把后面的 Action 全吞进来，
+-        # loose_json 取「第一个 { 到最后一个 }」→ 必然解析失败（多步 ReAct 全废）。
+-        end = actions[idx + 1].start() if idx + 1 < len(actions) else len(content)
+-        tail = content[m.end() : end]
+-        args, err = loose_json(tail)
+-        found.append({"id": _synth_id("act"), "name": m.group(1), "arguments": args,
+-                      "raw": tail[:200], "parse_error": err, "synthetic": True})
+-    return found
+-
+-
+-def tool_calls_of(msg: dict, valid_names: set[str] | None = None) -> list[dict]:
+-    """统一出口：正规 tool_calls 全留；文本伪调用额外过滤。"""
+-    out: list[dict] = []
+-    calls_raw = msg.get("tool_calls")
+-    for i, c in enumerate(calls_raw if isinstance(calls_raw, list) else []):
+-        fn = c.get("function") or {}
+-        args, err = loose_json(fn.get("arguments"))
+-        out.append({
+-            "id": c.get("id") or f"call_{i}",
+-            "name": fn.get("name") or "",
+-            "arguments": args,
+-            "raw": fn.get("arguments"),
+-            "parse_error": err,
+-            "synthetic": False,
+-        })
+-    if out:
+-        return out
+-    return parse_text_calls(msg.get("content") or "", valid_names=valid_names)
+-
+-
+-def extract_usage(raw: dict | None) -> dict:
+-    """各家 usage 字段名不同，这里统一成内核认识的形状。
+-
+-    未 probe 前不能假设字段语义，一律 clamp：
+-      - cache_hit < 0 或 cache_hit > prompt → 视为字段错配，按 0 计（保守 = 按全价）
+-      - 异常记到 `anomalies`，由调用方留痕，供 probe.py 抓出真实 schema
+-    理由：拿错字段比没字段更贵。把“命中”误当 0 只是高估，不会击穿预算；
+-    把“未命中”误当全命中则会让缓存红利凭空出现，同样失真。
+-    """
+-    raw = raw if isinstance(raw, dict) else {}
+-    prompt = raw.get("prompt_tokens") or raw.get("input_tokens") or 0
+-    completion = raw.get("completion_tokens") or raw.get("output_tokens") or 0
+-    details = raw.get("prompt_tokens_details") or raw.get("input_tokens_details") or {}
+-    cache_hit = (
+-        raw.get("prompt_cache_hit_tokens")
+-        or details.get("cached_tokens")
+-        or raw.get("cache_hit_tokens")
+-        or raw.get("cached_tokens")
+-        or 0
+-    )
+-    rdetails = raw.get("completion_tokens_details") or {}
+-    reasoning = rdetails.get("reasoning_tokens") or raw.get("reasoning_tokens") or 0
+-    # DeepSeek 实测同时给 hit / miss 两个字段；有 miss 就直接用，别再拿 prompt-hit 推
+-    cache_miss_raw = raw.get("prompt_cache_miss_tokens") or details.get("uncached_tokens") or 0
+-
+-    prompt = int(prompt or 0)
+-    completion = int(completion or 0)
+-    cache_hit = int(cache_hit or 0)
+-    anomalies: list[str] = []
+-    if cache_hit < 0:
+-        anomalies.append(f"cache_hit<0 ({cache_hit})")
+-        cache_hit = 0
+-    elif cache_hit > prompt:
+-        anomalies.append(f"cache_hit({cache_hit}) > prompt({prompt})，字段语义可能错配")
+-        cache_hit = 0
+-
+-    miss = int(cache_miss_raw or 0)
+-    if miss <= 0:
+-        miss = max(prompt - cache_hit, 0)
+-
+-    return {
+-        "prompt_tokens": prompt,
+-        "completion_tokens": completion,
+-        "cache_hit_tokens": cache_hit,
+-        "cache_miss_tokens": miss,
+-        "reasoning_tokens": int(reasoning or 0),
+-        "total_tokens": int(raw.get("total_tokens") or (prompt + completion)),
+-        "anomalies": anomalies,
+-    }
+-
+-
+-#: 各家 usage 字段候选。
+-#: deepseek 行已于 2026-12-08 用 scripts/probe.py 实测（profile/usage_matrix.json），非猜测。
+-USAGE_FIELD_HINTS = {
+-    "deepseek": {"cache_hit": ["prompt_cache_hit_tokens", "prompt_tokens_details.cached_tokens"],
+-                 "cache_miss": ["prompt_cache_miss_tokens"],
+-                 "reasoning": ["completion_tokens_details.reasoning_tokens"]},
+-    "glm": {"cache_hit": ["prompt_tokens_details.cached_tokens"],
+-            "reasoning": ["completion_tokens_details.reasoning_tokens"]},
+-    "qwen": {"cache_hit": ["prompt_tokens_details.cached_tokens"],
+-             "reasoning": ["completion_tokens_details.reasoning_tokens"]},
+-    "kimi": {"cache_hit": ["prompt_tokens_details.cached_tokens", "cached_tokens"],
+-             "reasoning": ["reasoning_tokens"]},
+-    "minimax": {"cache_hit": ["cache_hit_tokens", "cached_tokens"],
+-                "reasoning": ["reasoning_tokens"]},
+-    # 百炼聚合：实测 qwen4-max / glm-5.4 / kimi-k3.1-pro 三家结构完全一致
+-    "bailian": {"cache_hit": ["prompt_tokens_details.cached_tokens"],
+-                "reasoning": ["completion_tokens_details.reasoning_tokens"]},
+-}
+-
+-
+-def sanitize(msg: dict, salt: str = "") -> dict:
+-    """进历史前的清洗：丢推理内容、丢内部字段，保留 tool_calls 结构。
+-
+-    salt：provider 没给 id 时拿来拆开「同一个 call_0」——跨消息 / 跨步复用同一 id
+-    会让配对变成碰运气（同一对话里 tool_call_id 必须唯一）。
+-    """
+-    clean: dict[str, Any] = {"role": msg.get("role", "assistant")}
+-    content = msg.get("content")
+-    calls = msg.get("tool_calls")
+-    if not isinstance(calls, list):
+-        calls = []          # 坏历史（tool_calls 不是 list）不能把清洗带走
+-    clean["content"] = content if content is not None else (None if calls else "")
+-    if calls:
+-        clean["tool_calls"] = [
+-            {
+-                "id": c.get("id") or f"call_{salt}{i}",
+-                "type": "function",
+-                "function": {
+-                    "name": (c.get("function") or {}).get("name", ""),
+-                    "arguments": (c.get("function") or {}).get("arguments") or "{}",
+-                },
+-            }
+-            for i, c in enumerate(calls)
+-        ]
+-    return clean
+-
+-
+-# ---------------------------------------------------------------- 后端
+ class LLM(Protocol):
+     def chat(self, messages: list[dict], tools: list[dict]) -> dict: ...
+ 
+diff -ruN '--exclude=__pycache__' Cici-core-v0.5.9/cici/core/models.py Cici-core-v0.5.10/cici/core/models.py
+--- Cici-core-v0.5.9/cici/core/models.py	2026-12-09 20:33:12.570386500 +0800
++++ Cici-core-v0.5.10/cici/core/models.py	2026-12-09 20:32:59.000000000 +0800
+@@ -96,3 +96,21 @@
+         """只统计有用量测的步：盲区步不进分母。"""
+         total = self.cache_hit_tokens + self.cache_miss_tokens
+         return round(self.cache_hit_tokens / total, 4) if total else 0.0
++
++
++def estimate_step_cost(budget: Budget, cost_so_far: float, step: int,
++                       last_step_cost: float = 0.0,
++                       msgs: list[dict] | None = None) -> float:
++    """缺 usage 时的保守估算：历史均值 / 上一步成本取大 → 预算均分 → 字符数粗估。
++
++    只用均值会系统性低估：上下文单调变长，真实成本在涨，均值永远追不上。
++    上一步的实际成本是更好的下界。
++    """
++    if step > 1 and cost_so_far > 0:
++        return max(cost_so_far / (step - 1), last_step_cost)
++    if budget.cost and budget.steps:
++        return budget.cost / max(budget.steps, 1)
++    if msgs and (budget.price_in or budget.price_out):
++        chars = sum(len(str(m.get("content") or "")) for m in msgs)
++        return (chars / 4) * (budget.price_in + budget.price_out) / 1_000_000
++    return 0.0
+diff -ruN '--exclude=__pycache__' Cici-core-v0.5.9/cici/core/parsing.py Cici-core-v0.5.10/cici/core/parsing.py
+--- Cici-core-v0.5.9/cici/core/parsing.py	1970-01-01 08:00:00.000000000 +0800
++++ Cici-core-v0.5.10/cici/core/parsing.py	2026-12-09 20:32:59.000000000 +0800
+@@ -0,0 +1,229 @@
++"""宽松解析：把国模五花八门的输出收拾成内核认识的结构。
++
++国模的 tool_calls 五花八门：arguments 常被 ``` 包裹、前后带解释文字、甚至用文本假装调用。
++所有容错都收敛在这一层，内核只吃干净结果。这里全是纯函数，不认识 HTTP、不认识内核。
++"""
++from __future__ import annotations
++
++import itertools
++import json
++import re
++from typing import Any
++
++_SYNTH_SEQ = itertools.count(1)
++
++
++def _synth_id(prefix: str) -> str:
++    """合成调用的 id 必须全局唯一：同一次 run 里多次伪调用撞名会让配对错乱。"""
++    return f"{prefix}_{next(_SYNTH_SEQ)}"
++
++
++_FENCE = re.compile(r"^\s*```(?:json|JSON)?\s*(.*?)\s*```\s*$", re.S)
++
++
++_TEXT_CALL = re.compile(r"<tool_call>\s*(\{.*?\})\s*</tool_call>", re.S)
++
++
++#: 只定位「name + arguments 起点」；arguments 的完整边界交给 _scan_object 做括号平衡。
++#: 用非贪婪 `\{.*?\}` 会在嵌套对象（{"a":{"b":1}}）的第一个 `}` 处截断，
++#: 参数就永远解析失败 —— 工具不执行、模型反复重试。
++_FAKE_CALL = re.compile(
++    r'\{\s*"name"\s*:\s*"([A-Za-z_][\w.-]*)"\s*,\s*"arguments"\s*:\s*(?=\{)', re.S
++)
++
++
++_ACTION_LINE = re.compile(r"^\s*(?:Action|action|工具)\s*[:：]\s*([A-Za-z_][\w.-]*)\s*$", re.M)
++
++
++def _scan_object(text: str, start: int) -> str | None:
++    """从 text[start]（必须是 `{`）起，做带字符串感知的括号平衡扫描。"""
++    if start >= len(text) or text[start] != "{":
++        return None
++    depth = 0
++    in_str = False
++    esc = False
++    for i in range(start, len(text)):
++        ch = text[i]
++        if in_str:
++            if esc:
++                esc = False
++            elif ch == "\\":
++                esc = True
++            elif ch == '"':
++                in_str = False
++            continue
++        if ch == '"':
++            in_str = True
++        elif ch == "{":
++            depth += 1
++        elif ch == "}":
++            depth -= 1
++            if depth == 0:
++                return text[start : i + 1]
++    return None
++
++
++def _unwrap(text: str) -> str:
++    """剥掉 ``` 包裹与首尾噪声，尽量留出 JSON 本体。"""
++    s = text.strip()
++    m = _FENCE.match(s)
++    if m:
++        s = m.group(1).strip()
++    if s.startswith("{") and s.endswith("}"):
++        return s
++    i, j = s.find("{"), s.rfind("}")
++    if i != -1 and j > i:
++        return s[i : j + 1]
++    return s
++
++
++def loose_json(raw: Any) -> tuple[dict, str | None]:
++    """把模型给的 arguments 变成 dict，失败时返回 (空 dict, 错误说明)。"""
++    if raw is None:
++        return {}, "arguments 为空"
++    if isinstance(raw, dict):
++        return raw, None
++    if not isinstance(raw, str):
++        return {}, f"arguments 类型异常: {type(raw).__name__}"
++
++    candidates = [raw.strip(), _unwrap(raw), _unwrap(raw).replace("'", '"')]
++    err = ""
++    for cand in candidates:
++        if not cand:
++            continue
++        try:
++            val = json.loads(cand)
++        except json.JSONDecodeError as e:
++            err = f"{e.msg} (pos {e.pos})"
++            continue
++        if isinstance(val, dict):
++            return val, None
++        err = f"JSON 顶层不是对象: {type(val).__name__}"
++    return {}, f"JSON 解析失败: {err or '空内容'}"
++
++
++def _is_pure_call(content: str) -> bool:
++    """整条 content 就是一个调用体（没有夹带自然语言）。
++
++    这条判断是必要的：CTF 里目标 API 常返回 {"name":..,"arguments":..}，
++    模型会把它摘录进正文，若无条件当成伪调用就会死循环。
++    """
++    if not isinstance(content, str):
++        return False   # provider 返回分段 content（list）时不能当文本处理
++    s = content.strip()
++    if not s:
++        return False
++    if re.fullmatch(r"<tool_call>.*</tool_call>", s, re.S):
++        return True
++    if s.startswith("{") and s.endswith("}"):
++        try:
++            json.loads(s)
++            return True
++        except json.JSONDecodeError:
++            pass
++    m = _FENCE.match(s)
++    if m:
++        inner = m.group(1).strip()
++        if inner.startswith("{") and inner.endswith("}"):
++            try:
++                json.loads(inner)
++                return True
++            except json.JSONDecodeError:
++                return False
++    if re.fullmatch(r"(?:Action|action|工具)\s*[:：]\s*[A-Za-z_][\w.-]*\s*\n?\s*\{.*\}", s, re.S):
++        return True
++    return False
++
++
++def parse_text_calls(
++    content: str, valid_names: set[str] | None = None, require_pure: bool = True
++) -> list[dict]:
++    """模型没有 tool_calls 字段，而是把调用写在文本里时的兜底。
++
++    require_pure=True 时，正文夹带的 JSON 一律不认（只认整条纯调用体）。
++    valid_names 给了就只认名单内的工具名——内核仍然是盲调，这只是护栏。
++    """
++    if not isinstance(content, str) or not content:
++        return []
++    if require_pure and not _is_pure_call(content):
++        return []
++    found: list[dict] = []
++    for m in _TEXT_CALL.finditer(content):
++        obj, err = loose_json(m.group(1))
++        name = obj.get("name") or obj.get("tool") or obj.get("tool_name")
++        inner = obj.get("arguments", obj.get("args", obj.get("parameters", {})))
++        args, err2 = loose_json(inner) if not isinstance(inner, dict) else (inner, None)
++        if name and (valid_names is None or name in valid_names):
++            found.append({"id": _synth_id("text"), "name": name, "arguments": args,
++                          "raw": m.group(1), "parse_error": err or err2, "synthetic": True})
++    if found:
++        return found
++    for m in _FAKE_CALL.finditer(content):
++        if valid_names is not None and m.group(1) not in valid_names:
++            continue
++        blob = _scan_object(content, m.end()) or ""
++        args, err = loose_json(blob) if blob else ({}, "arguments 不是完整 JSON 对象")
++        found.append({"id": _synth_id("fake"), "name": m.group(1), "arguments": args,
++                      "raw": blob, "parse_error": err, "synthetic": True})
++    if found:
++        return found
++    # 最后一招：Action: 行 + 后面的 JSON 块
++    actions = list(_ACTION_LINE.finditer(content))
++    for idx, m in enumerate(actions):
++        if valid_names is not None and m.group(1) not in valid_names:
++            continue
++        # 截止到下一个 Action 行：否则第一条的 tail 会把后面的 Action 全吞进来，
++        # loose_json 取「第一个 { 到最后一个 }」→ 必然解析失败（多步 ReAct 全废）。
++        end = actions[idx + 1].start() if idx + 1 < len(actions) else len(content)
++        tail = content[m.end() : end]
++        args, err = loose_json(tail)
++        found.append({"id": _synth_id("act"), "name": m.group(1), "arguments": args,
++                      "raw": tail[:200], "parse_error": err, "synthetic": True})
++    return found
++
++
++def tool_calls_of(msg: dict, valid_names: set[str] | None = None) -> list[dict]:
++    """统一出口：正规 tool_calls 全留；文本伪调用额外过滤。"""
++    out: list[dict] = []
++    calls_raw = msg.get("tool_calls")
++    for i, c in enumerate(calls_raw if isinstance(calls_raw, list) else []):
++        fn = c.get("function") or {}
++        args, err = loose_json(fn.get("arguments"))
++        out.append({
++            "id": c.get("id") or f"call_{i}",
++            "name": fn.get("name") or "",
++            "arguments": args,
++            "raw": fn.get("arguments"),
++            "parse_error": err,
++            "synthetic": False,
++        })
++    if out:
++        return out
++    return parse_text_calls(msg.get("content") or "", valid_names=valid_names)
++
++
++def sanitize(msg: dict, salt: str = "") -> dict:
++    """进历史前的清洗：丢推理内容、丢内部字段，保留 tool_calls 结构。
++
++    salt：provider 没给 id 时拿来拆开「同一个 call_0」——跨消息 / 跨步复用同一 id
++    会让配对变成碰运气（同一对话里 tool_call_id 必须唯一）。
++    """
++    clean: dict[str, Any] = {"role": msg.get("role", "assistant")}
++    content = msg.get("content")
++    calls = msg.get("tool_calls")
++    if not isinstance(calls, list):
++        calls = []          # 坏历史（tool_calls 不是 list）不能把清洗带走
++    clean["content"] = content if content is not None else (None if calls else "")
++    if calls:
++        clean["tool_calls"] = [
++            {
++                "id": c.get("id") or f"call_{salt}{i}",
++                "type": "function",
++                "function": {
++                    "name": (c.get("function") or {}).get("name", ""),
++                    "arguments": (c.get("function") or {}).get("arguments") or "{}",
++                },
++            }
++            for i, c in enumerate(calls)
++        ]
++    return clean
+diff -ruN '--exclude=__pycache__' Cici-core-v0.5.9/cici/core/record.py Cici-core-v0.5.10/cici/core/record.py
+--- Cici-core-v0.5.9/cici/core/record.py	2026-12-09 20:33:12.619669900 +0800
++++ Cici-core-v0.5.10/cici/core/record.py	2026-12-09 20:32:59.000000000 +0800
+@@ -1,4 +1,4 @@
+-"""JSONL 运行记录：每步一条，可回放、可断点续跑。
++"""JSONL 运行记录：只追加的写入器。
+ 
+ 行格式（v1）：
+ 
+@@ -13,6 +13,8 @@
+ 为什么需要 `checkpoint`：日志是只追加的，而压缩会把历史变短。
+ 只按 `message` 行重建会得到「压缩前 + 压缩后新写的」，等于压缩白做。
+ 所以每次开新 epoch 时写一行完整快照，重建时从末尾最近的 checkpoint 起算。
++
++读取与重建在 `journal.py`，这里只有 `Recorder`。
+ """
+ from __future__ import annotations
+ 
+@@ -23,12 +25,16 @@
+ from pathlib import Path
+ from typing import Any
+ 
+-FORMAT_VERSION = 1
+-
+-
+-class FormatError(ValueError):
+-    """记录的格式版本比当前内核新，拒绝静默错误重建。"""
+-
++from .journal import (  # noqa: F401  (re-export：老代码从 record 导入)
++    FORMAT_VERSION,
++    FormatError,
++    _check_version,
++    _meta_of,
++    load_meta,
++    load_messages,
++    load_state,
++    read_events,
++)
+ 
+ class Recorder:
+     def __init__(
+@@ -206,105 +212,3 @@
+                 self._lock_fh.close()
+         except Exception:
+             pass
+-
+-
+-# ---------------------------------------------------------------- 读
+-def read_events(path: str | Path) -> list[dict]:
+-    """读全部记录行（坏行跳过）。
+-
+-    用 errors="replace" 而不是严格解码：进程在写多字节字符（中文）中途被杀时，
+-    文件尾会留下半截 UTF-8。“一个坏字节 = 整个日志永远读不了”比丢一行严重得多。
+-    """
+-    p = Path(path)
+-    if not p.exists():
+-        return []
+-    out: list[dict] = []
+-    for line in p.read_text(encoding="utf-8", errors="replace").splitlines():
+-        line = line.strip()
+-        if not line:
+-            continue
+-        try:
+-            row = json.loads(line)
+-        except json.JSONDecodeError:
+-            continue
+-        if isinstance(row, dict):
+-            out.append(row)
+-    return out
+-
+-
+-def _meta_of(rows: list[dict]) -> dict:
+-    for r in rows:
+-        if r.get("run_id"):
+-            return {
+-                "v": r.get("v"),
+-                "run_id": r.get("run_id"),
+-                "model": r.get("model"),
+-                "epoch": r.get("epoch", 0),
+-            }
+-    return {}
+-
+-
+-def load_meta(path: str | Path) -> dict:
+-    return _meta_of(read_events(path))
+-
+-
+-def _check_version(rows: list[dict]) -> None:
+-    for row in rows:
+-        v = row.get("v")
+-        if isinstance(v, int) and v > FORMAT_VERSION:
+-            raise FormatError(f"记录格式 v{v} 比内核支持的 v{FORMAT_VERSION} 新，拒绝重建")
+-
+-
+-def _rebuild(rows: list[dict]) -> list[dict]:
+-    """从末尾最近的 checkpoint 起重建；没有 checkpoint 就退回全部 message 行。
+-
+-    只收「权威 run_id」的行：日志被拼接 / 外部工具往里插了一行 `{"kind":"message"}`
+-    时，不过滤就会把不属于这次 run 的消息拼进历史（配对直接坏掉）。
+-    """
+-    rid = _meta_of(rows).get("run_id")
+-    if rid:
+-        rows = [r for r in rows if r.get("run_id") == rid]
+-    ckpt_idx = None
+-    for i in range(len(rows) - 1, -1, -1):
+-        if rows[i].get("kind") == "checkpoint":
+-            ckpt_idx = i
+-            break
+-    if ckpt_idx is None:
+-        return [r["data"] for r in rows
+-                if r.get("kind") == "message" and isinstance(r.get("data"), dict)]
+-
+-    ckpt = rows[ckpt_idx]
+-    base = list((ckpt.get("data") or {}).get("msgs") or [])
+-    ckpt_seq = int(ckpt.get("seq") or 0)
+-    for r in rows[ckpt_idx + 1:]:
+-        if r.get("kind") == "message" and isinstance(r.get("data"), dict):
+-            if int(r.get("seq") or 0) > ckpt_seq:
+-                base.append(r["data"])
+-    return base
+-
+-
+-def load_messages(path: str | Path) -> list[dict]:
+-    """重建消息历史：最近 checkpoint 的快照 + 其后的 message 行。"""
+-    rows = read_events(path)
+-    _check_version(rows)
+-    return _rebuild(rows)
+-
+-
+-def load_state(path: str | Path) -> dict:
+-    """resume 需要的全部状态：历史 + 身份 + seq 水位。"""
+-    rows = read_events(path)
+-    _check_version(rows)
+-    last_ckpt = None
+-    for r in reversed(rows):
+-        if r.get("kind") == "checkpoint":
+-            last_ckpt = r
+-            break
+-    return {
+-        "messages": _rebuild(rows),
+-        "meta": _meta_of(rows),
+-        "seq_high": max((int(r.get("seq") or 0) for r in rows), default=0),
+-        "last_checkpoint_seq": int((last_ckpt or {}).get("seq") or 0),
+-        "epoch": int((last_ckpt or {}).get("epoch") or (_meta_of(rows).get("epoch") or 0)),
+-        # 仅当写 checkpoint 时开了 judge_history 才有；用于续跑时精确恢复判据视图
+-        "run_tail": (last_ckpt.get("data") or {}).get("run_tail") if last_ckpt else None,
+-    }
+diff -ruN '--exclude=__pycache__' Cici-core-v0.5.9/cici/core/usage.py Cici-core-v0.5.10/cici/core/usage.py
+--- Cici-core-v0.5.9/cici/core/usage.py	1970-01-01 08:00:00.000000000 +0800
++++ Cici-core-v0.5.10/cici/core/usage.py	2026-12-09 20:32:59.000000000 +0800
+@@ -0,0 +1,73 @@
++"""usage 解析：各家字段名不同，统一成内核认识的形状。
++
++未 probe 前不假设字段语义，一律 clamp：拿错字段比没字段更贵。
++"""
++from __future__ import annotations
++
++USAGE_FIELD_HINTS = {
++    "deepseek": {"cache_hit": ["prompt_cache_hit_tokens", "prompt_tokens_details.cached_tokens"],
++                 "cache_miss": ["prompt_cache_miss_tokens"],
++                 "reasoning": ["completion_tokens_details.reasoning_tokens"]},
++    "glm": {"cache_hit": ["prompt_tokens_details.cached_tokens"],
++            "reasoning": ["completion_tokens_details.reasoning_tokens"]},
++    "qwen": {"cache_hit": ["prompt_tokens_details.cached_tokens"],
++             "reasoning": ["completion_tokens_details.reasoning_tokens"]},
++    "kimi": {"cache_hit": ["prompt_tokens_details.cached_tokens", "cached_tokens"],
++             "reasoning": ["reasoning_tokens"]},
++    "minimax": {"cache_hit": ["cache_hit_tokens", "cached_tokens"],
++                "reasoning": ["reasoning_tokens"]},
++    # 百炼聚合：实测 qwen4-max / glm-5.4 / kimi-k3.1-pro 三家结构完全一致
++    "bailian": {"cache_hit": ["prompt_tokens_details.cached_tokens"],
++                "reasoning": ["completion_tokens_details.reasoning_tokens"]},
++}
++
++
++def extract_usage(raw: dict | None) -> dict:
++    """各家 usage 字段名不同，这里统一成内核认识的形状。
++
++    未 probe 前不能假设字段语义，一律 clamp：
++      - cache_hit < 0 或 cache_hit > prompt → 视为字段错配，按 0 计（保守 = 按全价）
++      - 异常记到 `anomalies`，由调用方留痕，供 probe.py 抓出真实 schema
++    理由：拿错字段比没字段更贵。把“命中”误当 0 只是高估，不会击穿预算；
++    把“未命中”误当全命中则会让缓存红利凭空出现，同样失真。
++    """
++    raw = raw if isinstance(raw, dict) else {}
++    prompt = raw.get("prompt_tokens") or raw.get("input_tokens") or 0
++    completion = raw.get("completion_tokens") or raw.get("output_tokens") or 0
++    details = raw.get("prompt_tokens_details") or raw.get("input_tokens_details") or {}
++    cache_hit = (
++        raw.get("prompt_cache_hit_tokens")
++        or details.get("cached_tokens")
++        or raw.get("cache_hit_tokens")
++        or raw.get("cached_tokens")
++        or 0
++    )
++    rdetails = raw.get("completion_tokens_details") or {}
++    reasoning = rdetails.get("reasoning_tokens") or raw.get("reasoning_tokens") or 0
++    # DeepSeek 实测同时给 hit / miss 两个字段；有 miss 就直接用，别再拿 prompt-hit 推
++    cache_miss_raw = raw.get("prompt_cache_miss_tokens") or details.get("uncached_tokens") or 0
++
++    prompt = int(prompt or 0)
++    completion = int(completion or 0)
++    cache_hit = int(cache_hit or 0)
++    anomalies: list[str] = []
++    if cache_hit < 0:
++        anomalies.append(f"cache_hit<0 ({cache_hit})")
++        cache_hit = 0
++    elif cache_hit > prompt:
++        anomalies.append(f"cache_hit({cache_hit}) > prompt({prompt})，字段语义可能错配")
++        cache_hit = 0
++
++    miss = int(cache_miss_raw or 0)
++    if miss <= 0:
++        miss = max(prompt - cache_hit, 0)
++
++    return {
++        "prompt_tokens": prompt,
++        "completion_tokens": completion,
++        "cache_hit_tokens": cache_hit,
++        "cache_miss_tokens": miss,
++        "reasoning_tokens": int(reasoning or 0),
++        "total_tokens": int(raw.get("total_tokens") or (prompt + completion)),
++        "anomalies": anomalies,
++    }
+diff -ruN '--exclude=__pycache__' Cici-core-v0.5.9/cici/__init__.py Cici-core-v0.5.10/cici/__init__.py
+--- Cici-core-v0.5.9/cici/__init__.py	2026-12-09 20:33:12.622668900 +0800
++++ Cici-core-v0.5.10/cici/__init__.py	2026-12-09 20:32:59.000000000 +0800
+@@ -42,4 +42,4 @@
+     "tool_calls_of", "extract_usage", "USAGE_FIELD_HINTS",
+     "heal_orphan_tool_calls", "verify_pairing", "units_of", "check_rewrite",
+ ]
+-__version__ = "0.5.9"
++__version__ = "0.5.10"
+diff -ruN '--exclude=__pycache__' Cici-core-v0.5.9/KERNEL.md Cici-core-v0.5.10/KERNEL.md
+--- Cici-core-v0.5.9/KERNEL.md	2026-12-09 20:33:12.663333000 +0800
++++ Cici-core-v0.5.10/KERNEL.md	2026-12-09 20:32:59.000000000 +0800
+@@ -1,8 +1,8 @@
+ # Cici 内核文档
+ 
+-> 版本：0.5.9（2026-12-09）
+-> 对应代码：`cici/core/kernel.py`（循环与钩子）、`models.py`（Budget/Task/Result）、
+-> `invariants.py`（配对与压缩护栏）、`llm.py`、`record.py`、`events.py`
++> 版本：0.5.10（2026-12-09）
++> 模块（单向依赖，无环）：`kernel`（循环与钩子）→ `dispatch` / `invariants` / `models` /
++> `parsing` / `usage` / `record` / `llm` / `events`；`record` → `journal`；`llm` → `parsing` + `usage`
+ > 测试：`tests/`（150 内核用例 + 50 工具用例，`python3 -m unittest discover -s tests`）
+ > fuzz：`scripts/fuzz_cici.py`、`fuzz_cici_deep.py`、`fuzz_http.py`、`fuzz_integration.py`、`fuzz_tools.py`
+ 

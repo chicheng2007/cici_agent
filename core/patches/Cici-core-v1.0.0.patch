@@ -1,0 +1,101 @@
+diff -ruN '--exclude=__pycache__' Cici-core-v0.5.11/CHANGELOG.md Cici-core-v1.0.0/CHANGELOG.md
+--- Cici-core-v0.5.11/CHANGELOG.md	2026-12-09 20:42:26.914211500 +0800
++++ Cici-core-v1.0.0/CHANGELOG.md	2026-12-09 20:42:13.000000000 +0800
+@@ -2,6 +2,37 @@
+ 
+ 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本约定见 `VERSIONING.md`。
+ 
++## [1.0.0] - 2026-12-09
++
++**版本线重置：0.5.11 → 1.0.0。这是第一个接口冻结的稳定版，代码零改动。**
++
++200 个测试与五套 fuzz 与 0.5.11 完全一致；`git diff 0.5.11 1.0.0` 只含版本号与文档。
++
++### 冻结的契约（破坏任何一条 → MAJOR +1）
++
++- `Kernel(...)` 构造参数（含 `recorder_factory`、`keep_last_units`、`strict_resume`）
++- `Task` 字段（`instruction` / `workspace` / `success` / `budget` / `resume_from` / `judge_history`）
++- `Budget` 字段（`steps` / `tokens` / `seconds` / `cost` / `price_*` / `meter_blind_*`）
++- `Result` 字段与 `reason` 枚举（`answer` / `success` / `steps` / `budget` / `interrupted` / `fatal`）
++- `dispatch(name, args) -> str` 与 `tools=[{"type": "function", "function": {...}}]` schema
++- 事件 `kind` 与携带字段（含 `llm_truncated`、`record_error`、`compacted.how`）
++- JSONL v1 行格式（`v` / `run_id` / `model` / `epoch` / `seq` / `step` / `t` / `kind` / `data`）
++- 压缩钩子契约：`check_rewrite` 的允许集合（noop / prune / append / prune+append）与拒绝条件
++- 工具层 `build(workspace, artifacts_dir, deny=...)` 与四个工具的入参
++
++### 为什么现在到 1.0.0
++
++`0.5.11` 已经覆盖了一个内核该有的全部运转面（循环 / 压缩 / 预算 / 记录 / 续跑 / 分发 / 观测），
++六轮审核 + fuzz（24 条真 bug + 6 条债）之后没有未修的已知缺陷；200 用例 + 五套 fuzz 全绿；
++模块按职责分离、依赖单向无环、热路径基准有数字。再往下改只会在这些契约里打转，
++所以把版本线提到 1.0.0，用「不破坏契约」来约束后续改动。
++
++### 兼容
++
++- 从 0.5.x 升到 1.0.0：**无需改代码**。JSONL v1 可直接续跑。
++- 0.5.x 的审核报告与补丁全部保留在 `../` 下，作为历史。
++
++
+ ## [0.5.11] - 2026-12-09
+ 
+ 模块化收尾（`Cici内核v0.5.10审核.md`）：把上一轮体检出的边界问题清掉，并立一条「不拿性能换结构」的红线。
+diff -ruN '--exclude=__pycache__' Cici-core-v0.5.11/cici/__init__.py Cici-core-v1.0.0/cici/__init__.py
+--- Cici-core-v0.5.11/cici/__init__.py	2026-12-09 20:42:26.819839000 +0800
++++ Cici-core-v1.0.0/cici/__init__.py	2026-12-09 20:42:12.000000000 +0800
+@@ -42,4 +42,4 @@
+     "tool_calls_of", "extract_usage", "USAGE_FIELD_HINTS",
+     "heal_orphan_tool_calls", "verify_pairing", "units_of", "check_rewrite",
+ ]
+-__version__ = "0.5.11"
++__version__ = "1.0.0"
+diff -ruN '--exclude=__pycache__' Cici-core-v0.5.11/KERNEL.md Cici-core-v1.0.0/KERNEL.md
+--- Cici-core-v0.5.11/KERNEL.md	2026-12-09 20:42:26.912046700 +0800
++++ Cici-core-v1.0.0/KERNEL.md	2026-12-09 20:42:13.000000000 +0800
+@@ -1,11 +1,13 @@
+ # Cici 内核文档
+ 
+-> 版本：0.5.11（2026-12-09）
++> 版本：1.0.0（2026-12-09）
+ > 模块（单向依赖，无环）：`kernel`（循环与钩子）→ `dispatch` / `invariants` / `models` /
+ > `parsing` / `usage` / `record` / `llm` / `events`；`record` → `journal`；`llm` → `parsing` + `usage`
+ > 测试：`tests/`（150 内核用例 + 50 工具用例，`python3 -m unittest discover -s tests`）
+ > fuzz：`scripts/fuzz_cici.py`、`fuzz_cici_deep.py`、`fuzz_http.py`、`fuzz_integration.py`、`fuzz_tools.py`
+ 
++**1.0.0**：0.5.11 的接口冻结版（无代码改动）。冻结清单见 `CHANGELOG.md` 的 `[1.0.0]` 条目。
++
+ **0.5.8 相对 0.4.3**：四轮审核 + fuzz（`Cici内核v0.5.3/0.5.4/0.5.5/0.5.6审核.md`）的 24 条修复。
+ 重点：判据视图与模型视图**对象解绑**（压缩器原地改也污染不到判据）、HTTP 层异常一律转 `LLMError`、
+ `exec` 杀进程组、压缩护栏拦「重排/复制旧单元」、`Recorder` 无锁也不撞 `seq`、
+diff -ruN '--exclude=__pycache__' Cici-core-v0.5.11/TOOLS.md Cici-core-v1.0.0/TOOLS.md
+--- Cici-core-v0.5.11/TOOLS.md	2026-12-09 20:42:26.788037500 +0800
++++ Cici-core-v1.0.0/TOOLS.md	2026-12-09 20:42:13.000000000 +0800
+@@ -1,6 +1,6 @@
+ # Cici 工具层设计
+ 
+-> 版本：0.5.8（2026-12-09），**已实现**（`cici/tools/`，50 条独立测试）
++> 版本：1.0.0（2026-12-09），**已实现**（`cici/tools/`，50 条独立测试）
+ > 关联：`KERNEL.md`（内核契约）、`PLAN.md`（产品方案）
+ > 目标：四个工具足够 CTF，输出格式保证国模能读懂且不会撑爆上下文。
+ 
+diff -ruN '--exclude=__pycache__' Cici-core-v0.5.11/VERSIONING.md Cici-core-v1.0.0/VERSIONING.md
+--- Cici-core-v0.5.11/VERSIONING.md	2026-12-09 20:42:26.788037500 +0800
++++ Cici-core-v1.0.0/VERSIONING.md	2026-12-09 20:42:13.000000000 +0800
+@@ -2,13 +2,15 @@
+ 
+ ## 版本号
+ 
+-`MAJOR.MINOR.PATCH`，当前处于 `0.x` 阶段：
++`MAJOR.MINOR.PATCH`，**1.0.0 起内核接口与 JSONL 格式冻结**：
+ 
+ | 递增 | 触发条件 |
+ |---|---|
+-| `MINOR` | 新增能力：新工具、CLI、模式分档；或**破坏内核接口**（构造函数 / `dispatch` 契约 / 事件字段 / JSONL 格式） |
++| `MINOR` | 新增能力（新工具、CLI、模式分档），或**向后兼容**的事件字段 / JSONL 字段扩展 |
+ | `PATCH` | 修 bug、调 prompt、补文档、内部重构（不影响对外契约）。**bugfix 一律走 PATCH，不升 MINOR** |
+-| `MAJOR` | 只在第一个稳定版发布时到 1（内核接口 / JSONL 格式冻结） |
++| `MAJOR` | 破坏已冻结的契约：构造函数 / `dispatch` 契约 / 事件字段 / JSONL 格式 |
++
++> `1.0.0` = `0.5.11` 的接口冻结版（代码零改动）。冻结清单见 `CHANGELOG.md` 的 `[1.0.0]` 条目。
+ 
+ 版本号唯一来源：`cici/__init__.py` 里的 `__version__`。其他地方不硬编码。
+ 

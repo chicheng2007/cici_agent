@@ -1,0 +1,700 @@
+diff -ruN '--exclude=__pycache__' Cici-core-v1.3.1/CHANGELOG.md Cici-core-v1.4.0/CHANGELOG.md
+--- Cici-core-v1.3.1/CHANGELOG.md	2026-12-09 21:57:20.948449900 +0800
++++ Cici-core-v1.4.0/CHANGELOG.md	2026-12-09 21:57:17.000000000 +0800
+@@ -2,6 +2,38 @@
+ 
+ 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本约定见 `VERSIONING.md`。
+ 
++## [1.4.0] - 2026-12-09
++
++会话元数据 + 事件回放，`runtime` 内部按职责拆开（`Cici内核v1.4.0审核.md`）。248 用例全绿。
++
++### 新增
++
++- **会话元数据** `<id>.meta.json`：`id` / `title`（首条消息截 40 字）/ `created_at` /
++  `updated_at` / `rounds` / `last_message` / `status`。读不到或坏了返回默认值，不影响对话。
++- **事件回放** `events(since_seq=n)`：先回放记录里 `seq > n` 的行（`message` / `compacted` /
++  `retry` / `done→result`），再（如果正在跑）接实时；没有运行中的轮次时回放完直接返回，不挂在队列上。
++  不传 `since_seq` 时保持原行为（只订阅实时）。
++- **`Runtime.info()`**：会话列表带元数据，按 `updated_at` 倒序；坏 meta 也能列出来（默认值）。
++
++### 重构（runtime 内部）
++
++| 文件 | 职责 |
++|---|---|
++| `session.py` | 会话生命周期：`send` / `events` / `cancel` / `approve` / `wait` / `close` / `history` |
++| `meta.py` | 元数据读写、标题截断、轮数统计（坏了返回默认值） |
++| `replay.py` | JSONL 记录行 → 前端帧（跳过 checkpoint，`done` 转 `result`） |
++| `approval.py` | 审批通道：发 `approval_request`、等裁决、超时拒绝、取消时批量释放 |
++| `runtime.py` | 会话目录：`create` / `get` / `list` / `info` / `close` |
++
++每层内部同样单向：`session → meta / replay / approval`，`runtime → session`；
++`tests/test_layers.py` 的包级断言仍然通过（包内依赖被排除在"跨层"之外）。
++
++### 测试
++
++239 → 248（`tests/test_runtime_meta.py` 9 条）：meta 字段、标题截断、第二轮更新、
++跨 Runtime 恢复、回放帧、增量回放、空闲时不阻塞、`info()` 排序、坏 meta 不炸。
++
++
+ ## [1.3.1] - 2026-12-09
+ 
+ 分层约束（`Cici内核v1.3.1审核.md`）：每层只和**相邻的下一层**交互，并加一条架构测试守着它。
+diff -ruN '--exclude=__pycache__' Cici-core-v1.3.1/cici/__init__.py Cici-core-v1.4.0/cici/__init__.py
+--- Cici-core-v1.3.1/cici/__init__.py	2026-12-09 21:57:20.743816200 +0800
++++ Cici-core-v1.4.0/cici/__init__.py	2026-12-09 21:57:17.000000000 +0800
+@@ -48,4 +48,4 @@
+     "tool_calls_of", "extract_usage", "USAGE_FIELD_HINTS",
+     "heal_orphan_tool_calls", "verify_pairing", "units_of", "check_rewrite",
+ ]
+-__version__ = "1.3.1"
++__version__ = "1.4.0"
+diff -ruN '--exclude=__pycache__' Cici-core-v1.3.1/cici/runtime/approval.py Cici-core-v1.4.0/cici/runtime/approval.py
+--- Cici-core-v1.3.1/cici/runtime/approval.py	1970-01-01 08:00:00.000000000 +0800
++++ Cici-core-v1.4.0/cici/runtime/approval.py	2026-12-09 21:57:17.000000000 +0800
+@@ -0,0 +1,67 @@
++"""审批通道：`requires_approval` 的工具执行前，问一句谁。
++
++两种用法：
++  - 注入 `external` 回调（前端直接问 / 无头测试）→ 同步拿结果；
++  - 不注入 → 发 `approval_request` 事件，等 `decide(call_id, ok)`；超时按拒绝。
++
++`release_all()` 用于会话取消：把还在等的审批全部按拒绝释放，避免卡住 run。
++"""
++from __future__ import annotations
++
++import itertools
++import threading
++from typing import Callable
++
++from ..tools import Tool
++
++#: 发一帧事件（Session 的队列）
++Emit = Callable[[dict], None]
++#: 外部裁决：返回 True 才执行
++External = Callable[[Tool, dict], bool]
++
++
++class ApprovalChannel:
++    def __init__(self, emit: Emit, *, timeout: float = 600.0,
++                 external: External | None = None) -> None:
++        self._emit = emit
++        self.timeout = timeout
++        self.external = external
++        self._seq = itertools.count(1)
++        self._lock = threading.Lock()
++        self._pending: dict[str, threading.Event] = {}
++        self._decisions: dict[str, bool] = {}
++
++    def ask(self, tool: Tool, args: dict) -> bool:
++        if self.external is not None:
++            try:
++                return bool(self.external(tool, args))
++            except Exception:
++                return False
++        cid = f"ap_{next(self._seq)}"
++        evt = threading.Event()
++        with self._lock:
++            self._pending[cid] = evt
++        self._emit({"type": "approval_request", "call_id": cid,
++                    "name": tool.name, "arguments": args})
++        if not evt.wait(self.timeout):
++            self._decisions[cid] = False
++        allowed = self._decisions.pop(cid, False)
++        with self._lock:
++            self._pending.pop(cid, None)
++        return allowed
++
++    def decide(self, call_id: str, allowed: bool) -> None:
++        evt = self._pending.get(call_id)
++        if evt is None:
++            return                       # 过期/未知的裁决：忽略，不报错
++        self._decisions[call_id] = bool(allowed)
++        evt.set()
++
++    def release_all(self) -> None:
++        """会话被取消：等待中的审批按拒绝释放。"""
++        for cid, evt in list(self._pending.items()):
++            self._decisions[cid] = False
++            evt.set()
++
++
++__all__ = ["ApprovalChannel"]
+diff -ruN '--exclude=__pycache__' Cici-core-v1.3.1/cici/runtime/meta.py Cici-core-v1.4.0/cici/runtime/meta.py
+--- Cici-core-v1.3.1/cici/runtime/meta.py	1970-01-01 08:00:00.000000000 +0800
++++ Cici-core-v1.4.0/cici/runtime/meta.py	2026-12-09 21:57:17.000000000 +0800
+@@ -0,0 +1,62 @@
++"""会话元数据：`<id>.meta.json`。
++
++只存「列表页需要」的东西：标题、轮数、时间、最后一条消息。真正的历史在 JSONL 里。
++读不到 / 坏掉都返回默认值——元数据坏了不能让会话打不开。
++"""
++from __future__ import annotations
++
++import json
++import time
++from pathlib import Path
++
++from ..engine import load_state
++
++#: 标题最长多少字
++TITLE_LIMIT = 40
++
++
++def read(meta_path: str | Path) -> dict:
++    p = Path(meta_path)
++    if not p.exists():
++        return {}
++    try:
++        data = json.loads(p.read_text(encoding="utf-8"))
++    except Exception:
++        return {}
++    return data if isinstance(data, dict) else {}
++
++
++def write(meta_path: str | Path, meta: dict) -> None:
++    p = Path(meta_path)
++    try:
++        p.parent.mkdir(parents=True, exist_ok=True)
++        p.write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
++    except OSError:
++        pass                                # 元数据写不进去不影响对话
++
++
++def title_of(text: str) -> str:
++    return (text or "").strip()[:TITLE_LIMIT]
++
++
++def count_rounds(meta_path: str | Path, history_path: str | Path) -> int:
++    """优先读 meta；没有就从历史里数 user 消息（首条是 instruction）。"""
++    rounds = read(meta_path).get("rounds")
++    if isinstance(rounds, int):
++        return max(0, rounds)
++    try:
++        users = sum(1 for m in load_state(history_path)["messages"] if m.get("role") == "user")
++    except Exception:
++        users = 0
++    return max(0, users - 1)
++
++
++def touch(meta: dict, **patch) -> dict:
++    """合并补丁并刷新 `updated_at`。"""
++    meta = dict(meta)
++    meta.update(patch)
++    meta["updated_at"] = time.time()
++    return meta
++
++
++__all__ = ["TITLE_LIMIT", "read", "write", "title_of", "count_rounds", "touch"]
+diff -ruN '--exclude=__pycache__' Cici-core-v1.3.1/cici/runtime/replay.py Cici-core-v1.4.0/cici/runtime/replay.py
+--- Cici-core-v1.3.1/cici/runtime/replay.py	1970-01-01 08:00:00.000000000 +0800
++++ Cici-core-v1.4.0/cici/runtime/replay.py	2026-12-09 21:57:17.000000000 +0800
+@@ -0,0 +1,37 @@
++"""把 JSONL 记录行映射成前端帧（断线重连用）。
++
++与**实时帧**的区别：实时帧是内核事件（`assistant` / `tool_start` / `budget` / ...），
++回放帧是记录行（`message` / `compacted` / `retry` / ...），`done` 行转成 `result`。
++两者都带 `seq`，前端按它合并。
++"""
++from __future__ import annotations
++
++from pathlib import Path
++from typing import Iterator
++
++from ..engine import read_events
++
++#: 只用于重建历史、不该出现在前端帧里的记录行
++SKIP_KINDS = {"checkpoint"}
++
++
++def frames(path: str | Path, since_seq: int = 0) -> Iterator[dict]:
++    for row in read_events(path):
++        seq = int(row.get("seq") or 0)
++        if seq <= since_seq:
++            continue
++        kind = row.get("kind")
++        if not kind or kind in SKIP_KINDS:
++            continue
++        data = dict(row.get("data") or {})
++        if kind == "done":
++            yield {"type": "result", "seq": seq,
++                   "reason": data.get("reason"), "answer": data.get("answer"),
++                   "error": data.get("error")}
++            continue
++        frame = {"type": kind, "seq": seq, "step": row.get("step", 0)}
++        frame.update(data)
++        yield frame
++
++
++__all__ = ["frames", "SKIP_KINDS"]
+diff -ruN '--exclude=__pycache__' Cici-core-v1.3.1/cici/runtime/runtime.py Cici-core-v1.4.0/cici/runtime/runtime.py
+--- Cici-core-v1.3.1/cici/runtime/runtime.py	2026-12-09 21:57:20.790941800 +0800
++++ Cici-core-v1.4.0/cici/runtime/runtime.py	2026-12-09 21:57:17.000000000 +0800
+@@ -13,6 +13,7 @@
+ """
+ from __future__ import annotations
+ 
++import json
+ import uuid
+ from pathlib import Path
+ from typing import Callable
+@@ -99,6 +100,33 @@
+     def list(self) -> list[str]:
+         return sorted(p.stem for p in self.root.glob("*.jsonl"))
+ 
++    def info(self) -> list[dict]:
++        """会话列表（带元数据），最近更新的在前。
++
++        读 `<id>.meta.json`；没有 meta（老会话）就给默认值；meta 坏了也照样列出来。
++        """
++        out: list[dict] = []
++        for path in self.root.glob("*.jsonl"):
++            sid = path.stem
++            item = {"id": sid, "title": "", "rounds": 0, "status": "idle", "updated_at": 0.0}
++            meta_path = path.with_suffix(".meta.json")
++            if meta_path.exists():
++                try:
++                    data = json.loads(meta_path.read_text(encoding="utf-8"))
++                    if isinstance(data, dict):
++                        for key in ("title", "rounds", "updated_at", "last_message"):
++                            if key in data:
++                                item[key] = data[key]
++                except Exception:
++                    pass
++            session = self._sessions.get(sid)
++            if session is not None:
++                item["status"] = "running" if session.running else "idle"
++                item["rounds"] = session.meta["rounds"]
++            out.append(item)
++        out.sort(key=lambda x: x.get("updated_at") or 0, reverse=True)
++        return out
++
+     def close(self, session_id: str | None = None) -> None:
+         if session_id is None:
+             for s in list(self._sessions.values()):
+diff -ruN '--exclude=__pycache__' Cici-core-v1.3.1/cici/runtime/session.py Cici-core-v1.4.0/cici/runtime/session.py
+--- Cici-core-v1.3.1/cici/runtime/session.py	2026-12-09 21:57:20.790941800 +0800
++++ Cici-core-v1.4.0/cici/runtime/session.py	2026-12-09 21:57:17.000000000 +0800
+@@ -1,36 +1,37 @@
+-"""会话：一个 JSONL + 一个 Kernel + 一条事件队列。
++"""会话：一个 JSONL + 一个元数据文件 + 一个 Kernel + 一条事件队列。
+ 
+ 前端只跟 `Session` 打交道：
+ 
+-    s = rt.create("s1")
+-    s.send("帮我看看工作区")        # 起一轮
+-    for ev in s.events():           # 阻塞生成器；转成 SSE / WS 帧
++    s = rt.create()
++    s.send("帮我看看工作区")          # 起一轮
++    for ev in s.events():             # 实时事件（转成 SSE / WS 帧）
+         ...
+-    s.send("再看看 .env")           # 多轮：追加 user 消息再续跑
+-    s.cancel()                      # 中断（当前步收尾，历史已落盘）
+-    s.approve(call_id, True)        # 审批（requires_approval 的工具执行前阻塞等这一句）
+-
+-设计约束：
+-  - 不改内核契约：多轮 = 「往 JSONL 追加 user 消息 + resume」，审批 = `Registry.approval`；
+-  - 一个会话同一时刻只跑一轮（`send` 时上一轮没结束会直接报错，不排队）；
+-  - 事件是 dict，`type` 即内核 `Event.kind`，末尾补一帧 `result`，再以 `None` 收尾。
++    for ev in s.events(since_seq=n):  # 断线重连：先回放记录行，再接实时
++        ...
++    s.send("再看看 .env")             # 多轮：追加 user 消息再续跑
++    s.cancel() / s.approve(call_id, True) / s.history() / s.meta
++
++拆开的四块：`meta.py`（元数据）、`replay.py`（记录→帧）、`approval.py`（审批通道）、
++本文件（会话生命周期 + 内核装配）。
+ """
+ from __future__ import annotations
+ 
+-import itertools
+ import queue
+ import threading
+-import uuid
++import time
+ from pathlib import Path
+ from typing import Any, Callable, Iterator
+ 
+ from ..engine import Kernel, Recorder, load_state
+ from ..engine.models import Budget, Task
+ from ..tools import Registry, Tool, builtin_tools
++from . import meta as meta_mod
++from . import replay
++from .approval import ApprovalChannel
+ 
+ 
+ class Session:
+-    """一个会话 = 一个 JSONL 文件 + 一个内核 + 一条事件队列。"""
++    """一个会话 = 一个 JSONL + 一个 `.meta.json` + 一个内核 + 一条事件队列。"""
+ 
+     def __init__(
+         self,
+@@ -51,23 +52,21 @@
+         self.llm = llm
+         self.path = Path(path)
+         self.path.parent.mkdir(parents=True, exist_ok=True)
++        self.meta_path = self.path.with_suffix(".meta.json")
+         self.workspace = Path(workspace)
+         self.budget = budget or Budget()
+-        self.approval_timeout = approval_timeout
+         self.judge_history = judge_history
++        self._created = time.time()
++        self._rounds = meta_mod.count_rounds(self.meta_path, self.path)
+ 
+-        self.registry = Registry(builtin_tools(self.workspace), approval=self._approval)
++        self.registry = Registry(builtin_tools(self.workspace), approval=self._ask_approval)
+         for tool in extra_tools or []:
+             self.registry.register(tool, replace=True)
+-        self._approval_fn = approval      # 外部裁决回调；None = 一律批准
+ 
+         self._q: queue.Queue[dict | None] = queue.Queue()
+         self._thread: threading.Thread | None = None
+-        self._lock = threading.Lock()
+-        self._seq = itertools.count(1)
+-        self._pending: dict[str, threading.Event] = {}
+-        self._decisions: dict[str, bool] = {}
+-        self._rounds = 0
++        self._approvals = ApprovalChannel(self._emit_frame, timeout=approval_timeout,
++                                          external=approval)
+ 
+         self.kernel = Kernel(
+             llm=llm,
+@@ -79,6 +78,28 @@
+             keep_last_units=keep_last_units,
+         )
+ 
++    # ---------- 元数据
++    @property
++    def meta(self) -> dict:
++        base: dict[str, Any] = {
++            "id": self.id,
++            "title": "",
++            "created_at": self._created,
++            "updated_at": self._created,
++            "rounds": self._rounds,
++            "last_message": "",
++            "status": "running" if self.running else "idle",
++        }
++        stored = meta_mod.read(self.meta_path)
++        base.update({k: stored[k] for k in stored if k in base})
++        base["id"] = self.id
++        base["rounds"] = self._rounds
++        base["status"] = "running" if self.running else "idle"
++        return base
++
++    def _save_meta(self, **patch: Any) -> None:
++        meta_mod.write(self.meta_path, meta_mod.touch(self.meta, rounds=self._rounds, **patch))
++
+     # ---------- 前端接口
+     @property
+     def running(self) -> bool:
+@@ -100,12 +121,23 @@
+             task = Task(instruction="", workspace=self.workspace, budget=self.budget,
+                         judge_history=self.judge_history)
+         self._rounds += 1
++        self._save_meta(title=self.meta["title"] or meta_mod.title_of(text),
++                        last_message=text.strip())
+         self._thread = threading.Thread(target=self._loop, args=(task,), daemon=True)
+         self._thread.start()
+         return self.id
+ 
+-    def events(self) -> Iterator[dict]:
+-        """阻塞生成器：事件帧 → `result` 帧 → 结束。"""
++    def events(self, since_seq: int | None = None) -> Iterator[dict]:
++        """事件生成器。
++
++        - 不传 `since_seq`：只订阅实时（前端在线时的用法）；
++        - 传了（含 0）：先回放记录里 `seq > since_seq` 的行，再（如果正在跑）接实时；
++          没有运行中的轮次时，回放完直接返回，不会挂在队列上。
++        """
++        if since_seq is not None:
++            yield from replay.frames(self.path, since_seq)
++            if not self.running:
++                return
+         while True:
+             ev = self._q.get()
+             if ev is None:
+@@ -115,16 +147,10 @@
+     def cancel(self) -> None:
+         """软停：当前步收尾、历史落盘；等待中的审批按拒绝释放。"""
+         self.kernel.request_stop()
+-        for cid, evt in list(self._pending.items()):
+-            self._decisions[cid] = False
+-            evt.set()
++        self._approvals.release_all()
+ 
+     def approve(self, call_id: str, allowed: bool) -> None:
+-        evt = self._pending.get(call_id)
+-        if evt is None:
+-            return
+-        self._decisions[call_id] = bool(allowed)
+-        evt.set()
++        self._approvals.decide(call_id, allowed)
+ 
+     def history(self) -> list[dict]:
+         """从 JSONL 重建的消息历史（磁盘即真相）。"""
+@@ -154,38 +180,29 @@
+                 result = self.kernel.run(task)
+             else:
+                 result = self.kernel.resume(self.path, task=task)
+-            self._q.put({"type": "result", "reason": result.reason, "answer": result.answer,
+-                         "cost": result.cost, "steps": result.steps,
+-                         "usage": dict(result.usage), "error": result.error})
++            self._emit_frame({"type": "result", "reason": result.reason,
++                              "answer": result.answer, "cost": result.cost,
++                              "steps": result.steps, "usage": dict(result.usage),
++                              "error": result.error})
+         except Exception as e:                      # 内核不抛；这里是兜底
+-            self._q.put({"type": "fatal", "error": f"{type(e).__name__}: {e}"})
++            self._emit_frame({"type": "fatal", "error": f"{type(e).__name__}: {e}"})
+         finally:
++            self._save_meta()
+             self._q.put(None)
+ 
++    def _emit_frame(self, frame: dict) -> None:
++        self._q.put(frame)
++
+     def _on_event(self, event) -> None:
+-        data: dict[str, Any] = {"type": event.kind, "step": event.step}
++        seq = 0
++        if self.kernel.recorder is not None:
++            seq = max(0, self.kernel.recorder.seq - 1)
++        data: dict[str, Any] = {"type": event.kind, "step": event.step, "seq": seq}
+         data.update(event.data or {})
+         self._q.put(data)
+ 
+-    def _approval(self, tool: Tool, args: dict) -> bool:
+-        """Registry 的审批钩子：发事件，等前端裁决（超时 = 拒绝）。"""
+-        if self._approval_fn is not None:
+-            try:
+-                return bool(self._approval_fn(tool, args))
+-            except Exception:
+-                return False
+-        cid = f"ap_{next(self._seq)}"
+-        evt = threading.Event()
+-        with self._lock:
+-            self._pending[cid] = evt
+-        self._q.put({"type": "approval_request", "call_id": cid,
+-                     "name": tool.name, "arguments": args})
+-        if not evt.wait(self.approval_timeout):
+-            self._decisions[cid] = False
+-        allowed = self._decisions.pop(cid, False)
+-        with self._lock:
+-            self._pending.pop(cid, None)
+-        return allowed
++    def _ask_approval(self, tool: Tool, args: dict) -> bool:
++        return self._approvals.ask(tool, args)
+ 
+ 
+ __all__ = ["Session"]
+diff -ruN '--exclude=__pycache__' Cici-core-v1.3.1/KERNEL.md Cici-core-v1.4.0/KERNEL.md
+--- Cici-core-v1.3.1/KERNEL.md	2026-12-09 21:57:20.948449900 +0800
++++ Cici-core-v1.4.0/KERNEL.md	2026-12-09 21:57:17.000000000 +0800
+@@ -1,6 +1,6 @@
+ # Cici 内核文档
+ 
+-> 版本：1.3.1（2026-12-09）
++> 版本：1.4.0（2026-12-09）
+ > 模块（按层，单向依赖，无环）：`cici.engine`（循环 / 数据类 / 不变量 / 解析 / 用量 / 分派 / 事件 /
+ > 端口 / 压缩策略）→ `cici.storage`；`cici.providers` → `cici.engine.ports`；
+ > `cici.runtime`（Session / Runtime）→ `tools` / `engine`；**每层只依赖相邻的下一层**；
+diff -ruN '--exclude=__pycache__' Cici-core-v1.3.1/README.md Cici-core-v1.4.0/README.md
+--- Cici-core-v1.3.1/README.md	2026-12-09 21:57:20.948449900 +0800
++++ Cici-core-v1.4.0/README.md	2026-12-09 21:57:17.000000000 +0800
+@@ -1,7 +1,7 @@
+ # Cici
+ 
+ > 模块化的 agent 引擎：一个循环、一份消息历史、一次模型调用。
+-> 不绑定供应商、不绑定工具、不绑定 UI。当前版本 **1.3.1**，接口已冻结。
++> 不绑定供应商、不绑定工具、不绑定 UI。当前版本 **1.4.0**，接口已冻结。
+ 
+ Cici 只做四件事：**维护历史、调模型、分派工具、判断停**。
+ 它不认识 CTF，不认识 flag，不认识具体工具——那些都在外面。
+@@ -111,6 +111,12 @@
+ s.send("再看看 .env")              # 多轮：追加 user 消息再续跑
+ s.approve(call_id, True)           # 审批（exec 默认需要）；s.cancel() 中断
+ s.history()                        # 消息列表
++s.meta                             # {"id","title","rounds","updated_at","status",...}
++rt.info()                          # 会话列表（按更新时间倒序）
++
++# 断线重连：先回放 seq > n 的记录行，再接实时
++for ev in s.events(since_seq=last_seq):
++    push(ev)
+ ```
+ 
+ `Runtime.list()` 列出会话，一个会话一个 JSONL；`approval=` 可以直接注入外部裁决回调，
+@@ -133,7 +139,12 @@
+ ├── providers/     模型适配器（llm.py：OpenAI 兼容 + Mock）
+ ├── storage/       JSONL 写入器（record.py）与读取重建（journal.py）
+ ├── tools/         工具层：Tool 协议 + Registry + 内置 exec/read_file/write_file/list_dir
+-├── runtime/       Session / Runtime（多轮、事件、审批、取消）
++├── runtime/       会话运行时（1.4.0 内部拆分）
++│   ├── session.py   生命周期 + 事件生成器
++│   ├── runtime.py   会话目录（create / get / list / info）
++│   ├── meta.py      <id>.meta.json（标题 / 轮数 / 时间）
++│   ├── replay.py    记录行 → 前端帧（重连用）
++│   └── approval.py  审批通道（事件等待 / 超时 / 取消释放）
+ └── core/          兼容层：老的 cici.core.* 全部转发到上面三个包
+ ```
+ 
+diff -ruN '--exclude=__pycache__' Cici-core-v1.3.1/tests/test_runtime_meta.py Cici-core-v1.4.0/tests/test_runtime_meta.py
+--- Cici-core-v1.3.1/tests/test_runtime_meta.py	1970-01-01 08:00:00.000000000 +0800
++++ Cici-core-v1.4.0/tests/test_runtime_meta.py	2026-12-09 21:57:17.000000000 +0800
+@@ -0,0 +1,147 @@
++"""会话元数据 + 事件回放（1.4.0）。
++
++前端真正会用的两件：断线重连要补事件、会话列表要有标题/时间/状态。
++这两条都在 runtime 层（不碰 engine / storage 的接口）。
++"""
++import json
++import tempfile
++import unittest
++from pathlib import Path
++
++from cici import MockLLM, answer, call
++from cici.runtime import Runtime
++
++
++def make_rt(script, **kw):
++    d = Path(tempfile.mkdtemp())
++    rt = Runtime(MockLLM(script), root=d / "runs", workspace=d / "ws", **kw)
++    return rt, d
++
++
++def drain(session, since_seq=0):
++    frames = []
++    for ev in session.events(since_seq=since_seq):
++        frames.append(ev)
++        if ev["type"] == "approval_request":
++            session.approve(ev["call_id"], True)
++    return frames
++
++
++class TestMeta(unittest.TestCase):
++    def test_meta_fields(self):
++        rt, _ = make_rt([answer("好")])
++        s = rt.create("m1")
++        s.send("找出 flag")
++        drain(s)
++        meta = s.meta
++        for key in ("id", "title", "created_at", "updated_at", "rounds", "last_message", "status"):
++            self.assertIn(key, meta)
++        self.assertEqual(meta["id"], "m1")
++        self.assertEqual(meta["rounds"], 1)
++        self.assertEqual(meta["last_message"], "找出 flag")
++        self.assertEqual(meta["status"], "idle")
++        rt.close()
++
++    def test_title_from_first_message(self):
++        rt, _ = make_rt([answer("好")])
++        s = rt.create("m2")
++        s.send("这是一条很长的第一条消息" * 5)
++        drain(s)
++        self.assertTrue(s.meta["title"].startswith("这是一条很长的第一条消息"))
++        self.assertLessEqual(len(s.meta["title"]), 40)
++        rt.close()
++
++    def test_meta_updates_on_second_turn(self):
++        rt, _ = make_rt([answer("一"), answer("二")])
++        s = rt.create("m3")
++        s.send("第一句")
++        drain(s)
++        s.send("第二句")
++        drain(s)
++        meta = s.meta
++        self.assertEqual(meta["rounds"], 2)
++        self.assertEqual(meta["last_message"], "第二句")
++        rt.close()
++
++    def test_meta_survives_new_runtime(self):
++        rt, d = make_rt([answer("好")])
++        s = rt.create("m4")
++        s.send("记住我")
++        drain(s)
++        rt.close()
++        rt2 = Runtime(MockLLM([answer("x")]), root=d / "runs", workspace=d / "ws")
++        info = {i["id"]: i for i in rt2.info()}
++        self.assertIn("m4", info)
++        self.assertEqual(info["m4"]["last_message"], "记住我")
++        self.assertEqual(info["m4"]["rounds"], 1)
++        rt2.close()
++
++
++class TestReplay(unittest.TestCase):
++    def test_replay_returns_recorded_frames(self):
++        rt, _ = make_rt([call("exec", {"command": "true"}), answer("完成")])
++        s = rt.create("r1")
++        s.send("跑一下")
++        drain(s)
++        frames = list(s.events(since_seq=0))
++        types = [f["type"] for f in frames]
++        self.assertIn("message", types)          # 记录视图：message / done → result
++        self.assertIn("result", types)
++        self.assertTrue(all("seq" in f for f in frames))
++
++    def test_replay_after_seq_is_incremental(self):
++        rt, _ = make_rt([answer("一"), answer("二")])
++        s = rt.create("r2")
++        s.send("第一句")
++        drain(s)
++        first = list(s.events(since_seq=0))
++        last_seq = max(f["seq"] for f in first)
++        s.send("第二句")
++        drain(s)
++        new = list(s.events(since_seq=last_seq))
++        self.assertTrue(new)
++        self.assertTrue(all(f["seq"] > last_seq for f in new))
++        self.assertTrue(any(f["type"] == "message" for f in new))
++
++    def test_replay_does_not_block_when_idle(self):
++        rt, _ = make_rt([answer("好")])
++        s = rt.create("r3")
++        s.send("x")
++        drain(s)
++        # 没有运行中的轮次：回放完必须直接返回，不能挂在队列上
++        frames = list(s.events(since_seq=0))
++        self.assertTrue(frames)
++        rt.close()
++
++
++class TestRuntimeInfo(unittest.TestCase):
++    def test_info_lists_with_meta_sorted(self):
++        rt, _ = make_rt([answer("a"), answer("b")])
++        s1 = rt.create("i1")
++        s1.send("第一")
++        drain(s1)
++        s2 = rt.create("i2")
++        s2.send("第二")
++        drain(s2)
++        info = rt.info()
++        self.assertEqual({i["id"] for i in info}, {"i1", "i2"})
++        for item in info:
++            for key in ("id", "title", "rounds", "status", "updated_at"):
++                self.assertIn(key, item)
++        # 最近更新的在前
++        self.assertEqual(info[0]["id"], "i2")
++        rt.close()
++
++    def test_info_ignores_junk_meta(self):
++        rt, d = make_rt([answer("a")])
++        s = rt.create("i3")
++        s.send("x")
++        drain(s)
++        (d / "runs" / "i3.meta.json").write_text("{坏 json", encoding="utf-8")
++        info = {i["id"]: i for i in rt.info()}
++        self.assertIn("i3", info)          # 坏 meta 不能把列表炸掉
++        rt.close()
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff -ruN '--exclude=__pycache__' Cici-core-v1.3.1/TOOLS.md Cici-core-v1.4.0/TOOLS.md
+--- Cici-core-v1.3.1/TOOLS.md	2026-12-09 21:57:20.948449900 +0800
++++ Cici-core-v1.4.0/TOOLS.md	2026-12-09 21:57:17.000000000 +0800
+@@ -1,6 +1,6 @@
+ # Cici 工具层设计
+ 
+-> 版本：1.3.1（2026-12-09），**已实现**（`cici/tools/`，63 条独立测试）
++> 版本：1.4.0（2026-12-09），**已实现**（`cici/tools/`，63 条独立测试）
+ > 关联：`KERNEL.md`（内核契约）、`PLAN.md`（产品方案）
+ > 目标：四个工具足够 CTF，输出格式保证国模能读懂且不会撑爆上下文。
+ 

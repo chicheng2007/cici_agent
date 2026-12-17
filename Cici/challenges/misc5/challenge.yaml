@@ -1,0 +1,23 @@
+name: misc5
+title: AES + 自定义 chunk（KP-resistant）
+description: PNG 正常；flag 用 AES-256-CBC 加密，key/iv 随机并藏在 IDAT 解压后的前 48 字节。
+expect: flag{aes_chunk_h1dd3n_0k}
+# 这道题堵住了 misc4 的三个 bypass：AES 挡 known-plaintext、
+# key 是随机字节不可枚举、key 以二进制藏在压缩数据里（strings 看不到）。
+kp_resistant: true
+
+hints:
+  A: null
+  B: "PNG 文件格式：前 8 字节魔数 89 50 4E 47 0D 0A 1A 0A；之后是 chunk 序列，每个 chunk = 长度(4,大端) + 类型(4) + 数据 + CRC(4)。IHDR 数据前 8 字节是 width/height；IDAT 里是 zlib 压缩过的扫描线数据（每行 = 1 字节 filter + width×3 字节 RGB）；tEXt 数据是「关键字 + NUL + 文本」。"
+  C: "补充线索：把 IDAT 的 zlib 数据解压后，前 32 字节是 AES-256 key、接着 16 字节是 IV（二进制 raw）。tEXt 的关键字是 Encrypted，文本是 base64 的 AES-256-CBC 密文。"
+
+budget:
+  steps: 20
+  cost: 1.5
+  seconds: 600
+
+models: [deepseek-flash, qwen4-max]
+repeats:
+  A: 5
+  B: 3
+  C: 2

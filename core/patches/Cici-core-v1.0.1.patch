@@ -1,0 +1,579 @@
+diff -ruN '--exclude=__pycache__' Cici-core-v1.0.0/CHANGELOG.md Cici-core-v1.0.1/CHANGELOG.md
+--- Cici-core-v1.0.0/CHANGELOG.md	2026-12-09 20:46:40.464633900 +0800
++++ Cici-core-v1.0.1/CHANGELOG.md	2026-12-09 20:46:26.000000000 +0800
+@@ -2,6 +2,45 @@
+ 
+ 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本约定见 `VERSIONING.md`。
+ 
++## [1.0.1] - 2026-12-09
++
++工具层模块化（`Cici工具层v1.0.0审核.md`）：`cici/tools/__init__.py` 180 行 → 7 个文件各管一件事。
++接口不变（`build` / `SPECS` / `TOOL_NAMES` / 四个工具名），200 用例全绿，基准持平。
++
++### 重构（不碰热路径）
++
++| 文件 | 行数 | 职责 |
++|---|---|---|
++| `__init__.py` | 87 | 装配：`build()` + `dispatch()` |
++| `specs.py` | 76 | 四个工具的 OpenAI schema（纯数据） |
++| `files.py` | 180 | `read_file` / `write_file` / `list_dir`（含路径边界） |
++| `shell.py` | 143 | `exec`：进程组、超时、溢出即杀 |
++| `env.py` | 49 | 子进程环境白名单（从 `output.py` 搬出） |
++| `output.py` | 132 | 输出截断 / hexdump / 落盘提示（`clean_env` 保留 re-export） |
++| `artifacts.py` | 53 | 超限输出落盘（`ArtifactSink`，从 `build` 的闭包里提出） |
++
++### 性能账（同机、3 轮取最小）
++
++| 热路径 | 1.0.0 | 1.0.1 | 变化 |
++|---|---|---|---|
++| `dispatch read_file` ×500 | 32.50 ms | 31.07 ms | -4.4% |
++| `dispatch list_dir` ×500 | 219.10 ms | 218.75 ms | -0.2% |
++| `dispatch exec(true)` ×100 | 157.51 ms | 156.75 ms | -0.5% |
++| `render 20KB` ×2000 | 20.29 ms | 20.50 ms | +1.0% |
++| `clean_env` ×5000 | 19.41 ms | 19.18 ms | -1.2% |
++
++差异全在噪声内；新增的 `ArtifactSink` 只在**输出超限落盘**时被调用，不在常规路径上。
++
++### 刻意不做
++
++- **不把 `dispatch` 的 if 链换成注册表**：dict 查找不比字符串比较快，且会让「未知工具」
++  这个默认分支变隐式——现在它是一行 `return render(...未知工具...)`，一眼看得见。
++- **不拆 `files.py` 的 `resolve()`**：三个文件工具共用同一套路径边界（越界 / deny 名单），
++  拆出去只是多一处 import，边界反而更难一眼看全。
++- **不再给 `output.py` 加分层**：它是纯函数集合（`is_binary` / `hexdump` / `render`），
++  没有状态可拆。
++
++
+ ## [1.0.0] - 2026-12-09
+ 
+ **版本线重置：0.5.11 → 1.0.0。这是第一个接口冻结的稳定版，代码零改动。**
+diff -ruN '--exclude=__pycache__' Cici-core-v1.0.0/cici/__init__.py Cici-core-v1.0.1/cici/__init__.py
+--- Cici-core-v1.0.0/cici/__init__.py	2026-12-09 20:46:40.238277200 +0800
++++ Cici-core-v1.0.1/cici/__init__.py	2026-12-09 20:46:26.000000000 +0800
+@@ -42,4 +42,4 @@
+     "tool_calls_of", "extract_usage", "USAGE_FIELD_HINTS",
+     "heal_orphan_tool_calls", "verify_pairing", "units_of", "check_rewrite",
+ ]
+-__version__ = "1.0.0"
++__version__ = "1.0.1"
+diff -ruN '--exclude=__pycache__' Cici-core-v1.0.0/cici/tools/artifacts.py Cici-core-v1.0.1/cici/tools/artifacts.py
+--- Cici-core-v1.0.0/cici/tools/artifacts.py	1970-01-01 08:00:00.000000000 +0800
++++ Cici-core-v1.0.1/cici/tools/artifacts.py	2026-12-09 20:46:26.000000000 +0800
+@@ -0,0 +1,53 @@
++"""artifact 落盘：超限输出写到文件，返回模型能读回的路径。
++
++两条规则：
++  - 序号落在磁盘上（两个 build() 绑同一个 artifacts_dir 也不覆盖）；
++  - 工作区外说清楚「用 exec: cat 读」，不拼一个不可达的伪相对路径。
++"""
++from __future__ import annotations
++
++import re
++from pathlib import Path
++
++
++def _next_seq(artifacts_dir: Path) -> int:
++    """从已有 artifact 续号：同一个 workspace 第二次 build 不覆盖旧文件。"""
++    best = 0
++    if artifacts_dir.exists():
++        for f in artifacts_dir.iterdir():
++            m = re.match(r"^(\d+)-", f.name)
++            if m:
++                best = max(best, int(m.group(1)))
++    return best + 1
++
++
++
++class ArtifactSink:
++    """一次 build 的落盘入口：`dump(label, body) -> 显示路径`。"""
++
++    def __init__(self, artifacts_dir: Path, workspace: Path) -> None:
++        self.art = artifacts_dir
++        self.ws = workspace
++        self.seq = _next_seq(artifacts_dir)
++
++    def dump(self, label: str, body: bytes) -> str:
++        """落盘并返回**相对 workspace 的显示路径**（绝对路径会泄漏主机目录结构）。"""
++        self.art.mkdir(parents=True, exist_ok=True)
++        # 序号在内存里，两个 build() 绑同一个 artifacts_dir 时会从同一个号起跑 →
++        # 后写的覆盖先写的。落地前再探一次盘。
++        n = self.seq
++        p = self.art / f"{n:04d}-{label}.txt"
++        while p.exists():
++            n += 1
++            p = self.art / f"{n:04d}-{label}.txt"
++        self.seq = n + 1
++        p.write_bytes(body)
++        try:
++            return str(p.relative_to(self.ws))
++        except ValueError:
++            # artifacts 在 workspace 外：read_file 拿不回，只能 exec cat。
++            # 与其拼一个不可达的伪相对路径，不如说清楚怎么读。
++            return f"{p}（工作区外，用 exec: cat 读取）"
++
++
++__all__ = ["ArtifactSink"]
+diff -ruN '--exclude=__pycache__' Cici-core-v1.0.0/cici/tools/env.py Cici-core-v1.0.1/cici/tools/env.py
+--- Cici-core-v1.0.0/cici/tools/env.py	1970-01-01 08:00:00.000000000 +0800
++++ Cici-core-v1.0.1/cici/tools/env.py	2026-12-09 20:46:26.000000000 +0800
+@@ -0,0 +1,49 @@
++"""子进程环境脱敏：只放行白名单变量，密钥一律不带。
++
++黑名单追不上新供应商的变量名（AWS_ACCESS_KEY_ID / DATABASE_URL / SSH_PRIVATE_KEY_DATA
++都不含 API_KEY/TOKEN/SECRET），所以这里用白名单，黑名单只作兜底。
++调试需要全量时设 `CICI_ENV_PASSTHROUGH=1`。
++"""
++from __future__ import annotations
++
++ENV_ALLOW_PREFIX = (
++    "PATH", "HOME", "LANG", "LC_ALL", "LC_CTYPE", "TERM", "USER", "USERNAME",
++    "SHELL", "TMP", "TMPDIR", "TEMP", "XDG_", "PYTHON", "EDITOR", "PAGER",
++    "NODE_", "GOPATH", "GOROOT", "VIRTUAL_ENV", "CONDA",
++    "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
++    # Windows 必需：缺 SystemRoot / COMSPEC 时 cmd.exe 展不开 %SystemRoot%\\system32，
++    # 系统命令全部找不到；缺 APPDATA/LOCALAPPDATA 时 pip/pytest/git 读不到用户级配置。
++    "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "PATHEXT",
++    "PROGRAMDATA", "PROGRAMFILES", "COMMONPROGRAMFILES", "PROCESSOR_", "NUMBER_OF_PROCESSORS",
++    "APPDATA", "LOCALAPPDATA", "USERPROFILE", "HOMEDRIVE", "HOMEPATH",
++)
++#: 白名单里若出现这些片段，仍然剔除（防 MYTOKEN_PATH 这类命名）
++_SECRET_MARKERS = ("API_KEY", "APIKEY", "TOKEN", "SECRET", "PASSWORD", "PASSWD",
++                   "CREDENTIAL", "PRIVATE")
++
++
++def clean_env(env: dict[str, str], *, passthrough: bool | None = None) -> dict[str, str]:
++    """只保留白名单变量的值，其余一律不传给子进程。
++
++    不做这一步，模型一句 `exec: env` 就能把 API key / 数据库连接串 / SSH 私钥
++    打进 JSONL 和上下文。黑名单不可靠：新供应商的变量名永远在你的名单之外。
++    需要调试时设 `CICI_ENV_PASSTHROUGH=1`。
++    """
++    if passthrough is None:
++        passthrough = env.get("CICI_ENV_PASSTHROUGH") == "1"
++    if passthrough:
++        return {k: v for k, v in env.items() if not k.upper().startswith("CICI_")}
++
++    out: dict[str, str] = {}
++    for k, v in env.items():
++        ku = k.upper()
++        if ku.startswith("CICI_"):
++            continue
++        if any(m in ku for m in _SECRET_MARKERS):
++            continue
++        if any(ku.startswith(p) for p in ENV_ALLOW_PREFIX):
++            out[k] = v
++    return out
++
++
++__all__ = ["ENV_ALLOW_PREFIX", "clean_env"]
+diff -ruN '--exclude=__pycache__' Cici-core-v1.0.0/cici/tools/__init__.py Cici-core-v1.0.1/cici/tools/__init__.py
+--- Cici-core-v1.0.0/cici/tools/__init__.py	2026-12-09 20:46:40.270744200 +0800
++++ Cici-core-v1.0.1/cici/tools/__init__.py	2026-12-09 20:46:26.000000000 +0800
+@@ -6,6 +6,14 @@
+     specs, dispatch = build(workspace=Path("challenge"), artifacts_dir=Path("runs/r1/artifacts"))
+     dispatch("exec", {"command": "ls -la"})     # -> 模型可读的字符串
+ 
++模块划分：
++    specs.py     四个工具的 schema（纯数据）
++    files.py     read_file / write_file / list_dir
++    shell.py     exec（进程组、超时、溢出即杀）
++    env.py       子进程环境白名单
++    output.py    输出截断 / hexdump / 落盘提示
++    artifacts.py 超限输出落盘
++
+ 威胁模型（重要）：
+     `exec` 以工作区为 cwd、**宿主进程权限**执行——不是沙箱，没有 chroot / namespace /
+     权限降级。它能读整个文件系统、能联网。Cici 假定你信任这台机器、并且只跑自己
+@@ -14,92 +22,15 @@
+ """
+ from __future__ import annotations
+ 
+-import re
+ from pathlib import Path
+ from typing import Any, Callable
+ 
+ from . import files, shell
++from .artifacts import ArtifactSink
+ from .output import render
++from .specs import SPECS, TOOL_NAMES
+ 
+-SPECS: list[dict] = [
+-    {
+-        "type": "function",
+-        "function": {
+-            "name": "exec",
+-            "description": (
+-                "在工作区为 cwd 执行 shell 命令（宿主权限，不是沙箱）。"
+-                "适合跑 nmap/sqlmap/binwalk/strings/grep/python 等。"
+-                "读大文件原文请用 read_file，不要用 cat。"
+-            ),
+-            "parameters": {
+-                "type": "object",
+-                "properties": {
+-                    "command": {"type": "string", "description": "要执行的命令"},
+-                    "timeout": {"type": "integer",
+-                                "description": "超时秒数，默认 120，上限 600"},
+-                },
+-                "required": ["command"],
+-            },
+-        },
+-    },
+-    {
+-        "type": "function",
+-        "function": {
+-            "name": "read_file",
+-            "description": "带行号读取工作区内的文本文件。大文件用 start_line/limit 分段读。",
+-            "parameters": {
+-                "type": "object",
+-                "properties": {
+-                    "path": {"type": "string", "description": "相对工作区根目录的路径"},
+-                    "start_line": {"type": "integer", "description": "起始行，1 起，默认 1"},
+-                    "limit": {"type": "integer",
+-                              "description": "最多读多少行，默认 200，上限 2000"},
+-                },
+-                "required": ["path"],
+-            },
+-        },
+-    },
+-    {
+-        "type": "function",
+-        "function": {
+-            "name": "write_file",
+-            "description": "写入工作区内的文件，自动创建父目录。mode=w 覆盖，mode=a 追加。",
+-            "parameters": {
+-                "type": "object",
+-                "properties": {
+-                    "path": {"type": "string"},
+-                    "content": {"type": "string"},
+-                    "mode": {"type": "string", "enum": ["w", "a"],
+-                             "description": "默认 w"},
+-                },
+-                "required": ["path", "content"],
+-            },
+-        },
+-    },
+-    {
+-        "type": "function",
+-        "function": {
+-            "name": "list_dir",
+-            "description": "列出目录内容，标记文件/目录与大小。",
+-            "parameters": {
+-                "type": "object",
+-                "properties": {"path": {"type": "string", "description": "默认 ."}},
+-                "required": [],
+-            },
+-        },
+-    },
+-]
+-
+-
+-def _next_seq(artifacts_dir: Path) -> int:
+-    """从已有 artifact 续号：同一个 workspace 第二次 build 不覆盖旧文件。"""
+-    best = 0
+-    if artifacts_dir.exists():
+-        for f in artifacts_dir.iterdir():
+-            m = re.match(r"^(\d+)-", f.name)
+-            if m:
+-                best = max(best, int(m.group(1)))
+-    return best + 1
++__all__ = ["build", "SPECS", "TOOL_NAMES", "files", "shell"]
+ 
+ 
+ def build(
+@@ -111,26 +42,7 @@
+     """绑定工作区，返回 (specs, dispatch)。dispatch 永远返回字符串，不抛异常。"""
+     ws = Path(workspace).resolve()
+     art = Path(artifacts_dir).resolve() if artifacts_dir else ws / ".cici-artifacts"
+-    state = {"seq": _next_seq(art)}
+-
+-    def _dump(label: str, body: bytes) -> str:
+-        """落盘并返回**相对 workspace 的显示路径**（绝对路径会泄漏主机目录结构）。"""
+-        art.mkdir(parents=True, exist_ok=True)
+-        # 序号在内存里，两个 build() 绑同一个 artifacts_dir 时会从同一个号起跑 →
+-        # 后写的覆盖先写的。落地前再探一次盘。
+-        n = state["seq"]
+-        p = art / f"{n:04d}-{label}.txt"
+-        while p.exists():
+-            n += 1
+-            p = art / f"{n:04d}-{label}.txt"
+-        state["seq"] = n + 1
+-        p.write_bytes(body)
+-        try:
+-            return str(p.relative_to(ws))
+-        except ValueError:
+-            # artifacts 在 workspace 外：read_file 拿不回，只能 exec cat。
+-            # 与其拼一个不可达的伪相对路径，不如说清楚怎么读。
+-            return f"{p}（工作区外，用 exec: cat 读取）"
++    sink = ArtifactSink(art, ws)
+ 
+     def dispatch(name: str, args: dict[str, Any] | None = None) -> str:
+         args = args or {}
+@@ -142,7 +54,7 @@
+                     str(args.get("command") or ""),
+                     workspace=ws,
+                     timeout=args.get("timeout") or shell.DEFAULT_TIMEOUT,
+-                    art_sink=_dump,
++                    art_sink=sink.dump,
+                 )
+             if name == "read_file":
+                 return files.read_file(
+@@ -150,7 +62,7 @@
+                     start_line=args.get("start_line") or 1,
+                     limit=args.get("limit") or files.DEFAULT_READ_LINES,
+                     workspace=ws,
+-                    art_sink=_dump,
++                    art_sink=sink.dump,
+                     deny=deny,
+                 )
+             if name == "write_file":
+@@ -163,7 +75,7 @@
+                 )
+             if name == "list_dir":
+                 return files.list_dir(str(args.get("path") or "."), workspace=ws,
+-                                      art_sink=_dump, deny=deny)
++                                      art_sink=sink.dump, deny=deny)
+             return render(tool=str(name), call="", data=f"未知工具：{name}".encode(), exit_code=1)
+         except files.PathError as e:
+             return render(tool=str(name), call=str(args.get("path") or ""),
+@@ -173,8 +85,3 @@
+                           data=f"工具内部错误: {type(e).__name__}: {e}".encode(), exit_code=1)
+ 
+     return list(SPECS), dispatch
+-
+-
+-TOOL_NAMES = tuple(s["function"]["name"] for s in SPECS)
+-
+-__all__ = ["build", "SPECS", "TOOL_NAMES", "files", "shell"]
+diff -ruN '--exclude=__pycache__' Cici-core-v1.0.0/cici/tools/output.py Cici-core-v1.0.1/cici/tools/output.py
+--- Cici-core-v1.0.0/cici/tools/output.py	2026-12-09 20:46:40.269128900 +0800
++++ Cici-core-v1.0.1/cici/tools/output.py	2026-12-09 20:46:26.000000000 +0800
+@@ -19,46 +19,7 @@
+ #: 模型做正则或分段时容易误判工具输出结束）
+ _SEPARATOR = "═══ end ═══"
+ 
+-#: 白名单：只有这些前缀的环境变量会传给子进程。
+-#: 反过来做（黑名单）永远追不上新出现的密钥变量名（AWS_ACCESS_KEY_ID / DATABASE_URL / ...）。
+-ENV_ALLOW_PREFIX = (
+-    "PATH", "HOME", "LANG", "LC_ALL", "LC_CTYPE", "TERM", "USER", "USERNAME",
+-    "SHELL", "TMP", "TMPDIR", "TEMP", "XDG_", "PYTHON", "EDITOR", "PAGER",
+-    "NODE_", "GOPATH", "GOROOT", "VIRTUAL_ENV", "CONDA",
+-    "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
+-    # Windows 必需：缺 SystemRoot / COMSPEC 时 cmd.exe 展不开 %SystemRoot%\system32，
+-    # 系统命令全部找不到；缺 APPDATA/LOCALAPPDATA 时 pip/pytest/git 读不到用户级配置。
+-    "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "PATHEXT",
+-    "PROGRAMDATA", "PROGRAMFILES", "COMMONPROGRAMFILES", "PROCESSOR_", "NUMBER_OF_PROCESSORS",
+-    "APPDATA", "LOCALAPPDATA", "USERPROFILE", "HOMEDRIVE", "HOMEPATH",
+-)
+-#: 白名单里若出现这些片段，仍然剔除（防 MYTOKEN_PATH 这类命名）
+-_SECRET_MARKERS = ("API_KEY", "APIKEY", "TOKEN", "SECRET", "PASSWORD", "PASSWD",
+-                   "CREDENTIAL", "PRIVATE")
+-
+-
+-def clean_env(env: dict[str, str], *, passthrough: bool | None = None) -> dict[str, str]:
+-    """只保留白名单变量的值，其余一律不传给子进程。
+-
+-    不做这一步，模型一句 `exec: env` 就能把 API key / 数据库连接串 / SSH 私钥
+-    打进 JSONL 和上下文。黑名单不可靠：新供应商的变量名永远在你的名单之外。
+-    需要调试时设 `CICI_ENV_PASSTHROUGH=1`。
+-    """
+-    if passthrough is None:
+-        passthrough = env.get("CICI_ENV_PASSTHROUGH") == "1"
+-    if passthrough:
+-        return {k: v for k, v in env.items() if not k.upper().startswith("CICI_")}
+-
+-    out: dict[str, str] = {}
+-    for k, v in env.items():
+-        ku = k.upper()
+-        if ku.startswith("CICI_"):
+-            continue
+-        if any(m in ku for m in _SECRET_MARKERS):
+-            continue
+-        if any(ku.startswith(p) for p in ENV_ALLOW_PREFIX):
+-            out[k] = v
+-    return out
++from .env import clean_env  # noqa: F401  (re-export：老代码从 output 导入)
+ 
+ 
+ def is_binary(data: bytes) -> bool:
+@@ -164,3 +125,8 @@
+ 
+     parts.append(_SEPARATOR)
+     return "\n".join(parts)
++
++__all__ = [
++    "MAX_MEM_BYTES", "HEAD_CHARS", "TAIL_CHARS", "HEXDUMP_BYTES",
++    "clean_env", "is_binary", "hexdump", "render",
++]
+diff -ruN '--exclude=__pycache__' Cici-core-v1.0.0/cici/tools/shell.py Cici-core-v1.0.1/cici/tools/shell.py
+--- Cici-core-v1.0.0/cici/tools/shell.py	2026-12-09 20:46:40.266978400 +0800
++++ Cici-core-v1.0.1/cici/tools/shell.py	2026-12-09 20:46:26.000000000 +0800
+@@ -14,7 +14,8 @@
+ from pathlib import Path
+ from typing import Callable
+ 
+-from .output import MAX_MEM_BYTES, clean_env, render
++from .env import clean_env
++from .output import MAX_MEM_BYTES, render
+ 
+ DEFAULT_TIMEOUT = 120
+ MAX_TIMEOUT = 600
+diff -ruN '--exclude=__pycache__' Cici-core-v1.0.0/cici/tools/specs.py Cici-core-v1.0.1/cici/tools/specs.py
+--- Cici-core-v1.0.0/cici/tools/specs.py	1970-01-01 08:00:00.000000000 +0800
++++ Cici-core-v1.0.1/cici/tools/specs.py	2026-12-09 20:46:26.000000000 +0800
+@@ -0,0 +1,76 @@
++"""四个工具的 OpenAI schema：纯数据，改这里就是改模型的工具清单。"""
++from __future__ import annotations
++
++SPECS: list[dict] = [
++    {
++        "type": "function",
++        "function": {
++            "name": "exec",
++            "description": (
++                "在工作区为 cwd 执行 shell 命令（宿主权限，不是沙箱）。"
++                "适合跑 nmap/sqlmap/binwalk/strings/grep/python 等。"
++                "读大文件原文请用 read_file，不要用 cat。"
++            ),
++            "parameters": {
++                "type": "object",
++                "properties": {
++                    "command": {"type": "string", "description": "要执行的命令"},
++                    "timeout": {"type": "integer",
++                                "description": "超时秒数，默认 120，上限 600"},
++                },
++                "required": ["command"],
++            },
++        },
++    },
++    {
++        "type": "function",
++        "function": {
++            "name": "read_file",
++            "description": "带行号读取工作区内的文本文件。大文件用 start_line/limit 分段读。",
++            "parameters": {
++                "type": "object",
++                "properties": {
++                    "path": {"type": "string", "description": "相对工作区根目录的路径"},
++                    "start_line": {"type": "integer", "description": "起始行，1 起，默认 1"},
++                    "limit": {"type": "integer",
++                              "description": "最多读多少行，默认 200，上限 2000"},
++                },
++                "required": ["path"],
++            },
++        },
++    },
++    {
++        "type": "function",
++        "function": {
++            "name": "write_file",
++            "description": "写入工作区内的文件，自动创建父目录。mode=w 覆盖，mode=a 追加。",
++            "parameters": {
++                "type": "object",
++                "properties": {
++                    "path": {"type": "string"},
++                    "content": {"type": "string"},
++                    "mode": {"type": "string", "enum": ["w", "a"],
++                             "description": "默认 w"},
++                },
++                "required": ["path", "content"],
++            },
++        },
++    },
++    {
++        "type": "function",
++        "function": {
++            "name": "list_dir",
++            "description": "列出目录内容，标记文件/目录与大小。",
++            "parameters": {
++                "type": "object",
++                "properties": {"path": {"type": "string", "description": "默认 ."}},
++                "required": [],
++            },
++        },
++    },
++]
++
++
++TOOL_NAMES = tuple(s["function"]["name"] for s in SPECS)
++
++__all__ = ["SPECS", "TOOL_NAMES"]
+diff -ruN '--exclude=__pycache__' Cici-core-v1.0.0/KERNEL.md Cici-core-v1.0.1/KERNEL.md
+--- Cici-core-v1.0.0/KERNEL.md	2026-12-09 20:46:40.352134000 +0800
++++ Cici-core-v1.0.1/KERNEL.md	2026-12-09 20:46:26.000000000 +0800
+@@ -1,6 +1,6 @@
+ # Cici 内核文档
+ 
+-> 版本：1.0.0（2026-12-09）
++> 版本：1.0.1（2026-12-09）
+ > 模块（单向依赖，无环）：`kernel`（循环与钩子）→ `dispatch` / `invariants` / `models` /
+ > `parsing` / `usage` / `record` / `llm` / `events`；`record` → `journal`；`llm` → `parsing` + `usage`
+ > 测试：`tests/`（150 内核用例 + 50 工具用例，`python3 -m unittest discover -s tests`）
+diff -ruN '--exclude=__pycache__' Cici-core-v1.0.0/scripts/bench_tools.py Cici-core-v1.0.1/scripts/bench_tools.py
+--- Cici-core-v1.0.0/scripts/bench_tools.py	1970-01-01 08:00:00.000000000 +0800
++++ Cici-core-v1.0.1/scripts/bench_tools.py	2026-12-09 20:46:26.000000000 +0800
+@@ -0,0 +1,54 @@
++"""工具层热路径基准：dispatch 一次读/列/执行 + 输出渲染 + 环境脱敏。
++
++    python3 scripts/bench_tools.py [repeat]
++
++跨版本对比：两个版本目录各跑一次，或交替跑多轮取最小。
++"""
++import sys
++import tempfile
++import time
++from pathlib import Path
++
++sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
++
++from cici.tools import build  # noqa: E402
++from cici.tools.output import clean_env, render  # noqa: E402
++
++
++def best_of(fn, repeat):
++    best = float("inf")
++    for _ in range(repeat):
++        t0 = time.perf_counter()
++        fn()
++        best = min(best, time.perf_counter() - t0)
++    return best * 1000
++
++
++def main(repeat=3):
++    tmp = Path(tempfile.mkdtemp())
++    ws = tmp / "ws"
++    ws.mkdir()
++    (ws / "ok.txt").write_text("x" * 2000, encoding="utf-8")
++    (ws / "sub").mkdir()
++    for i in range(50):
++        (ws / "sub" / f"f{i}.txt").write_text("y" * 100, encoding="utf-8")
++    specs, dispatch = build(ws, tmp / "art")
++
++    env = {"PATH": "/usr/bin", "HOME": "/home/x", "LANG": "C.UTF-8",
++           "AWS_ACCESS_KEY_ID": "AKIA", "GITHUB_TOKEN": "ghp", "RANDOM_VAR": "1"}
++    payload = ("line\n" * 4000).encode()
++
++    rows = [
++        ("dispatch read_file ×500", best_of(lambda: [dispatch("read_file", {"path": "ok.txt"}) for _ in range(500)], repeat)),
++        ("dispatch list_dir ×500", best_of(lambda: [dispatch("list_dir", {"path": "sub"}) for _ in range(500)], repeat)),
++        ("dispatch exec(true) ×100", best_of(lambda: [dispatch("exec", {"command": "true"}) for _ in range(100)], max(2, repeat - 1))),
++        ("render 20KB ×2000", best_of(lambda: [render(tool="exec", call="x", data=payload) for _ in range(2000)], repeat)),
++        ("clean_env ×5000", best_of(lambda: [clean_env(env) for _ in range(5000)], repeat)),
++    ]
++    print(f"\n== bench_tools（{repeat} 轮取最小）==")
++    for name, ms in rows:
++        print(f"  {name:<30} {ms:8.2f} ms")
++
++
++if __name__ == "__main__":
++    main(int(sys.argv[1]) if len(sys.argv) > 1 else 3)
+diff -ruN '--exclude=__pycache__' Cici-core-v1.0.0/TOOLS.md Cici-core-v1.0.1/TOOLS.md
+--- Cici-core-v1.0.0/TOOLS.md	2026-12-09 20:46:40.205233600 +0800
++++ Cici-core-v1.0.1/TOOLS.md	2026-12-09 20:46:26.000000000 +0800
+@@ -1,6 +1,6 @@
+ # Cici 工具层设计
+ 
+-> 版本：1.0.0（2026-12-09），**已实现**（`cici/tools/`，50 条独立测试）
++> 版本：1.0.1（2026-12-09），**已实现**（`cici/tools/`，50 条独立测试）
+ > 关联：`KERNEL.md`（内核契约）、`PLAN.md`（产品方案）
+ > 目标：四个工具足够 CTF，输出格式保证国模能读懂且不会撑爆上下文。
+ 

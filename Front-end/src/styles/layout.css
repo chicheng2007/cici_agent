@@ -1,0 +1,82 @@
+/* 主体布局：左抽屉 + 右内容（从 app.css 拆出，行 150-335） */
+
+/* ---------- 主体布局：左抽屉 + 右内容 ---------- */
+
+.app-body {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+}
+
+/* 右侧竖排：内容区 + 底部输入条，两者都只在右侧那一栏 */
+.main-col {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* 底部输入条：浮动卡片（软阴影 + 大圆角） */
+.chat-input {
+  display: flex;
+  gap: var(--cici-gap-2);
+  align-items: flex-end;
+  margin: 0 var(--cici-gap-4) var(--cici-gap-4);
+  padding: var(--cici-gap-3);
+  background: var(--cici-surface);
+  border: 1px solid var(--cici-border);
+  border-radius: var(--cici-radius-lg);
+  box-shadow: var(--cici-shadow-md);
+  flex: 0 0 auto;
+}
+
+.chat-input textarea {
+  flex: 1;
+  resize: none;
+  min-height: 64px;
+  max-height: 200px;
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  padding: 4px;
+  line-height: var(--cici-lh-base);
+}
+.chat-input textarea:focus { outline: none; border: none; }
+.chat-input textarea::placeholder { color: var(--cici-text-faint); }
+
+.chat-input button.primary {
+  background: var(--cici-accent);
+  border-color: var(--cici-accent);
+  color: var(--cici-accent-text);
+  border-radius: var(--cici-radius-pill);
+  box-shadow: var(--cici-shadow-sm);
+  font-weight: 500;
+}
+.chat-input button.primary:hover { filter: brightness(1.05); }
+
+.chat-input button.primary.stop {
+  background: var(--cici-err);
+  border-color: var(--cici-err);
+  color: #fff;
+}
+
+.chat-input button {
+  height: 36px;
+  padding: 0 var(--cici-gap-4);
+  flex: 0 0 auto;
+}
+
+.chat-hint {
+  flex: 0 0 auto;
+  font-size: var(--cici-fs-xs);
+  color: var(--cici-text-faint);
+  max-width: 34%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.chat-hint.is-error { color: var(--cici-err); }

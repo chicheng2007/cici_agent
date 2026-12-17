@@ -1,0 +1,596 @@
+diff -ruN '--exclude=__pycache__' Cici-core-v1.1.1/CHANGELOG.md Cici-core-v1.2.0/CHANGELOG.md
+--- Cici-core-v1.1.1/CHANGELOG.md	2026-12-09 21:30:22.047778800 +0800
++++ Cici-core-v1.2.0/CHANGELOG.md	2026-12-09 21:30:17.000000000 +0800
+@@ -2,6 +2,46 @@
+ 
+ 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本约定见 `VERSIONING.md`。
+ 
++## [1.2.0] - 2026-12-09
++
++工具抽象层（`Cici内核v1.2.0审核.md`）：`Tool` 协议 + `Registry`，四个内置工具从「写死的 if 链」
++变成「注册表里的四个 Tool」。`build()` 行为不变，224 用例全绿。
++
++### 新增
++
++- **`cici/tools/tool.py`**：`Tool(name, description, parameters, run, requires_approval, enabled)`
++  与 `Registry`：
++  - `register / unregister / enable / get / names / specs(enabled_only)`
++  - `dispatch(name, args)`：未知或禁用 → 一句话；非 dict 参数 → 拒绝；工具异常 → 回填字符串；
++    非 str 返回值 → JSON 序列化。**永远返回字符串、永远不抛**（与内核契约一致）。
++  - `approval` 回调：`requires_approval` 的工具执行前问一句；回调抛异常按拒绝处理；
++    没有回调 = 放行（保持 1.1.x 的行为）
++- **`cici/tools/builtin.py`**：`builtin_tools(workspace, artifacts_dir, deny=...)` 把
++  exec / read_file / write_file / list_dir 包成 4 个 `Tool`（schema 仍来自 `specs.py`）。
++  `exec` 标记 `requires_approval=True`，其余不标记。
++- **`cici/tools/__init__.py`**：`make_registry(...)` 新入口；`build()` 变成
++  `reg.specs(), reg.dispatch` 的薄包装（签名与行为一字未改）。
++
++### 为什么
++
++前端/后端要「列工具、开关工具、加自己的工具」，原来只能改 `cici/tools/__init__.py` 的 if 链。
++现在：
++
++```python
++reg = make_registry(Path("ws"), approval=ask_user)
++reg.register(Tool("nmap", "扫端口", {"type": "object", "properties": {}},
++                  run=lambda a: my_nmap(a), requires_approval=True))
++reg.enable("write_file", False)
++kernel = Kernel(llm, reg.dispatch, tools=reg.specs())
++```
++
++### 测试
++
++211 → 224（`tests/tools/test_registry.py` 13 条）：注册/覆盖、启停与 specs、非 str 结果、
++异常回填、坏参数、审批拒绝/同意/回调异常/无回调放行、`build()` 仍四工具、与 Kernel 集成。
++工具层 fuzz 40 轮、集成 fuzz 30 轮、模块级 fuzz 100×8 全 0。
++
++
+ ## [1.1.1] - 2026-12-09
+ 
+ 按层拆目录（`Cici内核v1.1.1审核.md`）：`cici/core` 这一个桶 → `engine` / `providers` / `storage`，
+diff -ruN '--exclude=__pycache__' Cici-core-v1.1.1/cici/__init__.py Cici-core-v1.2.0/cici/__init__.py
+--- Cici-core-v1.1.1/cici/__init__.py	2026-12-09 21:30:21.894583200 +0800
++++ Cici-core-v1.2.0/cici/__init__.py	2026-12-09 21:30:17.000000000 +0800
+@@ -46,4 +46,4 @@
+     "tool_calls_of", "extract_usage", "USAGE_FIELD_HINTS",
+     "heal_orphan_tool_calls", "verify_pairing", "units_of", "check_rewrite",
+ ]
+-__version__ = "1.1.1"
++__version__ = "1.2.0"
+diff -ruN '--exclude=__pycache__' Cici-core-v1.1.1/cici/tools/builtin.py Cici-core-v1.2.0/cici/tools/builtin.py
+--- Cici-core-v1.1.1/cici/tools/builtin.py	1970-01-01 08:00:00.000000000 +0800
++++ Cici-core-v1.2.0/cici/tools/builtin.py	2026-12-09 21:30:17.000000000 +0800
+@@ -0,0 +1,86 @@
++"""内置工具包：exec / read_file / write_file / list_dir，包装成 `Tool` 对象。
++
++schema 仍来自 `specs.py`（纯数据）；这里只负责把工作区、artifact 落盘、deny 名单
++绑到四个执行函数上。`cici.tools.build()` 就是这个注册表的一次性装配。
++"""
++from __future__ import annotations
++
++from pathlib import Path
++
++from . import files, shell
++from .artifacts import ArtifactSink
++from .output import render
++from .specs import SPECS
++from .tool import Tool
++
++
++def _spec_of(name: str) -> dict:
++    for spec in SPECS:
++        if spec["function"]["name"] == name:
++            return spec["function"]
++    raise KeyError(name)
++
++
++def _make(name: str, run, *, requires_approval: bool = False,
++          description: str | None = None, parameters: dict | None = None) -> Tool:
++    fn = _spec_of(name)
++    return Tool(
++        name=name,
++        description=description or fn["description"],
++        parameters=parameters or fn["parameters"],
++        run=run,
++        requires_approval=requires_approval,
++    )
++
++
++def builtin_tools(
++    workspace: str | Path,
++    artifacts_dir: str | Path | None = None,
++    *,
++    deny: tuple[str, ...] = files.DEFAULT_DENY,
++) -> list[Tool]:
++    """按给定工作区造四个工具。artifact 目录默认是 `<ws>/.cici-artifacts`。"""
++    ws = Path(workspace).resolve()
++    art = Path(artifacts_dir).resolve() if artifacts_dir else ws / ".cici-artifacts"
++    sink = ArtifactSink(art, ws)
++
++    def exec_run(args: dict) -> str:
++        return shell.run_command(
++            str(args.get("command") or ""),
++            workspace=ws,
++            timeout=args.get("timeout") or shell.DEFAULT_TIMEOUT,
++            art_sink=sink.dump,
++        )
++
++    def read_run(args: dict) -> str:
++        return files.read_file(
++            str(args.get("path") or ""),
++            start_line=args.get("start_line") or 1,
++            limit=args.get("limit") or files.DEFAULT_READ_LINES,
++            workspace=ws,
++            art_sink=sink.dump,
++            deny=deny,
++        )
++
++    def write_run(args: dict) -> str:
++        return files.write_file(
++            str(args.get("path") or ""),
++            str(args.get("content") or ""),
++            mode=str(args.get("mode") or "w"),
++            workspace=ws,
++            deny=deny,
++        )
++
++    def list_run(args: dict) -> str:
++        return files.list_dir(str(args.get("path") or "."), workspace=ws,
++                              art_sink=sink.dump, deny=deny)
++
++    return [
++        _make("exec", exec_run, requires_approval=True),
++        _make("read_file", read_run),
++        _make("write_file", write_run),
++        _make("list_dir", list_run),
++    ]
++
++
++__all__ = ["builtin_tools"]
+diff -ruN '--exclude=__pycache__' Cici-core-v1.1.1/cici/tools/__init__.py Cici-core-v1.2.0/cici/tools/__init__.py
+--- Cici-core-v1.1.1/cici/tools/__init__.py	2026-12-09 21:30:21.739844400 +0800
++++ Cici-core-v1.2.0/cici/tools/__init__.py	2026-12-09 21:30:17.000000000 +0800
+@@ -1,4 +1,4 @@
+-"""工具层：四个工具 + 统一的输出处理。
++"""工具层：默认工具包 + 可插拔的工具注册表。
+ 
+ 用法（不与 core 耦合）：
+ 
+@@ -6,6 +6,14 @@
+     specs, dispatch = build(workspace=Path("challenge"), artifacts_dir=Path("runs/r1/artifacts"))
+     dispatch("exec", {"command": "ls -la"})     # -> 模型可读的字符串
+ 
++想要可插拔的工具集：
++
++    from cici.tools import Registry, Tool, builtin_tools
++    reg = Registry(builtin_tools(Path("challenge")))
++    reg.register(Tool("nmap", "扫端口", {"type": "object", "properties": {}},
++                      run=lambda a: "...", requires_approval=True))
++    kernel = Kernel(llm, reg.dispatch, tools=reg.specs())
++
+ 模块划分：
+     specs.py     四个工具的 schema（纯数据）
+     files.py     read_file / write_file / list_dir
+@@ -13,6 +21,8 @@
+     env.py       子进程环境白名单
+     output.py    输出截断 / hexdump / 落盘提示
+     artifacts.py 超限输出落盘
++    tool.py      Tool 协议 + Registry
++    builtin.py   四个内置工具 → Tool 对象
+ 
+ 威胁模型（重要）：
+     `exec` 以工作区为 cwd、**宿主进程权限**执行——不是沙箱，没有 chroot / namespace /
+@@ -26,11 +36,25 @@
+ from typing import Any, Callable
+ 
+ from . import files, shell
+-from .artifacts import ArtifactSink
+-from .output import render
++from .builtin import builtin_tools
+ from .specs import SPECS, TOOL_NAMES
++from .tool import Approval, Registry, Tool, ToolRun
+ 
+-__all__ = ["build", "SPECS", "TOOL_NAMES", "files", "shell"]
++__all__ = [
++    "build", "make_registry", "Registry", "Tool", "ToolRun", "Approval",
++    "builtin_tools", "SPECS", "TOOL_NAMES", "files", "shell",
++]
++
++
++def make_registry(
++    workspace: str | Path,
++    artifacts_dir: str | Path | None = None,
++    *,
++    deny: tuple[str, ...] = files.DEFAULT_DENY,
++    approval: Approval | None = None,
++) -> Registry:
++    """装配一个注册表（四个内置工具 + 可选审批回调）。"""
++    return Registry(builtin_tools(workspace, artifacts_dir, deny=deny), approval=approval)
+ 
+ 
+ def build(
+@@ -40,48 +64,5 @@
+     deny: tuple[str, ...] = files.DEFAULT_DENY,
+ ) -> tuple[list[dict], Callable[[str, dict], str]]:
+     """绑定工作区，返回 (specs, dispatch)。dispatch 永远返回字符串，不抛异常。"""
+-    ws = Path(workspace).resolve()
+-    art = Path(artifacts_dir).resolve() if artifacts_dir else ws / ".cici-artifacts"
+-    sink = ArtifactSink(art, ws)
+-
+-    def dispatch(name: str, args: dict[str, Any] | None = None) -> str:
+-        args = args or {}
+-        if not isinstance(args, dict):
+-            return render(tool=str(name), call="", data="参数必须是 JSON 对象".encode(), exit_code=1)
+-        try:
+-            if name == "exec":
+-                return shell.run_command(
+-                    str(args.get("command") or ""),
+-                    workspace=ws,
+-                    timeout=args.get("timeout") or shell.DEFAULT_TIMEOUT,
+-                    art_sink=sink.dump,
+-                )
+-            if name == "read_file":
+-                return files.read_file(
+-                    str(args.get("path") or ""),
+-                    start_line=args.get("start_line") or 1,
+-                    limit=args.get("limit") or files.DEFAULT_READ_LINES,
+-                    workspace=ws,
+-                    art_sink=sink.dump,
+-                    deny=deny,
+-                )
+-            if name == "write_file":
+-                return files.write_file(
+-                    str(args.get("path") or ""),
+-                    str(args.get("content") or ""),
+-                    mode=str(args.get("mode") or "w"),
+-                    workspace=ws,
+-                    deny=deny,
+-                )
+-            if name == "list_dir":
+-                return files.list_dir(str(args.get("path") or "."), workspace=ws,
+-                                      art_sink=sink.dump, deny=deny)
+-            return render(tool=str(name), call="", data=f"未知工具：{name}".encode(), exit_code=1)
+-        except files.PathError as e:
+-            return render(tool=str(name), call=str(args.get("path") or ""),
+-                          data=f"拒绝：{e}".encode(), exit_code=1)
+-        except Exception as e:  # 工具层自身出错也不往上抛（内核还有一层兜底）
+-            return render(tool=str(name), call="",
+-                          data=f"工具内部错误: {type(e).__name__}: {e}".encode(), exit_code=1)
+-
+-    return list(SPECS), dispatch
++    reg = make_registry(workspace, artifacts_dir, deny=deny)
++    return reg.specs(), reg.dispatch
+diff -ruN '--exclude=__pycache__' Cici-core-v1.1.1/cici/tools/tool.py Cici-core-v1.2.0/cici/tools/tool.py
+--- Cici-core-v1.1.1/cici/tools/tool.py	1970-01-01 08:00:00.000000000 +0800
++++ Cici-core-v1.2.0/cici/tools/tool.py	2026-12-09 21:30:17.000000000 +0800
+@@ -0,0 +1,125 @@
++"""工具协议与注册表：把「四个写死的工具」变成「任意工具包」。
++
++内核只认两样东西：`tools=[schema]` 和 `dispatch(name, args) -> str`。
++这层就是这两样的可插拔实现：
++
++    reg = Registry([Tool("look", "看一眼", {"type": "object"}, run=look)])
++    kernel = Kernel(llm, reg.dispatch, tools=reg.specs())
++
++三条边界：
++  - `dispatch` 永远返回字符串、永远不抛（异常回填给模型）；
++  - `specs()` 只列启用中的工具（禁用 = 模型看不见）；
++  - `requires_approval` 只是标记，真正的审批回调由上层（runtime / 前端）注入。
++"""
++from __future__ import annotations
++
++import json
++from dataclasses import dataclass, field
++from typing import Any, Callable, Iterable
++
++from .output import render
++
++#: 工具执行函数的形状：参数已经解析成 dict，返回给模型看的字符串
++ToolRun = Callable[[dict[str, Any]], str]
++#: 审批回调：返回 False 就拒绝执行（不调用 run）
++Approval = Callable[["Tool", dict[str, Any]], bool]
++
++
++@dataclass
++class Tool:
++    """一个工具 = 名字 + 描述 + JSON schema + 执行函数 + 两条策略位。"""
++
++    name: str
++    description: str
++    parameters: dict[str, Any] = field(default_factory=lambda: {"type": "object", "properties": {}})
++    run: ToolRun = field(default=lambda args: "")
++    requires_approval: bool = False
++    enabled: bool = True
++
++    def spec(self) -> dict:
++        """OpenAI 的 function schema。"""
++        return {
++            "type": "function",
++            "function": {
++                "name": self.name,
++                "description": self.description,
++                "parameters": self.parameters or {"type": "object", "properties": {}},
++            },
++        }
++
++
++class Registry:
++    """工具集合：注册、启停、转 schema、分派。"""
++
++    def __init__(self, tools: Iterable[Tool] = (), *,
++                 approval: Approval | None = None) -> None:
++        self._tools: dict[str, Tool] = {}
++        self.approval = approval
++        for tool in tools:
++            self.register(tool)
++
++    # ---------- 注册
++    def register(self, tool: Tool, *, replace: bool = False) -> "Registry":
++        if not isinstance(tool, Tool):
++            raise TypeError(f"只能注册 Tool，收到 {type(tool).__name__}")
++        if not tool.name:
++            raise ValueError("工具必须有 name")
++        if tool.name in self._tools and not replace:
++            raise ValueError(f"工具已存在：{tool.name}（要覆盖用 replace=True）")
++        self._tools[tool.name] = tool
++        return self
++
++    def unregister(self, name: str) -> None:
++        self._tools.pop(name, None)
++
++    def enable(self, name: str, on: bool = True) -> None:
++        tool = self._tools.get(name)
++        if tool is not None:
++            tool.enabled = bool(on)
++
++    def get(self, name: str) -> Tool | None:
++        return self._tools.get(name)
++
++    @property
++    def names(self) -> tuple[str, ...]:
++        return tuple(self._tools)
++
++    def __contains__(self, name: object) -> bool:
++        return name in self._tools
++
++    def __len__(self) -> int:
++        return len(self._tools)
++
++    # ---------- 给内核的两个面
++    def specs(self, enabled_only: bool = True) -> list[dict]:
++        return [t.spec() for t in self._tools.values() if t.enabled or not enabled_only]
++
++    def dispatch(self, name: str, args: dict[str, Any] | None = None) -> str:
++        """永远返回字符串，永远不抛异常。"""
++        tool = self._tools.get(str(name))
++        if tool is None or not tool.enabled:
++            return render(tool=str(name), call="", exit_code=1,
++                          data=f"未知工具：{name}".encode())
++        if not isinstance(args, dict):
++            return render(tool=str(name), call="", exit_code=1,
++                          data="参数必须是 JSON 对象".encode())
++        if tool.requires_approval and self.approval is not None:
++            try:
++                allowed = bool(self.approval(tool, args))
++            except Exception:
++                allowed = False
++            if not allowed:
++                return f"用户拒绝执行 {name}（未批准）"
++        try:
++            out = tool.run(args)
++        except Exception as e:
++            return f"工具执行失败: {type(e).__name__}: {e}"
++        if isinstance(out, str):
++            return out
++        try:
++            return json.dumps(out, ensure_ascii=False)
++        except (TypeError, ValueError):
++            return str(out)
++
++
++__all__ = ["Tool", "Registry", "ToolRun", "Approval"]
+diff -ruN '--exclude=__pycache__' Cici-core-v1.1.1/README.md Cici-core-v1.2.0/README.md
+--- Cici-core-v1.1.1/README.md	2026-12-09 21:30:21.902333400 +0800
++++ Cici-core-v1.2.0/README.md	2026-12-09 21:30:17.000000000 +0800
+@@ -1,7 +1,7 @@
+ # Cici
+ 
+ > 模块化的 agent 引擎：一个循环、一份消息历史、一次模型调用。
+-> 不绑定供应商、不绑定工具、不绑定 UI。当前版本 **1.1.1**，接口已冻结。
++> 不绑定供应商、不绑定工具、不绑定 UI。当前版本 **1.2.0**，接口已冻结。
+ 
+ Cici 只做四件事：**维护历史、调模型、分派工具、判断停**。
+ 它不认识 CTF，不认识 flag，不认识具体工具——那些都在外面。
+@@ -188,7 +188,7 @@
+ | 想换什么 | 注入什么 |
+ |---|---|
+ | 模型 | `llm`：实现 `chat(messages, tools) -> dict`（一个方法），或直接用 `OpenAILLM` |
+-| 工具 | `tools=[schema]` + `dispatch(name, args) -> str`；用 `cici.tools.build()` 或自己写 |
++| 工具 | `tools=[schema]` + `dispatch(name, args) -> str`；用 `cici.tools.build()` / `make_registry()` / 自己写 |
+ | 压缩策略 | `kernel.set_before_call(fn)`，或 `Compressor(...).attach(kernel)` |
+ | 存储 | `recorder_factory=Callable[[Path], Recorder]`（默认 JSONL） |
+ | 观测 | `on_event=Callable[[Event], None]` |
+@@ -217,6 +217,21 @@
+ 输出统一走 `render()`：头 6000 + 尾 2000 字符、二进制转 hexdump、超限自动落 artifact。
+ `exec` 的环境变量走白名单（`AWS_ACCESS_KEY_ID` 之类不会进上下文）。
+ 
++工具是可插拔的（1.2.0）：
++
++```python
++from cici.tools import Registry, Tool, make_registry
++
++reg = make_registry(Path("challenge"), approval=lambda tool, args: ask_user(tool, args))
++reg.register(Tool("nmap", "扫端口", {"type": "object", "properties": {}},
++                  run=lambda a: my_nmap(a), requires_approval=True))
++reg.enable("write_file", False)          # 关掉某个工具
++kernel = Kernel(llm, reg.dispatch, tools=reg.specs())
++```
++
++`dispatch` 永远返回字符串、永远不抛；`specs()` 只列启用中的；审批回调没注入时 `exec` 直接放行
++（与 1.1.x 行为一致）。
++
+ ---
+ 
+ ## 稳定性
+diff -ruN '--exclude=__pycache__' Cici-core-v1.1.1/tests/tools/test_registry.py Cici-core-v1.2.0/tests/tools/test_registry.py
+--- Cici-core-v1.1.1/tests/tools/test_registry.py	1970-01-01 08:00:00.000000000 +0800
++++ Cici-core-v1.2.0/tests/tools/test_registry.py	2026-12-09 21:30:17.000000000 +0800
+@@ -0,0 +1,123 @@
++"""工具注册表（`cici/tools/tool.py`）：注册、启停、schema、分派、审批。
++
++`build()` 的行为必须原样不变——这条用现有的 50 条工具测试兜底；
++这里补的是「可插拔」那一面的契约。
++"""
++import json
++import tempfile
++import unittest
++from pathlib import Path
++
++from cici import Budget, Kernel, MockLLM, Task, answer, call
++from cici.tools import Registry, Tool, build, make_registry
++
++
++def make_ws():
++    d = Path(tempfile.mkdtemp())
++    (d / "ok.txt").write_text("hello\n", encoding="utf-8")
++    return d
++
++
++class TestRegistry(unittest.TestCase):
++    def test_register_and_specs(self):
++        reg = Registry()
++        reg.register(Tool("look", "看一眼", {"type": "object", "properties": {}},
++                          run=lambda a: "看到了"))
++        self.assertIn("look", reg.names)
++        self.assertEqual([s["function"]["name"] for s in reg.specs()], ["look"])
++        spec = reg.specs()[0]
++        self.assertEqual(spec["type"], "function")
++        self.assertEqual(spec["function"]["description"], "看一眼")
++
++    def test_duplicate_requires_replace(self):
++        reg = Registry([Tool("a", "x", run=lambda a: "1")])
++        with self.assertRaises(ValueError):
++            reg.register(Tool("a", "y", run=lambda a: "2"))
++        reg.register(Tool("a", "y", run=lambda a: "2"), replace=True)
++        self.assertEqual(reg.dispatch("a", {}), "2")
++
++    def test_disable_hides_from_specs_and_blocks(self):
++        reg = Registry([Tool("a", "x", run=lambda a: "ok")])
++        reg.enable("a", False)
++        self.assertEqual(reg.specs(), [])
++        # 显式要全量时仍在
++        self.assertEqual(len(reg.specs(enabled_only=False)), 1)
++        self.assertIn("未知工具", reg.dispatch("a", {}))
++
++    def test_non_str_result_is_jsonified(self):
++        reg = Registry([Tool("d", "x", run=lambda a: {"k": 1})])
++        self.assertEqual(json.loads(reg.dispatch("d", {})), {"k": 1})
++
++    def test_exception_is_fed_back(self):
++        def boom(args):
++            raise RuntimeError("炸了")
++        reg = Registry([Tool("b", "x", run=boom)])
++        out = reg.dispatch("b", {})
++        self.assertIn("工具执行失败", out)
++        self.assertIn("RuntimeError", out)
++
++    def test_bad_args_rejected(self):
++        reg = Registry([Tool("a", "x", run=lambda a: "ok")])
++        self.assertIn("参数必须是 JSON 对象", reg.dispatch("a", "不是对象"))
++
++    def test_approval_reject(self):
++        seen = []
++        reg = Registry([Tool("rm", "删", run=lambda a: "删了", requires_approval=True)],
++                       approval=lambda tool, args: seen.append(tool.name) or False)
++        out = reg.dispatch("rm", {})
++        self.assertIn("拒绝执行", out)
++        self.assertEqual(seen, ["rm"])
++
++    def test_approval_accept(self):
++        reg = Registry([Tool("rm", "删", run=lambda a: "删了", requires_approval=True)],
++                       approval=lambda tool, args: True)
++        self.assertEqual(reg.dispatch("rm", {}), "删了")
++
++    def test_approval_exception_counts_as_reject(self):
++        def boom(tool, args):
++            raise RuntimeError("前端挂了")
++        reg = Registry([Tool("rm", "删", run=lambda a: "删了", requires_approval=True)],
++                       approval=boom)
++        self.assertIn("拒绝执行", reg.dispatch("rm", {}))
++
++    def test_no_approval_callback_means_allow(self):
++        reg = Registry([Tool("rm", "删", run=lambda a: "删了", requires_approval=True)])
++        self.assertEqual(reg.dispatch("rm", {}), "删了")
++
++
++class TestBuildUnchanged(unittest.TestCase):
++    def test_build_still_four_tools(self):
++        ws = make_ws()
++        specs, dispatch = build(ws)
++        self.assertEqual([s["function"]["name"] for s in specs],
++                         ["exec", "read_file", "write_file", "list_dir"])
++        self.assertIn("hello", dispatch("read_file", {"path": "ok.txt"}))
++        self.assertIn("ok.txt", dispatch("list_dir", {"path": "."}))
++
++    def test_make_registry_optional_approval(self):
++        ws = make_ws()
++        asked = []
++        reg = make_registry(ws, approval=lambda tool, args: asked.append(tool.name) or True)
++        self.assertIn("参数必须是 JSON 对象", reg.dispatch("exec", "bad"))
++        reg.dispatch("exec", {"command": "true"})
++        self.assertEqual(asked, ["exec"])       # build() 不审批，make_registry 才审批
++
++
++class TestKernelIntegration(unittest.TestCase):
++    def test_kernel_with_registry(self):
++        ws = make_ws()
++        reg = make_registry(ws)
++        reg.register(Tool("flag", "报答案", {"type": "object", "properties": {}},
++                          run=lambda a: "flag{from_custom_tool}"))
++        seen = []
++        k = Kernel(MockLLM([call("flag", {}), answer("拿到")]), reg.dispatch,
++                   tools=reg.specs(), retry_base=0)
++        k.on_event = seen.append
++        r = k.run(Task(instruction="x", budget=Budget(steps=4)))
++        self.assertEqual(r.reason, "answer")
++        tool_msgs = [m for m in r.messages if m.get("role") == "tool"]
++        self.assertIn("flag{from_custom_tool}", str(tool_msgs[0]["content"]))
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff -ruN '--exclude=__pycache__' Cici-core-v1.1.1/TOOLS.md Cici-core-v1.2.0/TOOLS.md
+--- Cici-core-v1.1.1/TOOLS.md	2026-12-09 21:30:22.023086900 +0800
++++ Cici-core-v1.2.0/TOOLS.md	2026-12-09 21:30:17.000000000 +0800
+@@ -1,6 +1,6 @@
+ # Cici 工具层设计
+ 
+-> 版本：1.1.1（2026-12-09），**已实现**（`cici/tools/`，50 条独立测试）
++> 版本：1.2.0（2026-12-09），**已实现**（`cici/tools/`，63 条独立测试）
+ > 关联：`KERNEL.md`（内核契约）、`PLAN.md`（产品方案）
+ > 目标：四个工具足够 CTF，输出格式保证国模能读懂且不会撑爆上下文。
+ 
+@@ -16,6 +16,23 @@
+ 
+ ---
+ 
++## 1.5 工具体系（1.2.0）
++
++工具 = `Tool` 对象，集合 = `Registry`：
++
++```python
++from cici.tools import Registry, Tool, builtin_tools, make_registry
++
++reg = make_registry(Path("challenge"), approval=lambda tool, args: ask_user(tool, args))
++reg.register(Tool("nmap", "扫端口", {"type": "object", "properties": {}},
++                  run=lambda a: shell.run_command("nmap ...", workspace=ws)))
++reg.enable("write_file", False)
++specs, dispatch = reg.specs(), reg.dispatch
++```
++
++三条契约：`dispatch` 永远返回字符串、永远不抛；`specs()` 只列启用中的；`requires_approval`
++只是标记，审批回调由上层注入（没有回调 = 放行）。`build()` 是它的薄包装，行为不变。
++
+ ## 2. 工具集
+ 
+ | 工具 | 用途 | 关键参数 |

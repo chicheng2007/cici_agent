@@ -1,0 +1,89 @@
+/* 小输入框（从 app.css 拆出，行 1213-1289） */
+
+/* ---------- 小输入框 ---------- */
+
+dialog.prompt-dlg {
+  width: min(380px, 90vw);
+  padding: 0;
+  border: 1px solid var(--cici-border);
+  border-radius: var(--cici-radius-md);
+  background: var(--cici-bg);
+  color: var(--cici-text);
+  box-shadow: 0 20px 48px rgba(0, 0, 0, 0.25);
+}
+
+dialog.prompt-dlg::backdrop { background: rgba(10, 12, 16, 0.4); }
+
+.prompt-head {
+  padding: var(--cici-gap-3) var(--cici-gap-4) 0;
+}
+.prompt-head h2 { margin: 0; font-size: var(--cici-fs-base); font-weight: 600; }
+
+.prompt-body {
+  padding: var(--cici-gap-3) var(--cici-gap-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--cici-gap-2);
+}
+
+.prompt-body .set-label {
+  font-size: var(--cici-fs-xs);
+  color: var(--cici-text-faint);
+}
+
+.prompt-body input {
+  height: 32px;
+  padding: 0 var(--cici-gap-3);
+  background: var(--cici-surface);
+  border: 1px solid var(--cici-border);
+  border-radius: var(--cici-radius-sm);
+  color: inherit;
+  font: inherit;
+}
+
+.prompt-body input:focus {
+  outline: none;
+  border-color: var(--cici-accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--cici-accent) 18%, transparent);
+}
+
+.prompt-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--cici-gap-2);
+  padding: var(--cici-gap-3) var(--cici-gap-4);
+  border-top: 1px solid var(--cici-border);
+}
+
+.prompt-foot button { min-width: 68px; height: 30px; }
+.prompt-foot button.primary {
+  background: var(--cici-accent);
+  border-color: var(--cici-accent);
+  color: var(--cici-bg);
+}
+
+/* 分组头作为放置目标时高亮 */
+.group-head.drop-target {
+  color: var(--cici-accent);
+  background: color-mix(in srgb, var(--cici-accent) 14%, transparent);
+  border-radius: var(--cici-radius-sm);
+  outline: 1px dashed var(--cici-accent);
+  outline-offset: -1px;
+}
+
+/* 技能编辑框 */
+.skill-editor { width: min(560px, 92vw); }
+.skill-field { display: flex; flex-direction: column; gap: 4px; margin-bottom: var(--cici-gap-2); }
+.skill-field .set-label { font-size: var(--cici-fs-xs); color: var(--cici-text-dim); }
+.skill-field input, .skill-field textarea {
+  width: 100%;
+  font-family: var(--cici-font);
+}
+.skill-field textarea {
+  font-family: var(--cici-mono);
+  font-size: var(--cici-fs-sm);
+  line-height: 1.6;
+  resize: vertical;
+  min-height: 160px;
+}
+.skill-edit { margin-left: auto; }

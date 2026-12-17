@@ -1,0 +1,69 @@
+/* 会话三点按钮 + 菜单（从 app.css 拆出，行 500-567） */
+
+/* ---------- 会话的三个点 + 菜单 ---------- */
+
+.session { position: relative; }
+
+.session-more {
+  margin-left: auto;
+  padding: 0 2px;
+  border: none;
+  background: transparent;
+  color: var(--cici-text-faint);
+  opacity: 0.2;                 /* 平时几乎不显，hover 变实 */
+  transition: opacity 120ms;
+}
+
+.session:hover .session-more { opacity: 1; }
+.session-more:hover { color: var(--cici-text); background: transparent; }
+
+.session-menu {
+  position: fixed;
+  z-index: 50;
+  min-width: 180px;
+  padding: var(--cici-gap-1);
+  background: var(--cici-bg);
+  border: 1px solid var(--cici-border-strong);
+  border-radius: var(--cici-radius-sm);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+  display: flex;
+  flex-direction: column;
+}
+
+.menu-item {
+  padding: var(--cici-gap-2) var(--cici-gap-3);
+  text-align: left;
+  border: none;
+  background: transparent;
+  border-radius: var(--cici-radius-xs);
+  font-size: var(--cici-fs-sm);
+}
+
+.menu-item:hover { background: var(--cici-surface-hover); }
+.menu-item.danger { color: var(--cici-err); }
+
+/* 思考过程块 */
+.think {
+  margin-left: var(--cici-gap-2);
+  border-left: 2px solid var(--cici-border-strong);
+  padding-left: var(--cici-gap-2);
+}
+
+.think-summary {
+  font-size: var(--cici-fs-xs);
+  color: var(--cici-text-faint);
+  cursor: pointer;
+  user-select: none;
+}
+
+.think-body {
+  margin: var(--cici-gap-1) 0 0;
+  padding: var(--cici-gap-2);
+  background: var(--cici-surface);
+  border-radius: var(--cici-radius-sm);
+  font-size: var(--cici-fs-xs);
+  color: var(--cici-text-dim);
+  white-space: pre-wrap;
+  max-height: 260px;
+  overflow: auto;
+}

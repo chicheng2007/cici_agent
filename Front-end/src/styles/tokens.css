@@ -1,0 +1,123 @@
+/*
+ * 设计系统。颜色/间距/圆角/字体只在这里定义，组件一律引用 --cici-*。
+ *
+ * 参考两家的克制：
+ *   - Claude：暖白纸感（#faf9f7）、陶土橙强调、衬线标题、大量留白
+ *   - Apple：字号层级、胶囊按钮、柔和阴影而非硬边框、system-ui
+ */
+
+:root {
+  color-scheme: light dark;
+
+  /* 表面：暖白 + 近黑，不用纯白/纯黑 */
+  --cici-bg: light-dark(#faf9f7, #17181a);
+  --cici-bg-inset: light-dark(#f3f1ed, #1e1f22);
+  --cici-surface: light-dark(#ffffff, #202124);
+  --cici-surface-hover: light-dark(#f0eeea, #292a2e);
+  --cici-surface-active: light-dark(#e9e6e1, #303136);
+  --cici-border: light-dark(#e7e3dd, #303237);
+  --cici-border-strong: light-dark(#d6d1c9, #414349);
+
+  /* 文字：苹果的灰阶 */
+  --cici-text: light-dark(#1d1d1f, #ececee);
+  --cici-text-dim: light-dark(#57575c, #a6a7ac);
+  --cici-text-faint: light-dark(#8b8b90, #77787d);
+
+  /* 语义色：强调用 Claude 的陶土橙 */
+  --cici-ok: light-dark(#2f855a, #4ade80);
+  --cici-warn: light-dark(#a35a00, #fbbf24);
+  --cici-err: light-dark(#c0392b, #ff6b6b);
+  --cici-accent: light-dark(#c96442, #e08b6b);
+  --cici-accent-soft: color-mix(in srgb, var(--cici-accent) 13%, transparent);
+  --cici-accent-text: #ffffff;
+
+  /* 圆角：按角色定档 */
+  --cici-radius-xs: 6px;
+  --cici-radius-sm: 9px;
+  --cici-radius-md: 12px;
+  --cici-radius-lg: 16px;
+  --cici-radius-pill: 999px;
+
+  /* 阴影：苹果式「淡而软」，不靠边框分层 */
+  --cici-shadow-sm: 0 1px 2px rgb(0 0 0 / 5%), 0 1px 1px rgb(0 0 0 / 3%);
+  --cici-shadow-md: 0 6px 24px rgb(0 0 0 / 7%);
+  --cici-shadow-lg: 0 18px 50px rgb(0 0 0 / 12%);
+
+  /* 间距 */
+  --cici-gap-1: 4px;
+  --cici-gap-2: 8px;
+  --cici-gap-3: 12px;
+  --cici-gap-4: 16px;
+  --cici-gap-6: 24px;
+  --cici-gap-8: 32px;
+
+  /* 字体：标题用衬线（Claude 的杂志感），正文 system-ui（苹果） */
+  --cici-font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI",
+    "Noto Sans SC", system-ui, sans-serif;
+  --cici-font-serif: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia,
+    "Noto Serif SC", "Songti SC", serif;
+  --cici-mono: ui-monospace, "SF Mono", "Cascadia Code", Consolas, monospace;
+
+  --cici-fs-xs: 11px;
+  --cici-fs-sm: 12.5px;
+  --cici-fs-base: 13.5px;
+  --cici-fs-lg: 16px;
+  --cici-fs-xl: 24px;
+  --cici-lh-tight: 1.3;
+  --cici-lh-base: 1.6;
+
+  --cici-row-h: 32px;
+  --cici-row-h-summary: 20px;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  height: 100%;
+  background: var(--cici-bg);
+  color: var(--cici-text);
+  font-family: var(--cici-font);
+  font-size: var(--cici-fs-base);
+  line-height: var(--cici-lh-base);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+#app { height: 100%; display: flex; flex-direction: column; }
+
+button {
+  font: inherit;
+  color: inherit;
+  background: var(--cici-surface);
+  border: 1px solid var(--cici-border);
+  border-radius: var(--cici-radius-sm);
+  padding: var(--cici-gap-1) var(--cici-gap-3);
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease, color 140ms ease,
+    transform 90ms ease;
+}
+button:hover { background: var(--cici-surface-hover); }
+button:active { transform: scale(0.98); }
+button:focus-visible { outline: 2px solid var(--cici-accent); outline-offset: 2px; }
+
+select, input, textarea {
+  font: inherit;
+  color: inherit;
+  background: var(--cici-surface);
+  border: 1px solid var(--cici-border);
+  border-radius: var(--cici-radius-sm);
+  padding: var(--cici-gap-1) var(--cici-gap-2);
+}
+input:focus, textarea:focus { outline: none; border-color: var(--cici-accent); }
+
+::selection { background: var(--cici-accent-soft); }
+
+/* 滚动条：细、无轨道（苹果） */
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--cici-text-faint) 35%, transparent);
+  border-radius: var(--cici-radius-pill);
+}
+::-webkit-scrollbar-thumb:hover { background: color-mix(in srgb, var(--cici-text-faint) 55%, transparent); }
+::-webkit-scrollbar-track { background: transparent; }

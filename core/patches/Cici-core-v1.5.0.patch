@@ -1,0 +1,970 @@
+diff -ruN '--exclude=__pycache__' Cici-core-v1.4.0/CHANGELOG.md Cici-core-v1.5.0/CHANGELOG.md
+--- Cici-core-v1.4.0/CHANGELOG.md	2026-12-09 22:16:33.522130000 +0800
++++ Cici-core-v1.5.0/CHANGELOG.md	2026-12-09 22:16:28.000000000 +0800
+@@ -2,6 +2,47 @@
+ 
+ 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本约定见 `VERSIONING.md`。
+ 
++## [1.5.0] - 2026-12-09
++
++存储接口化 + SQLite 实现（`Cici内核v1.5.0审核.md`）：`SessionStore` 协议 + 两种实现，
++runtime 通过注入使用（不 import storage 包）。258 用例全绿。
++
++### 新增
++
++- **`cici/storage/store.py`**：`SessionStore` 协议（六个方法）——
++  `recorder` / `rows(since_seq)` / `messages` / `meta` / `set_meta` / `sessions` / `close`。
++- **`cici/storage/jsonl.py`（`JsonlStore`）**：现有行为的封装（一个会话一个 `.jsonl` + `.meta.json`），
++  仍是默认实现。
++- **`cici/storage/sqlite.py`（`SqliteStore`）+ `sqlite_recorder.py`**：一张 `events` 表
++  （`(session_id, seq)` 主键）+ 一张 `sessions` 表；消息重建复用 `journal._rebuild`
++  （checkpoint 起算 + 其后增量），写入器实现内核的 `Recorder` 契约。
++- **`Task.history`**：外部直接把历史交给内核（`task.history=[...]`），内核不再必须从文件读——
++  SQLite 之类的存储才能用；`resume_from` 保留。
++- **`Runtime(store=...)`**：默认 `JsonlStore(root)`；传 `SqliteStore("runs.db")` 即换存储。
++  `Session` 全部读写走 store（`recorder` / `messages` / `rows` / `meta` / `set_meta`）。
++
++### 模块化
++
++storage 拆成 4 个实现文件 + 1 个协议 + 原有 journal/record，每块一句话：
++
++| 文件 | 职责 |
++|---|---|
++| `store.py` | `SessionStore` 协议（唯一规格） |
++| `jsonl.py` | JSONL 实现（默认） |
++| `sqlite.py` | SQLite 门面（连接 / 表 / 读写） |
++| `sqlite_recorder.py` | SQLite 写入器（内核 `Recorder` 契约） |
++| `journal.py` / `record.py` | 原有的读取重建 / JSONL 写入器 |
++
++依赖仍是包内单向：`jsonl → journal + record`、`sqlite → journal + sqlite_recorder`；
++`storage` 仍然不依赖任何其它 cici 包（`tests/test_layers.py` 断言）。
++
++### 测试
++
++248 → 258（`tests/test_storage.py` 10 条）：同一套契约跑两种实现（recorder/rows/messages/
++checkpoint 重建/增量 rows/meta/sessions 排序/未知会话），外加 Runtime 用两种 store
++跑完整两轮对话、重开 Runtime 恢复。
++
++
+ ## [1.4.0] - 2026-12-09
+ 
+ 会话元数据 + 事件回放，`runtime` 内部按职责拆开（`Cici内核v1.4.0审核.md`）。248 用例全绿。
+diff -ruN '--exclude=__pycache__' Cici-core-v1.4.0/cici/engine/__init__.py Cici-core-v1.5.0/cici/engine/__init__.py
+--- Cici-core-v1.4.0/cici/engine/__init__.py	2026-12-09 22:16:33.252290500 +0800
++++ Cici-core-v1.5.0/cici/engine/__init__.py	2026-12-09 22:16:29.000000000 +0800
+@@ -6,7 +6,10 @@
+ from __future__ import annotations
+ 
+ from ..storage.journal import load_messages, load_state, read_events
++from ..storage.jsonl import JsonlStore
+ from ..storage.record import Recorder
++from ..storage.sqlite import SqliteStore
++from ..storage.store import SessionStore
+ from .compress import Compressor
+ from .invariants import check_rewrite, heal_orphan_tool_calls, units_of, verify_pairing
+ from .kernel import Kernel
+@@ -17,5 +20,6 @@
+     "Kernel", "Budget", "Task", "Result", "Compressor", "estimate_step_cost",
+     "LLM", "LLMError",
+     "Recorder", "load_messages", "load_state", "read_events",
++    "SessionStore", "JsonlStore", "SqliteStore",
+     "check_rewrite", "heal_orphan_tool_calls", "units_of", "verify_pairing",
+ ]
+diff -ruN '--exclude=__pycache__' Cici-core-v1.4.0/cici/engine/kernel.py Cici-core-v1.5.0/cici/engine/kernel.py
+--- Cici-core-v1.4.0/cici/engine/kernel.py	2026-12-09 22:16:33.236383200 +0800
++++ Cici-core-v1.5.0/cici/engine/kernel.py	2026-12-09 22:16:29.000000000 +0800
+@@ -423,6 +423,14 @@
+ 
+     # ---------- 内部
+     def _initial_messages(self, task: Task) -> list[dict]:
++        if task.history:
++            # 存储层已经把历史读出来了（SQLite 等）：直接用，不碰文件
++            msgs = [dict(m) for m in task.history]
++            if msgs and msgs[0].get("role") != "system":
++                msgs.insert(0, {"role": "system", "content": self.system})
++            if not msgs:
++                msgs = [{"role": "system", "content": self.system}]
++            return msgs
+         if task.resume_from:
+             state = load_state(task.resume_from)
+             self._resume_run_tail = state.get("run_tail")
+diff -ruN '--exclude=__pycache__' Cici-core-v1.4.0/cici/engine/models.py Cici-core-v1.5.0/cici/engine/models.py
+--- Cici-core-v1.4.0/cici/engine/models.py	2026-12-09 22:16:33.238243700 +0800
++++ Cici-core-v1.5.0/cici/engine/models.py	2026-12-09 22:16:29.000000000 +0800
+@@ -52,6 +52,9 @@
+     success: Callable[[list[dict]], bool] | None = None
+     budget: Budget = field(default_factory=Budget)
+     resume_from: Path | None = None
++    # 外部直接给一份历史（存储层在 SQLite 之类的实现里读不出来时用）。
++    # 与 resume_from 二选一；给了 history 就不读文件。
++    history: list[dict] | None = None
+     # 续跑时判据要不要连旧历史一起看。默认关（行为与 0.5.7 一致）；
+     # 打开后 success 会看到 system / 首条 user，因此 system prompt 里不能写 flag 字样。
+     judge_history: bool = False
+diff -ruN '--exclude=__pycache__' Cici-core-v1.4.0/cici/__init__.py Cici-core-v1.5.0/cici/__init__.py
+--- Cici-core-v1.4.0/cici/__init__.py	2026-12-09 22:16:33.363490800 +0800
++++ Cici-core-v1.5.0/cici/__init__.py	2026-12-09 22:16:29.000000000 +0800
+@@ -48,4 +48,4 @@
+     "tool_calls_of", "extract_usage", "USAGE_FIELD_HINTS",
+     "heal_orphan_tool_calls", "verify_pairing", "units_of", "check_rewrite",
+ ]
+-__version__ = "1.4.0"
++__version__ = "1.5.0"
+diff -ruN '--exclude=__pycache__' Cici-core-v1.4.0/cici/runtime/meta.py Cici-core-v1.5.0/cici/runtime/meta.py
+--- Cici-core-v1.4.0/cici/runtime/meta.py	2026-12-09 22:16:33.347504600 +0800
++++ Cici-core-v1.5.0/cici/runtime/meta.py	2026-12-09 22:16:29.000000000 +0800
+@@ -1,62 +1,34 @@
+-"""会话元数据：`<id>.meta.json`。
++"""会话元数据的纯逻辑：标题截断、轮数统计、时间戳刷新。
+ 
+-只存「列表页需要」的东西：标题、轮数、时间、最后一条消息。真正的历史在 JSONL 里。
+-读不到 / 坏掉都返回默认值——元数据坏了不能让会话打不开。
++真正的存取在存储层（`store.meta` / `store.set_meta`）——JSONL 写 `.meta.json`，SQLite 写表。
+ """
+ from __future__ import annotations
+ 
+-import json
+ import time
+-from pathlib import Path
+-
+-from ..engine import load_state
+ 
+ #: 标题最长多少字
+ TITLE_LIMIT = 40
+ 
+ 
+-def read(meta_path: str | Path) -> dict:
+-    p = Path(meta_path)
+-    if not p.exists():
+-        return {}
+-    try:
+-        data = json.loads(p.read_text(encoding="utf-8"))
+-    except Exception:
+-        return {}
+-    return data if isinstance(data, dict) else {}
+-
+-
+-def write(meta_path: str | Path, meta: dict) -> None:
+-    p = Path(meta_path)
+-    try:
+-        p.parent.mkdir(parents=True, exist_ok=True)
+-        p.write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+-    except OSError:
+-        pass                                # 元数据写不进去不影响对话
+-
+-
+ def title_of(text: str) -> str:
+     return (text or "").strip()[:TITLE_LIMIT]
+ 
+ 
+-def count_rounds(meta_path: str | Path, history_path: str | Path) -> int:
+-    """优先读 meta；没有就从历史里数 user 消息（首条是 instruction）。"""
+-    rounds = read(meta_path).get("rounds")
++def count_rounds(meta: dict, messages: list[dict]) -> int:
++    """优先用存下来的轮数；没有就从历史数 user 消息（首条是 instruction）。"""
++    rounds = (meta or {}).get("rounds")
+     if isinstance(rounds, int):
+         return max(0, rounds)
+-    try:
+-        users = sum(1 for m in load_state(history_path)["messages"] if m.get("role") == "user")
+-    except Exception:
+-        users = 0
++    users = sum(1 for m in messages if m.get("role") == "user")
+     return max(0, users - 1)
+ 
+ 
+ def touch(meta: dict, **patch) -> dict:
+     """合并补丁并刷新 `updated_at`。"""
+-    meta = dict(meta)
+-    meta.update(patch)
+-    meta["updated_at"] = time.time()
+-    return meta
++    out = dict(meta)
++    out.update(patch)
++    out["updated_at"] = time.time()
++    return out
+ 
+ 
+-__all__ = ["TITLE_LIMIT", "read", "write", "title_of", "count_rounds", "touch"]
++__all__ = ["TITLE_LIMIT", "title_of", "count_rounds", "touch"]
+diff -ruN '--exclude=__pycache__' Cici-core-v1.4.0/cici/runtime/replay.py Cici-core-v1.5.0/cici/runtime/replay.py
+--- Cici-core-v1.4.0/cici/runtime/replay.py	2026-12-09 22:16:33.347504600 +0800
++++ Cici-core-v1.5.0/cici/runtime/replay.py	2026-12-09 22:16:29.000000000 +0800
+@@ -1,4 +1,4 @@
+-"""把 JSONL 记录行映射成前端帧（断线重连用）。
++"""把记录行映射成前端帧（断线重连用）。
+ 
+ 与**实时帧**的区别：实时帧是内核事件（`assistant` / `tool_start` / `budget` / ...），
+ 回放帧是记录行（`message` / `compacted` / `retry` / ...），`done` 行转成 `result`。
+@@ -6,17 +6,15 @@
+ """
+ from __future__ import annotations
+ 
+-from pathlib import Path
+-from typing import Iterator
+-
+-from ..engine import read_events
++from typing import Iterable, Iterator
+ 
+ #: 只用于重建历史、不该出现在前端帧里的记录行
+ SKIP_KINDS = {"checkpoint"}
+ 
+ 
+-def frames(path: str | Path, since_seq: int = 0) -> Iterator[dict]:
+-    for row in read_events(path):
++def frames_from_rows(rows: Iterable[dict], since_seq: int = 0) -> Iterator[dict]:
++    """`rows` 是存储层的记录行（`{"seq","kind","step","data"}`）。"""
++    for row in rows:
+         seq = int(row.get("seq") or 0)
+         if seq <= since_seq:
+             continue
+@@ -34,4 +32,4 @@
+         yield frame
+ 
+ 
+-__all__ = ["frames", "SKIP_KINDS"]
++__all__ = ["frames_from_rows", "SKIP_KINDS"]
+diff -ruN '--exclude=__pycache__' Cici-core-v1.4.0/cici/runtime/runtime.py Cici-core-v1.5.0/cici/runtime/runtime.py
+--- Cici-core-v1.4.0/cici/runtime/runtime.py	2026-12-09 22:16:33.347504600 +0800
++++ Cici-core-v1.5.0/cici/runtime/runtime.py	2026-12-09 22:16:29.000000000 +0800
+@@ -13,12 +13,11 @@
+ """
+ from __future__ import annotations
+ 
+-import json
+ import uuid
+ from pathlib import Path
+ from typing import Callable
+ 
+-from ..engine import Budget
++from ..engine import Budget, JsonlStore
+ from ..tools import Tool
+ from .session import Session
+ 
+@@ -29,6 +28,7 @@
+         llm,
+         root: str | Path = "runs",
+         *,
++        store=None,
+         workspace: str | Path = ".",
+         system: str | None = None,
+         budget: Budget | None = None,
+@@ -41,6 +41,8 @@
+         self.llm = llm
+         self.root = Path(root)
+         self.root.mkdir(parents=True, exist_ok=True)
++        # 存储：默认 JSONL；想换 SQLite 就 Runtime(..., store=SqliteStore("runs.db"))
++        self.store = store if store is not None else JsonlStore(self.root)
+         self.workspace = Path(workspace)
+         self.system = system
+         self.budget = budget or Budget()
+@@ -59,11 +61,10 @@
+         sid = session_id or uuid.uuid4().hex[:12]
+         if sid in self._sessions:
+             raise ValueError(f"会话已存在：{sid}")
+-        path = self.root / f"{sid}.jsonl"
+-        if path.exists():
+-            raise ValueError(f"已有同名记录：{path}（用 get() 打开）")
++        if any(s["id"] == sid for s in self.store.sessions()):
++            raise ValueError(f"已有同名会话：{sid}（用 get() 打开）")
+         session = Session(
+-            sid, self.llm, path,
++            sid, self.llm, self.store,
+             workspace=self.workspace,
+             system=system if system is not None else self.system,
+             budget=budget or self.budget,
+@@ -80,11 +81,10 @@
+         """打开已有会话（内存里没有就从磁盘恢复历史）。"""
+         if session_id in self._sessions:
+             return self._sessions[session_id]
+-        path = self.root / f"{session_id}.jsonl"
+-        if not path.exists():
++        if not any(s["id"] == session_id for s in self.store.sessions()):
+             raise KeyError(f"没有这个会话：{session_id}")
+         session = Session(
+-            session_id, self.llm, path,
++            session_id, self.llm, self.store,
+             workspace=self.workspace,
+             system=self.system,
+             budget=self.budget,
+@@ -98,32 +98,22 @@
+         return session
+ 
+     def list(self) -> list[str]:
+-        return sorted(p.stem for p in self.root.glob("*.jsonl"))
++        return [s["id"] for s in self.store.sessions()]
+ 
+     def info(self) -> list[dict]:
+-        """会话列表（带元数据），最近更新的在前。
+-
+-        读 `<id>.meta.json`；没有 meta（老会话）就给默认值；meta 坏了也照样列出来。
+-        """
+-        out: list[dict] = []
+-        for path in self.root.glob("*.jsonl"):
+-            sid = path.stem
+-            item = {"id": sid, "title": "", "rounds": 0, "status": "idle", "updated_at": 0.0}
+-            meta_path = path.with_suffix(".meta.json")
+-            if meta_path.exists():
+-                try:
+-                    data = json.loads(meta_path.read_text(encoding="utf-8"))
+-                    if isinstance(data, dict):
+-                        for key in ("title", "rounds", "updated_at", "last_message"):
+-                            if key in data:
+-                                item[key] = data[key]
+-                except Exception:
+-                    pass
+-            session = self._sessions.get(sid)
++        """会话列表（带元数据），最近更新的在前。"""
++        out = []
++        for item in self.store.sessions():
++            entry = {"id": item["id"], "title": item.get("title", ""),
++                     "rounds": item.get("rounds", 0),
++                     "updated_at": item.get("updated_at", 0.0),
++                     "last_message": item.get("last_message", ""),
++                     "status": item.get("status", "idle")}
++            session = self._sessions.get(item["id"])
+             if session is not None:
+-                item["status"] = "running" if session.running else "idle"
+-                item["rounds"] = session.meta["rounds"]
+-            out.append(item)
++                entry["status"] = "running" if session.running else "idle"
++                entry["rounds"] = session.meta["rounds"]
++            out.append(entry)
+         out.sort(key=lambda x: x.get("updated_at") or 0, reverse=True)
+         return out
+ 
+@@ -132,13 +122,14 @@
+             for s in list(self._sessions.values()):
+                 s.close()
+             self._sessions.clear()
++            self.store.close()
+             return
+         session = self._sessions.pop(session_id, None)
+         if session is not None:
+             session.close()
+ 
+     def __contains__(self, session_id: object) -> bool:
+-        return (self.root / f"{session_id}.jsonl").exists()
++        return any(s["id"] == session_id for s in self.store.sessions())
+ 
+     def __repr__(self) -> str:
+         return f"<Runtime root={self.root} sessions={len(self._sessions)}>"
+diff -ruN '--exclude=__pycache__' Cici-core-v1.4.0/cici/runtime/session.py Cici-core-v1.5.0/cici/runtime/session.py
+--- Cici-core-v1.4.0/cici/runtime/session.py	2026-12-09 22:16:33.333362000 +0800
++++ Cici-core-v1.5.0/cici/runtime/session.py	2026-12-09 22:16:29.000000000 +0800
+@@ -1,4 +1,4 @@
+-"""会话：一个 JSONL + 一个元数据文件 + 一个 Kernel + 一条事件队列。
++"""会话：一个存储条目 + 一个 Kernel + 一条事件队列。
+ 
+ 前端只跟 `Session` 打交道：
+ 
+@@ -11,7 +11,8 @@
+     s.send("再看看 .env")             # 多轮：追加 user 消息再续跑
+     s.cancel() / s.approve(call_id, True) / s.history() / s.meta
+ 
+-拆开的四块：`meta.py`（元数据）、`replay.py`（记录→帧）、`approval.py`（审批通道）、
++存储通过 `store` 注入（`JsonlStore` / `SqliteStore`，鸭子类型，runtime 不 import storage 包）。
++拆开的四块：`meta.py`（元数据纯逻辑）、`replay.py`（记录→帧）、`approval.py`（审批通道）、
+ 本文件（会话生命周期 + 内核装配）。
+ """
+ from __future__ import annotations
+@@ -22,7 +23,7 @@
+ from pathlib import Path
+ from typing import Any, Callable, Iterator
+ 
+-from ..engine import Kernel, Recorder, load_state
++from ..engine import Kernel
+ from ..engine.models import Budget, Task
+ from ..tools import Registry, Tool, builtin_tools
+ from . import meta as meta_mod
+@@ -31,13 +32,11 @@
+ 
+ 
+ class Session:
+-    """一个会话 = 一个 JSONL + 一个 `.meta.json` + 一个内核 + 一条事件队列。"""
+-
+     def __init__(
+         self,
+         session_id: str,
+         llm,
+-        path: str | Path,
++        store,
+         *,
+         workspace: str | Path = ".",
+         system: str | None = None,
+@@ -50,14 +49,12 @@
+     ) -> None:
+         self.id = session_id
+         self.llm = llm
+-        self.path = Path(path)
+-        self.path.parent.mkdir(parents=True, exist_ok=True)
+-        self.meta_path = self.path.with_suffix(".meta.json")
++        self.store = store
+         self.workspace = Path(workspace)
+         self.budget = budget or Budget()
+         self.judge_history = judge_history
+         self._created = time.time()
+-        self._rounds = meta_mod.count_rounds(self.meta_path, self.path)
++        self._rounds = meta_mod.count_rounds(store.meta(session_id), store.messages(session_id))
+ 
+         self.registry = Registry(builtin_tools(self.workspace), approval=self._ask_approval)
+         for tool in extra_tools or []:
+@@ -73,7 +70,7 @@
+             dispatch=self.registry.dispatch,
+             tools=self.registry.specs(),
+             system=system,
+-            recorder=Recorder(self.path, model=getattr(llm, "model", None)),
++            recorder=store.recorder(session_id, model=getattr(llm, "model", None)),
+             on_event=self._on_event,
+             keep_last_units=keep_last_units,
+         )
+@@ -90,7 +87,7 @@
+             "last_message": "",
+             "status": "running" if self.running else "idle",
+         }
+-        stored = meta_mod.read(self.meta_path)
++        stored = self.store.meta(self.id)
+         base.update({k: stored[k] for k in stored if k in base})
+         base["id"] = self.id
+         base["rounds"] = self._rounds
+@@ -98,7 +95,7 @@
+         return base
+ 
+     def _save_meta(self, **patch: Any) -> None:
+-        meta_mod.write(self.meta_path, meta_mod.touch(self.meta, rounds=self._rounds, **patch))
++        self.store.set_meta(self.id, meta_mod.touch(self.meta, rounds=self._rounds, **patch))
+ 
+     # ---------- 前端接口
+     @property
+@@ -115,10 +112,10 @@
+             task = Task(instruction=text, workspace=self.workspace, budget=self.budget,
+                         judge_history=self.judge_history)
+         else:
+-            # 多轮：把新消息写进历史，再让内核从历史续跑（instruction 为空 → 跳过题面校验）
+-            with Recorder(self.path) as rec:
+-                rec.append("message", 0, {"role": "user", "content": text})
++            # 多轮：把新消息写进记录，再让内核从历史续跑（instruction 为空 → 跳过题面校验）
++            self.kernel.recorder.append("message", 0, {"role": "user", "content": text})
+             task = Task(instruction="", workspace=self.workspace, budget=self.budget,
++                        history=self.store.messages(self.id),
+                         judge_history=self.judge_history)
+         self._rounds += 1
+         self._save_meta(title=self.meta["title"] or meta_mod.title_of(text),
+@@ -135,7 +132,7 @@
+           没有运行中的轮次时，回放完直接返回，不会挂在队列上。
+         """
+         if since_seq is not None:
+-            yield from replay.frames(self.path, since_seq)
++            yield from replay.frames_from_rows(self.store.rows(self.id, since_seq), since_seq)
+             if not self.running:
+                 return
+         while True:
+@@ -153,9 +150,9 @@
+         self._approvals.decide(call_id, allowed)
+ 
+     def history(self) -> list[dict]:
+-        """从 JSONL 重建的消息历史（磁盘即真相）。"""
++        """从存储重建的消息历史。"""
+         try:
+-            return load_state(self.path)["messages"]
++            return self.store.messages(self.id)
+         except Exception:
+             return []
+ 
+@@ -176,10 +173,7 @@
+     # ---------- 内部
+     def _loop(self, task: Task) -> None:
+         try:
+-            if task.instruction:
+-                result = self.kernel.run(task)
+-            else:
+-                result = self.kernel.resume(self.path, task=task)
++            result = self.kernel.run(task)
+             self._emit_frame({"type": "result", "reason": result.reason,
+                               "answer": result.answer, "cost": result.cost,
+                               "steps": result.steps, "usage": dict(result.usage),
+diff -ruN '--exclude=__pycache__' Cici-core-v1.4.0/cici/storage/jsonl.py Cici-core-v1.5.0/cici/storage/jsonl.py
+--- Cici-core-v1.4.0/cici/storage/jsonl.py	1970-01-01 08:00:00.000000000 +0800
++++ Cici-core-v1.5.0/cici/storage/jsonl.py	2026-12-09 22:16:28.000000000 +0800
+@@ -0,0 +1,74 @@
++"""JSONL 存储：一个会话一个 `.jsonl`，一个 `.meta.json`。
++
++现有行为（也是默认实现）：内核的 `Recorder` 直接写文件，读回用 `journal` 的重建逻辑。
++"""
++from __future__ import annotations
++
++import json
++from pathlib import Path
++
++from .journal import load_state, read_events
++from .record import Recorder
++
++
++class JsonlStore:
++    def __init__(self, root: str | Path) -> None:
++        self.root = Path(root)
++        self.root.mkdir(parents=True, exist_ok=True)
++
++    # ---------- 路径
++    def _jsonl(self, session_id: str) -> Path:
++        return self.root / f"{session_id}.jsonl"
++
++    def _meta(self, session_id: str) -> Path:
++        return self.root / f"{session_id}.meta.json"
++
++    # ---------- SessionStore
++    def recorder(self, session_id: str, model: str | None = None):
++        return Recorder(self._jsonl(session_id), model=model)
++
++    def rows(self, session_id: str, since_seq: int = 0) -> list[dict]:
++        return [r for r in read_events(self._jsonl(session_id))
++                if int(r.get("seq") or 0) > since_seq]
++
++    def messages(self, session_id: str) -> list[dict]:
++        try:
++            return load_state(self._jsonl(session_id))["messages"]
++        except Exception:
++            return []
++
++    def meta(self, session_id: str) -> dict:
++        try:
++            data = json.loads(self._meta(session_id).read_text(encoding="utf-8"))
++            return data if isinstance(data, dict) else {}
++        except Exception:
++            return {}
++
++    def set_meta(self, session_id: str, meta: dict) -> None:
++        try:
++            self._meta(session_id).write_text(json.dumps(meta, ensure_ascii=False),
++                                              encoding="utf-8")
++        except OSError:
++            pass
++
++    def sessions(self) -> list[dict]:
++        out: list[dict] = []
++        # 会话存在的标志：有 jsonl 或 有 meta（先 set_meta 再写事件也算）
++        ids = {p.stem for p in self.root.glob("*.jsonl")}
++        ids |= {p.name[: -len(".meta.json")] for p in self.root.glob("*.meta.json")}
++        for sid in ids:
++            m = self.meta(sid)
++            out.append({"id": sid,
++                        "title": m.get("title", ""),
++                        "rounds": m.get("rounds", 0),
++                        "last_message": m.get("last_message", ""),
++                        "updated_at": m.get("updated_at", 0.0),
++                        "status": m.get("status", "idle")})
++        out.sort(key=lambda x: x.get("updated_at") or 0, reverse=True)
++        return out
++
++    def close(self) -> None:
++        pass
++
++
++__all__ = ["JsonlStore"]
+diff -ruN '--exclude=__pycache__' Cici-core-v1.4.0/cici/storage/sqlite.py Cici-core-v1.5.0/cici/storage/sqlite.py
+--- Cici-core-v1.4.0/cici/storage/sqlite.py	1970-01-01 08:00:00.000000000 +0800
++++ Cici-core-v1.5.0/cici/storage/sqlite.py	2026-12-09 22:16:28.000000000 +0800
+@@ -0,0 +1,139 @@
++"""SQLite 存储：一张 `events` 表 + 一张 `sessions` 表。
++
++同一条 `SessionStore` 契约的第二个实现，用来支撑「几百个会话要查询 / 分页 / 按时间排序」。
++写入器在 `sqlite_recorder.py`；消息重建复用 `journal._rebuild`（checkpoint 起算 + 其后增量）。
++"""
++from __future__ import annotations
++
++import json
++import sqlite3
++import threading
++import time
++from pathlib import Path
++
++from .journal import _rebuild
++from .sqlite_recorder import SqliteRecorder
++
++_SCHEMA = """
++CREATE TABLE IF NOT EXISTS events (
++    session_id TEXT NOT NULL,
++    seq        INTEGER NOT NULL,
++    epoch      INTEGER NOT NULL DEFAULT 0,
++    kind       TEXT NOT NULL,
++    step       INTEGER NOT NULL DEFAULT 0,
++    t          REAL NOT NULL DEFAULT 0,
++    data       TEXT NOT NULL,
++    PRIMARY KEY (session_id, seq)
++);
++CREATE TABLE IF NOT EXISTS sessions (
++    id           TEXT PRIMARY KEY,
++    title        TEXT NOT NULL DEFAULT '',
++    created_at   REAL NOT NULL DEFAULT 0,
++    updated_at   REAL NOT NULL DEFAULT 0,
++    rounds       INTEGER NOT NULL DEFAULT 0,
++    last_message TEXT NOT NULL DEFAULT '',
++    status       TEXT NOT NULL DEFAULT 'idle'
++);
++"""
++
++
++class SqliteStore:
++    def __init__(self, path: str | Path = "runs.db") -> None:
++        self.path = Path(path)
++        if str(self.path.parent):
++            self.path.parent.mkdir(parents=True, exist_ok=True)
++        self._conn = sqlite3.connect(str(self.path), check_same_thread=False)
++        self._lock = threading.Lock()
++        with self._lock:
++            self._conn.executescript(_SCHEMA)
++            self._conn.commit()
++
++    # ---------- 写
++    def _insert(self, session_id: str, seq: int, epoch: int, kind: str,
++                step: int, data) -> None:
++        with self._lock:
++            self._conn.execute(
++                "INSERT INTO events (session_id, seq, epoch, kind, step, t, data) "
++                "VALUES (?,?,?,?,?,?,?)",
++                (session_id, seq, epoch, kind, int(step), time.time(),
++                 json.dumps(data, ensure_ascii=False, default=str)),
++            )
++            self._conn.commit()
++
++    def recorder(self, session_id: str, model: str | None = None):
++        return SqliteRecorder(self, session_id)
++
++    # ---------- 读
++    def rows(self, session_id: str, since_seq: int = 0) -> list[dict]:
++        with self._lock:
++            cur = self._conn.execute(
++                "SELECT seq, epoch, kind, step, t, data FROM events "
++                "WHERE session_id = ? AND seq > ? ORDER BY seq",
++                (session_id, int(since_seq)),
++            )
++            out = []
++            for seq, epoch, kind, step, t, data in cur.fetchall():
++                try:
++                    payload = json.loads(data)
++                except Exception:
++                    payload = {}
++                out.append({"seq": seq, "epoch": epoch, "kind": kind,
++                            "step": step, "t": t, "data": payload})
++            return out
++
++    def messages(self, session_id: str) -> list[dict]:
++        rows = [{"seq": r["seq"], "kind": r["kind"], "data": r["data"]}
++                for r in self.rows(session_id)]
++        try:
++            return _rebuild(rows)
++        except Exception:
++            return []
++
++    def meta(self, session_id: str) -> dict:
++        with self._lock:
++            row = self._conn.execute(
++                "SELECT title, created_at, updated_at, rounds, last_message, status "
++                "FROM sessions WHERE id = ?", (session_id,),
++            ).fetchone()
++        if row is None:
++            return {}
++        title, created_at, updated_at, rounds, last_message, status = row
++        return {"id": session_id, "title": title, "created_at": created_at,
++                "updated_at": updated_at, "rounds": rounds,
++                "last_message": last_message, "status": status}
++
++    def set_meta(self, session_id: str, meta: dict) -> None:
++        with self._lock:
++            self._conn.execute(
++                "INSERT OR REPLACE INTO sessions "
++                "(id, title, created_at, updated_at, rounds, last_message, status) "
++                "VALUES (?,?,?,?,?,?,?)",
++                (session_id,
++                 str(meta.get("title") or ""),
++                 float(meta.get("created_at") or 0),
++                 float(meta.get("updated_at") or 0),
++                 int(meta.get("rounds") or 0),
++                 str(meta.get("last_message") or ""),
++                 str(meta.get("status") or "idle")),
++            )
++            self._conn.commit()
++
++    def sessions(self) -> list[dict]:
++        with self._lock:
++            cur = self._conn.execute(
++                "SELECT id, title, rounds, updated_at, status, last_message FROM sessions "
++                "ORDER BY updated_at DESC"
++            )
++            return [{"id": r[0], "title": r[1], "rounds": r[2],
++                     "updated_at": r[3], "status": r[4], "last_message": r[5]}
++                    for r in cur.fetchall()]
++
++    def close(self) -> None:
++        with self._lock:
++            try:
++                self._conn.close()
++            except Exception:
++                pass
++
++
++__all__ = ["SqliteStore"]
+diff -ruN '--exclude=__pycache__' Cici-core-v1.4.0/cici/storage/sqlite_recorder.py Cici-core-v1.5.0/cici/storage/sqlite_recorder.py
+--- Cici-core-v1.4.0/cici/storage/sqlite_recorder.py	1970-01-01 08:00:00.000000000 +0800
++++ Cici-core-v1.5.0/cici/storage/sqlite_recorder.py	2026-12-09 22:16:28.000000000 +0800
+@@ -0,0 +1,39 @@
++"""SQLite 写入器：满足内核的 `Recorder` 契约。
++
++内核只认这几个面：`append(kind, step, data)` / `checkpoint(msgs, step, run_tail=None)` /
++`seq` / `epoch` / `close()`。数据落到 `SqliteStore` 的 `events` 表。
++"""
++from __future__ import annotations
++
++
++class SqliteRecorder:
++    def __init__(self, store, session_id: str) -> None:
++        self.store = store
++        self.session_id = session_id
++        row = store._conn.execute(
++            "SELECT COALESCE(MAX(seq), 0), COALESCE(MAX(epoch), 0) FROM events WHERE session_id = ?",
++            (session_id,),
++        ).fetchone()
++        self.seq = int(row[0]) + 1
++        self.epoch = int(row[1])
++
++    def append(self, kind: str, step: int, data) -> int:
++        seq = self.seq
++        self.seq += 1
++        self.store._insert(self.session_id, seq, self.epoch, kind, step, data)
++        return seq
++
++    def checkpoint(self, msgs: list[dict], step: int,
++                   run_tail: list[dict] | None = None) -> int:
++        self.epoch += 1
++        data: dict = {"msgs": msgs, "epoch": self.epoch}
++        if run_tail is not None:
++            data["run_tail"] = run_tail
++        self.append("checkpoint", step, data)
++        return self.epoch
++
++    def close(self) -> None:
++        pass
++
++
++__all__ = ["SqliteRecorder"]
+diff -ruN '--exclude=__pycache__' Cici-core-v1.4.0/cici/storage/store.py Cici-core-v1.5.0/cici/storage/store.py
+--- Cici-core-v1.4.0/cici/storage/store.py	1970-01-01 08:00:00.000000000 +0800
++++ Cici-core-v1.5.0/cici/storage/store.py	2026-12-09 22:16:28.000000000 +0800
+@@ -0,0 +1,38 @@
++"""会话存储接口。
++
++runtime 只认这几个方法，具体实现可换（`JsonlStore` / `SqliteStore`）。
++放在 storage 层、不依赖任何其它包——它是叶子。
++
++    store = SqliteStore("runs.db")
++    rt = Runtime(llm, store=store)          # runtime 拿到的就是鸭子类型，不 import storage
++
++`recorder(session_id, model)` 返回的对象要满足内核的 `Recorder` 契约：
++`append(kind, step, data)` / `checkpoint(msgs, step, run_tail=None)` / `seq` / `epoch` / `close()`。
++"""
++from __future__ import annotations
++
++from typing import Protocol
++
++
++class SessionStore(Protocol):
++    #: 给内核用的写入器（每个会话一个）
++    def recorder(self, session_id: str, model: str | None = None): ...
++
++    #: 记录行（按 seq 升序），`since_seq` 之后
++    def rows(self, session_id: str, since_seq: int = 0) -> list[dict]: ...
++
++    #: 重建后的消息历史
++    def messages(self, session_id: str) -> list[dict]: ...
++
++    #: 会话元数据（标题 / 轮数 / 时间 / 状态）
++    def meta(self, session_id: str) -> dict: ...
++
++    def set_meta(self, session_id: str, meta: dict) -> None: ...
++
++    #: 全部会话（按 updated_at 倒序）
++    def sessions(self) -> list[dict]: ...
++
++    def close(self) -> None: ...
++
++
++__all__ = ["SessionStore"]
+diff -ruN '--exclude=__pycache__' Cici-core-v1.4.0/KERNEL.md Cici-core-v1.5.0/KERNEL.md
+--- Cici-core-v1.4.0/KERNEL.md	2026-12-09 22:16:33.363490800 +0800
++++ Cici-core-v1.5.0/KERNEL.md	2026-12-09 22:16:29.000000000 +0800
+@@ -1,6 +1,6 @@
+ # Cici 内核文档
+ 
+-> 版本：1.4.0（2026-12-09）
++> 版本：1.5.0（2026-12-09）
+ > 模块（按层，单向依赖，无环）：`cici.engine`（循环 / 数据类 / 不变量 / 解析 / 用量 / 分派 / 事件 /
+ > 端口 / 压缩策略）→ `cici.storage`；`cici.providers` → `cici.engine.ports`；
+ > `cici.runtime`（Session / Runtime）→ `tools` / `engine`；**每层只依赖相邻的下一层**；
+diff -ruN '--exclude=__pycache__' Cici-core-v1.4.0/README.md Cici-core-v1.5.0/README.md
+--- Cici-core-v1.4.0/README.md	2026-12-09 22:16:33.522130000 +0800
++++ Cici-core-v1.5.0/README.md	2026-12-09 22:16:29.000000000 +0800
+@@ -1,7 +1,7 @@
+ # Cici
+ 
+ > 模块化的 agent 引擎：一个循环、一份消息历史、一次模型调用。
+-> 不绑定供应商、不绑定工具、不绑定 UI。当前版本 **1.4.0**，接口已冻结。
++> 不绑定供应商、不绑定工具、不绑定 UI。当前版本 **1.5.0**，接口已冻结。
+ 
+ Cici 只做四件事：**维护历史、调模型、分派工具、判断停**。
+ 它不认识 CTF，不认识 flag，不认识具体工具——那些都在外面。
+@@ -119,9 +119,19 @@
+     push(ev)
+ ```
+ 
+-`Runtime.list()` 列出会话，一个会话一个 JSONL；`approval=` 可以直接注入外部裁决回调，
++`Runtime.list()` / `info()` 列出会话；`approval=` 可以直接注入外部裁决回调，
+ 不注入就走 `approval_request` 事件等前端。
+ 
++存储可换（1.5.0）：
++
++```python
++from cici.storage.sqlite import SqliteStore
++rt = Runtime(llm, store=SqliteStore("runs.db"))   # 默认是 JsonlStore("runs/")
++```
++
++`SessionStore` 协议只有六个方法（`recorder` / `rows` / `messages` / `meta` / `set_meta` /
++`sessions`），两种实现跑同一套测试。
++
+ ## 目录分层
+ 
+ ```
+@@ -137,7 +147,13 @@
+ │   ├── ports.py        LLM Protocol + LLMError（引擎只认端口）
+ │   └── compress.py     默认压缩策略
+ ├── providers/     模型适配器（llm.py：OpenAI 兼容 + Mock）
+-├── storage/       JSONL 写入器（record.py）与读取重建（journal.py）
++├── storage/       存储（SessionStore 协议 + 两种实现）
++│   ├── store.py     SessionStore 协议
++│   ├── jsonl.py     JSONL 实现（默认）
++│   ├── sqlite.py    SQLite 实现
++│   ├── sqlite_recorder.py  SQLite 写入器
++│   ├── record.py    JSONL 写入器
++│   └── journal.py   读取与重建
+ ├── tools/         工具层：Tool 协议 + Registry + 内置 exec/read_file/write_file/list_dir
+ ├── runtime/       会话运行时（1.4.0 内部拆分）
+ │   ├── session.py   生命周期 + 事件生成器
+diff -ruN '--exclude=__pycache__' Cici-core-v1.4.0/tests/test_storage.py Cici-core-v1.5.0/tests/test_storage.py
+--- Cici-core-v1.4.0/tests/test_storage.py	1970-01-01 08:00:00.000000000 +0800
++++ Cici-core-v1.5.0/tests/test_storage.py	2026-12-09 22:16:29.000000000 +0800
+@@ -0,0 +1,105 @@
++"""存储接口：同一套断言跑两种实现（JSONL / SQLite）。
++
++`SessionStore` 的契约只有六个方法；这层测试是它唯一的规格说明。
++"""
++import tempfile
++import unittest
++from pathlib import Path
++
++from cici import MockLLM, answer
++from cici.runtime import Runtime
++from cici.storage.jsonl import JsonlStore
++from cici.storage.sqlite import SqliteStore
++
++
++def make_store(kind, root):
++    return JsonlStore(root / "runs") if kind == "jsonl" else SqliteStore(root / "runs.db")
++
++
++class StoreContract:
++    """混入：子类指定 `kind`。"""
++
++    kind = "jsonl"
++
++    def setUp(self):
++        self.tmp = Path(tempfile.mkdtemp())
++        self.store = make_store(self.kind, self.tmp)
++
++    def tearDown(self):
++        self.store.close()
++
++    def test_recorder_rows_messages(self):
++        rec = self.store.recorder("s1")
++        rec.append("message", 0, {"role": "system", "content": "s"})
++        rec.append("message", 0, {"role": "user", "content": "u"})
++        rec.checkpoint([{"role": "system", "content": "s"}], 1)
++        rec.append("message", 1, {"role": "assistant", "content": "a"})
++        rows = self.store.rows("s1")
++        self.assertEqual([r["kind"] for r in rows],
++                         ["message", "message", "checkpoint", "message"])
++        self.assertEqual([r["seq"] for r in rows], [1, 2, 3, 4])
++        # checkpoint 之后的重建：快照 + 增量
++        self.assertEqual([m["content"] for m in self.store.messages("s1")], ["s", "a"])
++
++    def test_incremental_rows(self):
++        rec = self.store.recorder("s2")
++        for i in range(5):
++            rec.append("message", i, {"role": "user", "content": f"m{i}"})
++        self.assertEqual([r["seq"] for r in self.store.rows("s2", since_seq=3)], [4, 5])
++
++    def test_meta_and_sessions(self):
++        self.store.set_meta("s3", {"title": "标题", "rounds": 2, "updated_at": 100.0,
++                                   "last_message": "最后一句", "status": "idle"})
++        self.store.set_meta("s4", {"title": "另一个", "rounds": 1, "updated_at": 200.0})
++        self.assertEqual(self.store.meta("s3")["title"], "标题")
++        sessions = self.store.sessions()
++        self.assertEqual([s["id"] for s in sessions], ["s4", "s3"])       # 按时间倒序
++        self.assertEqual(sessions[1]["last_message"], "最后一句")
++
++    def test_unknown_session_is_empty(self):
++        self.assertEqual(self.store.rows("nope"), [])
++        self.assertEqual(self.store.messages("nope"), [])
++        self.assertEqual(self.store.meta("nope"), {})
++
++
++class TestJsonlStore(StoreContract, unittest.TestCase):
++    kind = "jsonl"
++
++
++class TestSqliteStore(StoreContract, unittest.TestCase):
++    kind = "sqlite"
++
++
++class TestRuntimeWithStores(unittest.TestCase):
++    def _run(self, store):
++        rt = Runtime(MockLLM([answer("一"), answer("二")]), root=Path(tempfile.mkdtemp()),
++                     store=store)
++        s = rt.create("x1")
++        s.send("第一句")
++        for _ in s.events(since_seq=0):
++            pass
++        s.send("第二句")
++        for _ in s.events():
++            pass
++        self.assertEqual(len([m for m in s.history() if m.get("role") == "user"]), 2)
++        meta = s.meta
++        self.assertEqual(meta["rounds"], 2)
++        self.assertEqual(meta["last_message"], "第二句")
++        self.assertEqual([i["id"] for i in rt.info()], ["x1"])
++        # 重开一个 Runtime（同一个 store）也要能恢复
++        rt2 = Runtime(MockLLM([answer("三")]), store=store)
++        s2 = rt2.get("x1")
++        self.assertEqual(s2.meta["rounds"], 2)
++        self.assertTrue(any(m.get("content") == "第二句" for m in s2.history()))
++        rt.close()
++        rt2.close()
++
++    def test_jsonl(self):
++        self._run(JsonlStore(Path(tempfile.mkdtemp()) / "runs"))
++
++    def test_sqlite(self):
++        self._run(SqliteStore(Path(tempfile.mkdtemp()) / "runs.db"))
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff -ruN '--exclude=__pycache__' Cici-core-v1.4.0/TOOLS.md Cici-core-v1.5.0/TOOLS.md
+--- Cici-core-v1.4.0/TOOLS.md	2026-12-09 22:16:33.522130000 +0800
++++ Cici-core-v1.5.0/TOOLS.md	2026-12-09 22:16:29.000000000 +0800
+@@ -1,6 +1,6 @@
+ # Cici 工具层设计
+ 
+-> 版本：1.4.0（2026-12-09），**已实现**（`cici/tools/`，63 条独立测试）
++> 版本：1.5.0（2026-12-09），**已实现**（`cici/tools/`，63 条独立测试）
+ > 关联：`KERNEL.md`（内核契约）、`PLAN.md`（产品方案）
+ > 目标：四个工具足够 CTF，输出格式保证国模能读懂且不会撑爆上下文。
+ 

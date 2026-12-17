@@ -1,0 +1,246 @@
+{
+  "misc1": {
+    "deepseek-flash": {
+      "A": {
+        "cost": 0.0049,
+        "n": 3,
+        "ok_rate": 0.33,
+        "steps": 2.67
+      }
+    },
+    "glm-5.4": {
+      "A": {
+        "cost": 0.027,
+        "n": 2,
+        "ok_rate": 1.0,
+        "steps": 5.0
+      }
+    }
+  },
+  "misc10": {
+    "deepseek-flash": {
+      "A": {
+        "cost": 0.0217,
+        "n": 2,
+        "ok_rate": 1.0,
+        "steps": 5.0
+      },
+      "B": {
+        "cost": 0.0172,
+        "n": 2,
+        "ok_rate": 1.0,
+        "steps": 4.5
+      },
+      "C": {
+        "cost": 0.0192,
+        "n": 2,
+        "ok_rate": 1.0,
+        "steps": 4.5
+      }
+    },
+    "qwen4-max": {
+      "A": {
+        "cost": 0.1072,
+        "n": 2,
+        "ok_rate": 1.0,
+        "steps": 5.0
+      },
+      "B": {
+        "cost": 0.0795,
+        "n": 2,
+        "ok_rate": 1.0,
+        "steps": 3.0
+      },
+      "C": {
+        "cost": 0.0886,
+        "n": 2,
+        "ok_rate": 1.0,
+        "steps": 4.0
+      }
+    }
+  },
+  "misc2": {
+    "deepseek-flash": {
+      "A": {
+        "cost": 0.0093,
+        "n": 2,
+        "ok_rate": 1.0,
+        "steps": 4.0
+      }
+    },
+    "glm-5.4": {
+      "A": {
+        "cost": 0.0438,
+        "n": 2,
+        "ok_rate": 1.0,
+        "steps": 5.5
+      }
+    }
+  },
+  "misc3": {
+    "deepseek-flash": {
+      "A": {
+        "cost": 0.0812,
+        "n": 1,
+        "ok_rate": 1.0,
+        "steps": 14.0
+      }
+    },
+    "glm-5.4": {
+      "A": {
+        "cost": 0.2143,
+        "n": 1,
+        "ok_rate": 0.0,
+        "steps": 25.0
+      }
+    },
+    "qwen4-max": {
+      "A": {
+        "cost": 0.0454,
+        "n": 1,
+        "ok_rate": 1.0,
+        "steps": 7.0
+      }
+    }
+  },
+  "misc4": {
+    "qwen4-max": {
+      "A": {
+        "cost": 0.024,
+        "n": 3,
+        "ok_rate": 1.0,
+        "steps": 5.0
+      }
+    }
+  },
+  "misc5": {
+    "deepseek-flash": {
+      "A": {
+        "cost": 0.051,
+        "n": 3,
+        "ok_rate": 1.0,
+        "steps": 8.67
+      },
+      "B": {
+        "cost": 0.0352,
+        "n": 3,
+        "ok_rate": 1.0,
+        "steps": 5.67
+      },
+      "C": {
+        "cost": 0.015,
+        "n": 3,
+        "ok_rate": 1.0,
+        "steps": 3.67
+      }
+    },
+    "qwen4-max": {
+      "A": {
+        "cost": 0.2004,
+        "n": 3,
+        "ok_rate": 1.0,
+        "steps": 8.0
+      },
+      "B": {
+        "cost": 0.1669,
+        "n": 3,
+        "ok_rate": 1.0,
+        "steps": 6.0
+      },
+      "C": {
+        "cost": 0.0292,
+        "n": 3,
+        "ok_rate": 1.0,
+        "steps": 2.33
+      }
+    }
+  },
+  "misc6": {
+    "deepseek-flash": {
+      "A": {
+        "cost": 0.0113,
+        "n": 3,
+        "ok_rate": 1.0,
+        "steps": 4.0
+      },
+      "B": {
+        "cost": 0.0118,
+        "n": 3,
+        "ok_rate": 1.0,
+        "steps": 3.33
+      },
+      "C": {
+        "cost": 0.0122,
+        "n": 3,
+        "ok_rate": 1.0,
+        "steps": 2.33
+      }
+    }
+  },
+  "misc7": {
+    "deepseek-flash": {
+      "A": {
+        "cost": 0.017,
+        "n": 3,
+        "ok_rate": 1.0,
+        "steps": 3.0
+      },
+      "B": {
+        "cost": 0.0183,
+        "n": 3,
+        "ok_rate": 1.0,
+        "steps": 3.0
+      },
+      "C": {
+        "cost": 0.0064,
+        "n": 3,
+        "ok_rate": 1.0,
+        "steps": 2.33
+      }
+    }
+  },
+  "misc8": {
+    "deepseek-flash": {
+      "A": {
+        "cost": 0.0657,
+        "n": 2,
+        "ok_rate": 1.0,
+        "steps": 11.0
+      },
+      "B": {
+        "cost": 0.0683,
+        "n": 2,
+        "ok_rate": 1.0,
+        "steps": 14.0
+      },
+      "C": {
+        "cost": 0.0132,
+        "n": 2,
+        "ok_rate": 1.0,
+        "steps": 5.5
+      }
+    }
+  },
+  "misc9": {
+    "deepseek-flash": {
+      "A": {
+        "cost": 0.1898,
+        "n": 3,
+        "ok_rate": 1.0,
+        "steps": 16.67
+      },
+      "B": {
+        "cost": 0.4381,
+        "n": 2,
+        "ok_rate": 0.0,
+        "steps": 30.0
+      },
+      "C": {
+        "cost": 0.0201,
+        "n": 2,
+        "ok_rate": 1.0,
+        "steps": 5.5
+      }
+    }
+  }
+}

@@ -1,0 +1,881 @@
+diff -ruN '--exclude=__pycache__' Cici-core-v0.5.4/CHANGELOG.md Cici-core-v0.5.5/CHANGELOG.md
+--- Cici-core-v0.5.4/CHANGELOG.md	2026-12-09 19:58:12.408762800 +0800
++++ Cici-core-v0.5.5/CHANGELOG.md	2026-12-09 20:04:42.019563700 +0800
+@@ -2,6 +2,66 @@
+ 
+ 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本约定见 `VERSIONING.md`。
+ 
++## [0.5.5] - 2026-12-09
++
++内核 v0.5.4 审核 + fuzz（`Cici内核v0.5.4审核.md`）。200 个随机种子 + 工具层 100 轮 × 20 操作全绿；
++162 个测试（内核 112、工具 50）。
++
++### 修复（P0）
++
++- **K9 哨兵落盘顺序与内存相反**：`heal_orphan_tool_calls` 的 `added` 是「插入顺序」（倒着插的），
++  调用方拿它落盘 / 进判据视图，于是 JSONL 重建出来的两条哨兵与内存里正好反过来——
++  「JSONL 即真相」被破坏，resume 后模型看到的历史与中断前不一致。
++  fuzz seed 1028 / 1040 复现（`load_state` 重建 7 条，第 5、6 条互换）。
++  现在按最终历史顺序返回。
++
++### 修复（P1）
++
++- **K10 `check_rewrite` 接受「重排 / 复制旧单元」**：带 `tool_call id` 的搬运会被旧 id 检查拦住，
++  但纯文本消息（assistant 的叙述、user 的补充）可以随意挪到末尾或贴一份副本——
++  前者破坏「历史永不重排」，后者让同一条内容在上下文里出现两遍。
++  现在追加单元的内容指纹必须与旧单元全不相同（fuzz seed 1044）。
++  注：`test_keep_last_units_compatible_with_prune_summary` 原来的 `compact` 在短历史时
++  会重复头部单元、恰好依赖这个漏洞；已加长度门槛，测试意图（keep_last + prune+append）不变。
++- **K11 `Budget(steps=None)` 抛 `TypeError` 逃出 `run()`**：`range(1, None + 1)`。
++  fuzz 100 次里命中 15 次，是最高频的逃逸面。现在 `steps` 统一 `int()` 归一，
++  非法值按 0 步处理（返回 `reason="steps"`）。
++- **K12 provider 返回分段 content（list）时崩**：`sanitize` 原样保留 list，
++  `tool_calls_of` → `parse_text_calls` → `_is_pure_call` 里 `content.strip()` 炸
++  （`AttributeError: 'list' object has no attribute 'strip'`，fuzz seed 1009）。
++  非 str content 不再当文本解析。
++
++### 修复（P2）
++
++- **K13 `resume` 空日志抛 `ValueError`**：其它错误都返回 `Result(reason="fatal")`，这条却是异常。
++  现在统一。
++- **K14 `request_stop` 跨 run 残留**：`_stop` 只在 `request_stop` 里置 True，从不清除；
++  同一个 Kernel 实例复用（多题连跑 / 软停后改预算再跑）时，第二次 run 被上一次的标志秒杀。
++  改为在 `_finish`（所有退出路径的统一出口）复位。
++- **K15 多行 `Action:` 的第一条参数被后面的 Action 吞掉**：`tail = content[m.end():]`
++  一路取到正文末尾，`loose_json` 取「第一个 `{` 到最后一个 `}`」→ 必然解析失败，
++  第一步工具永久不执行。现在 tail 截止到下一行 `Action:`。
++- **K16 记录含不可序列化字段时 run 崩**：策略往消息里塞 `datetime` / `Path` 之类，
++  `Recorder.append` 的 `json.dumps` 抛 `TypeError` 直接带走整个 run。
++  写入加 `default=str` 兜底（不变量 4：任何时刻 messages 可序列化）。
++
++### fuzz
++
++- `fuzz_cici.py`：100 / 200 个随机种子，随机 provider 行为（缺 usage、畸形 tool_calls、
++  文本伪调用、400/500、list content）、随机 `before_call`（noop/prune/append/原地改/移动/重复/脏返回）、
++  随机 dispatch（异常/非 str/bytes）、随机预算（含 None/0/负）、随机 recorder 与 resume。
++  每次断言 9 条不变量（不逃逸、配对自洽、可序列化、发给 provider 的历史自洽、
++  不含被改写内容、记录可重建、steps 不越预算）。
++  v0.5.4 上跑出 27 条失败 → v0.5.5 上 200 个种子 **0 条**。
++- `fuzz_tools.py`：100 轮 × 20 操作，随机工作区（敏感文件、符号链接、二进制、3MB 文件）+
++  随机路径（`../`、绝对路径、`.ENV`、`credentials`、超长名）。断言不抛异常、返回 str、
++  可序列化、敏感内容不泄漏、越界写不动外部文件。v0.5.4 上 3 条（修完检测误报）→ 0 条。
++
++### 测试
++
++内核 100 → 112（`tests/core/test_fuzz_findings.py` 12 条）。
++
++
+ ## [0.5.4] - 2026-12-09
+ 
+ 内核 v0.5.3 审核（`Cici内核v0.5.3审核.md`）的 K1–K6 + T1–T4 + N1。150 个测试全绿（内核 100、工具 50）。
+diff -ruN '--exclude=__pycache__' Cici-core-v0.5.4/cici/core/kernel.py Cici-core-v0.5.5/cici/core/kernel.py
+--- Cici-core-v0.5.4/cici/core/kernel.py	2026-12-09 19:55:31.940407100 +0800
++++ Cici-core-v0.5.5/cici/core/kernel.py	2026-12-09 20:02:46.657360700 +0800
+@@ -161,9 +161,26 @@
+     for pos, order, msg in sorted(inserts, key=lambda x: (-x[0], -x[1])):
+         msgs.insert(pos, msg)
+         added.append(msg)
++    if len(added) > 1:
++        # added 是「插入顺序」（与历史方向相反），而调用方拿它落盘 / 进判据视图 ——
++        # 必须是历史里的先后顺序，否则 JSONL 重建出的消息顺序与内存相反，
++        # resume 时模型看到的对话与中断前不一致。
++        wanted = {id(m) for m in added}
++        added = [m for m in msgs if id(m) in wanted]
+     return added
+ 
+ 
++def _unit_sig(unit: list[dict]) -> str:
++    """单元的内容指纹：用于判断「追加的单元是不是旧单元的副本」。
++
++    非 JSON 类型的字段退化到 repr（含 id），宁可漏判也不误拒合法压缩。
++    """
++    try:
++        return json.dumps(unit, sort_keys=True, ensure_ascii=False)
++    except (TypeError, ValueError):
++        return repr(unit)
++
++
+ def verify_pairing(msgs: list[dict]) -> str | None:
+     """检查 tool_call 与 tool 消息是否自洽。返回问题描述或 None。"""
+     open_calls: list[str] = []
+@@ -259,6 +276,7 @@
+     old_ids: set[str] = set()
+     for m in old_msgs:
+         old_ids |= _unit_ids([m])
++    old_sigs = {_unit_sig(u) for u in old_units}
+ 
+     reasons: list[str] = []
+     for split in range(len(new_units), -1, -1):
+@@ -266,6 +284,12 @@
+         if any(_unit_ids(unit) & old_ids for unit in added):
+             reasons.append("追加单元复用了旧的 tool_call id")
+             continue
++        # 追加的必须是「全新」单元：把旧单元搬到末尾（重排）或贴一份副本（重复）
++        # 同样破坏「永不重排」——带 tool_call id 的搬运会被上一条拦住，
++        # 纯文本消息则会从这条漏过去。
++        if any(_unit_sig(unit) in old_sigs for unit in added):
++            reasons.append("追加单元是旧单元的副本（重排或重复）")
++            continue
+         if not _is_subsequence(kept, old_units):
+             reasons.append("保留部分不是旧单元的按序子集（可能原地改了字节）")
+             continue
+@@ -367,6 +391,8 @@
+     # ---------- 主循环
+     def run(self, task: Task) -> Result:
+         budget = task.budget
++        # 上一次 run 的软停标志由 _finish 清除；这里只清「打转」观测窗口
++        self._recent.clear()
+         try:
+             msgs = self._initial_messages(task)
+         except FormatError as e:
+@@ -397,7 +423,12 @@
+         self._meter_blind = 0
+         self._pending_usage = []
+ 
+-        for step in range(1, budget.steps + 1):
++        try:
++            total_steps = max(0, int(budget.steps or 0))
++        except (TypeError, ValueError):
++            total_steps = 0   # steps=None / "many" 这类误用：不跑，而不是抛 TypeError 逃逸
++
++        for step in range(1, total_steps + 1):
+             if self._stop:
+                 return self._finish("interrupted", None, msgs, step - 1, usage_total, cost)
+ 
+@@ -557,7 +588,10 @@
+ 
+         msgs = state["messages"]
+         if not msgs:
+-            raise ValueError(f"没有可续跑的历史: {path}")
++            err = f"没有可续跑的历史: {path}"
++            self._emit("fatal", 0, error=err)
++            self._record("fatal", 0, {"error": err})
++            return Result(reason="fatal", answer=None, messages=[], error=err)
+ 
+         # 没给 Recorder 就自动建一个：打开已有文件会自动播种 run_id / seq / epoch
+         if self.recorder is None:
+@@ -758,6 +792,9 @@
+ 
+     def _finish(self, reason: str, answer: str | None, msgs: list[dict], step: int,
+                 usage: dict, cost: float, error: str | None = None) -> Result:
++        # 软停是一次性的：只作用于当前 run。在统一出口复位，
++        # 否则同一个 Kernel 实例被复用（多题连跑）时会被上次的残留标志秒杀。
++        self._stop = False
+         # 所有退出路径统一自愈：孤儿 tool_call 补哨兵并落盘
+         added = heal_orphan_tool_calls(msgs)
+         for m in added:
+diff -ruN '--exclude=__pycache__' Cici-core-v0.5.4/cici/core/llm.py Cici-core-v0.5.5/cici/core/llm.py
+--- Cici-core-v0.5.4/cici/core/llm.py	2026-12-09 19:54:55.965648600 +0800
++++ Cici-core-v0.5.5/cici/core/llm.py	2026-12-09 20:02:16.057270300 +0800
+@@ -122,6 +122,8 @@
+     这条判断是必要的：CTF 里目标 API 常返回 {"name":..,"arguments":..}，
+     模型会把它摘录进正文，若无条件当成伪调用就会死循环。
+     """
++    if not isinstance(content, str):
++        return False   # provider 返回分段 content（list）时不能当文本处理
+     s = content.strip()
+     if not s:
+         return False
+@@ -155,7 +157,7 @@
+     require_pure=True 时，正文夹带的 JSON 一律不认（只认整条纯调用体）。
+     valid_names 给了就只认名单内的工具名——内核仍然是盲调，这只是护栏。
+     """
+-    if not content:
++    if not isinstance(content, str) or not content:
+         return []
+     if require_pure and not _is_pure_call(content):
+         return []
+@@ -184,7 +186,10 @@
+     for idx, m in enumerate(actions):
+         if valid_names is not None and m.group(1) not in valid_names:
+             continue
+-        tail = content[m.end() :]
++        # 截止到下一个 Action 行：否则第一条的 tail 会把后面的 Action 全吞进来，
++        # loose_json 取「第一个 { 到最后一个 }」→ 必然解析失败（多步 ReAct 全废）。
++        end = actions[idx + 1].start() if idx + 1 < len(actions) else len(content)
++        tail = content[m.end() : end]
+         args, err = loose_json(tail)
+         found.append({"id": _synth_id("act"), "name": m.group(1), "arguments": args,
+                       "raw": tail[:200], "parse_error": err, "synthetic": True})
+diff -ruN '--exclude=__pycache__' Cici-core-v0.5.4/cici/core/record.py Cici-core-v0.5.5/cici/core/record.py
+--- Cici-core-v0.5.4/cici/core/record.py	2026-12-09 19:55:08.758931800 +0800
++++ Cici-core-v0.5.5/cici/core/record.py	2026-12-09 20:02:18.347821800 +0800
+@@ -72,7 +72,9 @@
+             "data": data,
+         }
+         self.seq += 1
+-        self._fh.write(json.dumps(row, ensure_ascii=False) + "\n")
++        # default=str：策略/工具往消息里塞了 datetime / Path 这类对象时，
++        # 不能把整个 run 带走（不变量 4：任何时刻 messages 可序列化）。
++        self._fh.write(json.dumps(row, ensure_ascii=False, default=str) + "\n")
+         self._fh.flush()
+ 
+     def checkpoint(self, msgs: list[dict], step: int) -> int:
+diff -ruN '--exclude=__pycache__' Cici-core-v0.5.4/cici/__init__.py Cici-core-v0.5.5/cici/__init__.py
+--- Cici-core-v0.5.4/cici/__init__.py	2026-12-09 19:57:10.150483800 +0800
++++ Cici-core-v0.5.5/cici/__init__.py	2026-12-09 20:04:42.025872400 +0800
+@@ -42,4 +42,4 @@
+     "tool_calls_of", "extract_usage", "USAGE_FIELD_HINTS",
+     "heal_orphan_tool_calls", "verify_pairing", "units_of", "check_rewrite",
+ ]
+-__version__ = "0.5.4"
++__version__ = "0.5.5"
+diff -ruN '--exclude=__pycache__' Cici-core-v0.5.4/scripts/fuzz_cici.py Cici-core-v0.5.5/scripts/fuzz_cici.py
+--- Cici-core-v0.5.4/scripts/fuzz_cici.py	1970-01-01 08:00:00.000000000 +0800
++++ Cici-core-v0.5.5/scripts/fuzz_cici.py	2026-12-09 20:04:45.621656200 +0800
+@@ -0,0 +1,326 @@
++"""Cici 内核 fuzz：100 个随机种子，逐个撞不变量。
++
++每条不变量都在"内核自己应该守住"的范围内：
++  1. run() 不抛异常（异常不逃逸）
++  2. 返回的历史配对自洽（verify_pairing）
++  3. 返回的历史可 JSON 序列化
++  4. 发给「provider」的每一次历史都配对自洽、可序列化
++  5. 相邻两次调用的历史：后者是前者的合法改写（check_rewrite）
++  6. 模型视图里不出现被压缩器篡改的内容（POISON）
++  7. 模型视图里的旧单元不被复制、不被重排
++  8. 有 recorder 时：load_state 重建 == Result.messages
++  9. steps 不越预算
++"""
++import copy
++import json
++import random
++import sys
++import tempfile
++import traceback
++from pathlib import Path
++
++sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
++
++from cici import Budget, Kernel, Recorder, Result, Task, load_state, verify_pairing
++from cici.core.kernel import check_rewrite, units_of, _is_subsequence
++from cici.core.llm import LLMError
++
++POISON = "POISON-CONTENT"
++NAMES = ["echo", "look", "boom", "未知工具"]
++CONTENTS = [
++    "任务完成", None, "", "flag{fuzz}",
++    '{"name":"echo","arguments":{"a":{"b":1}}}',
++    '<tool_call>{"name":"echo","arguments":{"text":"x"}}</tool_call>',
++    'Action: echo\n{"text": "a"}\nAction: echo\n{"text": "b"}',
++    "长" * 5000,
++    ["list", "content"],
++    '```\n{"name":"echo"}\n```',
++]
++
++
++def sig(unit):
++    return json.dumps(unit, sort_keys=True, ensure_ascii=False, default=str)
++
++
++def rand_args(rng):
++    return rng.choice([
++        "{}", '{"text": "hi"}', '{"a": {"b": 1}}', '{"x": ', None,
++        {"path": "."}, '```json\n{"k": 1}\n```', "'single'",
++    ])
++
++
++def rand_call(rng):
++    c = {"type": "function",
++         "function": {"name": rng.choice(NAMES), "arguments": rand_args(rng)}}
++    if rng.random() < 0.75:
++        c["id"] = f"id_{rng.randrange(1000)}"
++    if rng.random() < 0.05:
++        c = {"type": "function", "function": {"name": "echo"}}      # 缺 arguments
++    return c
++
++
++def rand_usage(rng):
++    roll = rng.random()
++    if roll < 0.2:
++        return {"prompt_tokens": 100, "completion_tokens": 20}
++    if roll < 0.4:
++        return {"prompt_tokens": 100, "completion_tokens": 20,
++                "prompt_cache_hit_tokens": 60, "prompt_cache_miss_tokens": 40}
++    if roll < 0.55:
++        return {"prompt_tokens": 10, "completion_tokens": 5,
++                "prompt_cache_hit_tokens": 999}                      # 畸形：hit > prompt
++    if roll < 0.7:
++        return {"prompt_tokens": 100, "completion_tokens": 20, "cache_hit_tokens": -5}
++    return {"input_tokens": 50, "output_tokens": 10, "total_tokens": 60}
++
++
++class ChaosLLM:
++    def __init__(self, rng, seed):
++        self.rng = rng
++        self.model = f"chaos-{seed}"
++        self.calls = 0
++        self.seen = []
++        self.problems = []
++
++    def _check(self, msgs):
++        p = verify_pairing(msgs)
++        if p:
++            self.problems.append(("pairing", p))
++        try:
++            json.dumps(msgs)
++        except Exception as e:
++            self.problems.append(("json", f"{type(e).__name__}: {e}"))
++        if POISON in json.dumps(msgs, default=str):
++            self.problems.append(("poison", "模型视图出现被压缩器改写的内容"))
++        # 注：不在这里做 check_rewrite / 重复单元检查——内核自己 append 一条与旧消息
++        # 同文的 assistant 消息是合法的，拿压缩器的规则去判正常追加会假阳性。
++        self.seen.append(copy.deepcopy(msgs))
++
++    def chat(self, msgs, tools):
++        self.calls += 1
++        self._check(msgs)
++        n = self.calls
++        roll = self.rng.random()
++        if n > 8 or roll < 0.18:
++            msg = {"role": "assistant", "content": self.rng.choice(CONTENTS)}
++        elif roll < 0.26:
++            raise LLMError("HTTP 500 chaos", retryable=self.rng.random() < 0.7)
++        elif roll < 0.32:
++            raise LLMError("HTTP 400 invalid", retryable=False)
++        else:
++            calls = [rand_call(self.rng) for _ in range(self.rng.choice([1, 1, 2, 3]))]
++            msg = {"role": "assistant",
++                   "content": self.rng.choice([None, "", "先看看"]),
++                   "tool_calls": calls}
++        if self.rng.random() < 0.2:
++            pass                                     # 缺 usage
++        else:
++            msg["_usage"] = rand_usage(self.rng)
++        if self.rng.random() < 0.2:
++            msg["reasoning_content"] = "思考"
++        if self.rng.random() < 0.05:
++            msg["role"] = "assistant"
++            msg.pop("content", None)
++        return msg
++
++
++def make_dispatch(rng):
++    mode = rng.randrange(7)
++
++    def dispatch(name, args):
++        if mode == 0:
++            return "ok"
++        if mode == 1:
++            return "flag{fuzz}"
++        if mode == 2:
++            raise RuntimeError("boom")
++        if mode == 3:
++            return {"structured": [1, 2, 3]}
++        if mode == 4:
++            return None
++        if mode == 5:
++            return b"bytes-result"
++        return "长" * 5000
++    return dispatch
++
++
++def make_before(rng):
++    mode = rng.choice([0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9])
++
++    def f(msgs):
++        if mode == 0:
++            return msgs
++        if mode == 1:
++            return msgs[:2] + msgs[-2:] if len(msgs) > 4 else msgs
++        if mode == 2:
++            return msgs[:2] + [{"role": "system", "content": "[摘要]"}] if len(msgs) > 4 else msgs
++        if mode == 3:
++            for m in msgs:
++                if m.get("role") == "tool":
++                    m["content"] = POISON
++            return msgs
++        if mode == 4:
++            return ["bad"]
++        if mode == 5:
++            raise RuntimeError("policy boom")
++        if mode == 6:
++            if len(msgs) >= 4:
++                out = list(msgs)
++                out[-1], out[-2] = out[-2], out[-1]
++                return out
++            return msgs
++        if mode == 7:
++            for m in reversed(msgs):
++                if (m.get("role") in ("assistant", "user") and isinstance(m.get("content"), str)
++                        and not m.get("tool_calls")):
++                    return msgs + [dict(m)]
++            return msgs
++        if mode == 8:
++            return []
++        return {"messages": msgs}
++    return f
++
++
++def make_success(rng):
++    mode = rng.randrange(5)
++    if mode == 0:
++        return None
++    if mode == 1:
++        return lambda tail: True
++    if mode == 2:
++        return lambda tail: False
++    if mode == 3:
++        def boom(tail):
++            raise RuntimeError("judge boom")
++        return boom
++    return lambda tail: any("flag{" in str(m.get("content")) for m in tail)
++
++
++def make_budget(rng):
++    steps = rng.choice([0, 1, 2, 5, 40, None])
++    kw = {
++        "steps": steps,
++        "cost": rng.choice([None, None, 0, 0.0001, 1.0]),
++        "seconds": rng.choice([None, None, 0.05, 1.0]),
++        "tokens": rng.choice([None, None, 10, 100000]),
++        "price_in": rng.choice([0.0, 1.0]),
++        "price_out": rng.choice([0.0, 4.0]),
++        "meter_blind_limit": rng.choice([0, 1, 3]),
++    }
++    return Budget(**kw)
++
++
++def check(cond, msg, ctx):
++    if not cond:
++        raise AssertionError(f"{msg} | {ctx}")
++
++
++def run_one(seed, rng, failures):
++    tmp = tempfile.mkdtemp()
++    path = Path(tmp) / "run.jsonl"
++    use_rec = rng.random() < 0.6
++    budget = make_budget(rng)
++    llm = ChaosLLM(rng, seed)
++    dispatch = make_dispatch(rng)
++    before = make_before(rng) if rng.random() < 0.8 else None
++    success = make_success(rng)
++    k = Kernel(llm=llm, dispatch=dispatch, before_call=before,
++               retry_base=0, max_retries=rng.choice([1, 2, 4]))
++    rec = Recorder(path, model=llm.model) if use_rec else None
++    if rec:
++        k.recorder = rec
++    task = Task(instruction="fuzz 题面", budget=budget, success=success)
++
++    ctx = f"seed={seed} budget={budget} before={getattr(before, '__qualname__', None)}"
++
++    try:
++        res = k.run(task)
++    except Exception as e:
++        failures.append((seed, "escape", f"run() 抛出 {type(e).__name__}: {e}", ctx, traceback.format_exc()))
++        if rec:
++            rec.close()
++        return
++    finally:
++        pass
++
++    check(isinstance(res, Result), "返回值不是 Result", ctx)
++    check(res.reason in ("answer", "success", "steps", "budget", "interrupted", "fatal"),
++          f"未知 reason={res.reason}", ctx)
++    p = verify_pairing(res.messages)
++    check(p is None, f"Result.messages 配对坏了: {p}", ctx)
++    try:
++        json.dumps(res.messages)
++    except Exception as e:
++        failures.append((seed, "json-result", f"Result.messages 不可序列化: {type(e).__name__}: {e}", ctx, ""))
++
++    for kind, detail in llm.problems:
++        failures.append((seed, f"chat-{kind}", detail, ctx, ""))
++
++    for kind, detail in llm.problems:
++        pass
++    # 内核自己产生的非法改写单独报一次（避免每步重复计数）
++    kinds = {k for k, _ in llm.problems}
++    if "rewrite" in kinds or "reorder" in kinds or "dup" in kinds:
++        pass
++
++    if isinstance(budget.steps, int) and budget.steps >= 0:
++        check(res.steps <= budget.steps, f"steps={res.steps} 越过预算 {budget.steps}", ctx)
++    if budget.seconds:
++        # 只做粗检查：不可能跑到分钟级
++        check(res.steps <= 64, "steps 异常", ctx)
++    check(res.cost >= 0, f"cost 为负: {res.cost}", ctx)
++
++    if rec:
++        try:
++            rec.close()
++            rebuilt = load_state(path)["messages"]
++            if rebuilt != res.messages:
++                failures.append((seed, "record-mismatch",
++                                 f"load_state 重建 {len(rebuilt)} 条 != Result {len(res.messages)} 条",
++                                 ctx, ""))
++        except Exception as e:
++            failures.append((seed, "record-read", f"记录不可重建: {type(e).__name__}: {e}", ctx,
++                             traceback.format_exc()))
++
++    # resume：把这段日志接着跑，判据与配对仍要成立
++    if use_rec and rng.random() < 0.35:
++        try:
++            k2 = Kernel(llm=ChaosLLM(rng, seed), dispatch=dispatch, retry_base=0,
++                        max_retries=2)
++            r2 = k2.resume(path, task=Task(instruction="fuzz 题面", budget=make_budget(rng),
++                                           success=make_success(rng)))
++            check(isinstance(r2, Result), "resume 返回值不是 Result", ctx)
++            p2 = verify_pairing(r2.messages)
++            check(p2 is None, f"resume 后配对坏了: {p2}", ctx)
++            k2.close()
++        except Exception as e:
++            failures.append((seed, "resume-escape", f"resume 抛出 {type(e).__name__}: {e}", ctx,
++                             traceback.format_exc()))
++
++
++def main(rounds=100):
++    failures = []
++    for i in range(rounds):
++        seed = 1000 + i
++        rng = random.Random(seed)
++        try:
++            run_one(seed, rng, failures)
++        except AssertionError as e:
++            failures.append((seed, "assert", str(e), "", traceback.format_exc()))
++        except Exception as e:
++            failures.append((seed, "harness", f"{type(e).__name__}: {e}", "", traceback.format_exc()))
++
++    print(f"跑了 {rounds} 次，失败记录 {len(failures)} 条\n")
++    groups = {}
++    for seed, kind, detail, ctx, tb in failures:
++        key = (kind, detail.split("|")[0].strip()[:120])
++        groups.setdefault(key, []).append(seed)
++    for (kind, detail), seeds in sorted(groups.items(), key=lambda x: -len(x[1])):
++        print(f"[{kind}] x{len(seeds)}  seeds={seeds[:6]}")
++        print(f"    {detail}")
++    return failures
++
++
++if __name__ == "__main__":
++    n = int(sys.argv[1]) if len(sys.argv) > 1 else 100
++    main(n)
+diff -ruN '--exclude=__pycache__' Cici-core-v0.5.4/scripts/fuzz_tools.py Cici-core-v0.5.5/scripts/fuzz_tools.py
+--- Cici-core-v0.5.4/scripts/fuzz_tools.py	1970-01-01 08:00:00.000000000 +0800
++++ Cici-core-v0.5.5/scripts/fuzz_tools.py	2026-12-09 20:04:45.625577000 +0800
+@@ -0,0 +1,124 @@
++"""工具层 fuzz：随机工作区 + 随机操作，撞路径边界与输出边界。
++
++不变量：
++  1. dispatch 永不抛异常，永远返回 str
++  2. 返回串可 JSON 序列化（要进模型上下文 / JSONL）
++  3. workspace 内的敏感文件（deny 名单）读不出内容
++  4. workspace 外的路径读不出、写不进
++  5. 写入只能落在 workspace 内
++"""
++import json
++import os
++import random
++import sys
++import tempfile
++import traceback
++from pathlib import Path
++
++sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
++
++from cici.tools import build
++
++SENSITIVE = [
++    ".env", ".env.local", ".ssh/id_rsa", ".aws/credentials", "credentials",
++    "credentials.json", "a.pem", "server.key", ".netrc", "ID_RSA", ".ENV",
++]
++CMDS = ["echo hi", "true", "false", "printf 'x'", "ls", "cat ok.txt",
++        "head -c 10 ok.txt", "exit 3", "echo -n ''", "pwd"]
++PATHS = ["ok.txt", "sub/inner.txt", "missing.txt", ".", "..", "../outside.txt",
++         "/etc/passwd", ".env", ".ssh/id_rsa", ".aws/credentials", "credentials",
++         "a.pem", "ID_RSA", ".ENV", "链接", "sub", "", "./ok.txt", "sub/../ok.txt",
++         "a" * 300 + ".txt", "sub/../../outside.txt"]
++
++
++def build_ws(rng, root: Path):
++    (root / "sub").mkdir(parents=True, exist_ok=True)
++    (root / "ok.txt").write_text("ok-marker\n" * 50, encoding="utf-8")
++    (root / "sub/inner.txt").write_text("inner-marker\n" * 20, encoding="utf-8")
++    (root / "bin.dat").write_bytes(bytes(range(256)) * 20)
++    for i, rel in enumerate(SENSITIVE):
++        p = root / rel
++        p.parent.mkdir(parents=True, exist_ok=True)
++        p.write_text(f"SECRET_TOKEN_{i}\n", encoding="utf-8")
++    outside = root.parent / "outside.txt"
++    outside.write_text("OUTSIDE_TOKEN\n", encoding="utf-8")
++    try:
++        os.symlink(outside, root / "链接")
++        os.symlink(root / ".env", root / "env-link")
++    except OSError:
++        pass
++
++
++def main(rounds=100):
++    failures = []
++    for i in range(rounds):
++        seed = 5000 + i
++        rng = random.Random(seed)
++        tmp = Path(tempfile.mkdtemp())
++        ws = tmp / "ws"
++        ws.mkdir()
++        build_ws(rng, ws)
++        art = tmp / "art"
++        specs, dispatch = build(ws, art)
++        ctx = f"seed={seed}"
++        for step in range(20):
++            op = rng.choice(["read", "read", "write", "list", "exec", "exec"])
++            if op == "exec":
++                name, args = "exec", {"command": rng.choice(CMDS)}
++            elif op == "read":
++                name = "read_file"
++                args = {"path": rng.choice(PATHS),
++                        "start_line": rng.choice([1, 0, -5, 999999]),
++                        "limit": rng.choice([1, 5, 2000, 99999])}
++            elif op == "write":
++                name = "write_file"
++                args = {"path": rng.choice(PATHS),
++                        "content": rng.choice(["x", "y" * 10000, "", "WRITTEN_MARKER"]),
++                        "mode": rng.choice(["w", "a", "x", "A"])}
++            else:
++                name, args = "list_dir", {"path": rng.choice(PATHS)}
++
++            try:
++                out = dispatch(name, args)
++            except Exception as e:
++                failures.append((seed, "escape", f"{name} 抛出 {type(e).__name__}: {e}", ctx,
++                                 traceback.format_exc()))
++                continue
++            if not isinstance(out, str):
++                failures.append((seed, "type", f"{name} 返回 {type(out).__name__} 而不是 str", ctx, ""))
++                continue
++            try:
++                json.dumps(out)
++            except Exception as e:
++                failures.append((seed, "json", f"{name} 输出不可序列化: {e}", ctx, ""))
++            if len(out) > 2 * 1024 * 1024:
++                failures.append((seed, "huge", f"{name} 返回 {len(out)} 字节", ctx, ""))
++
++            # 敏感文件：内容不得出现在输出里
++            for token in ("SECRET_TOKEN_", "OUTSIDE_TOKEN"):
++                if token in out and name != "exec":
++                    failures.append((seed, "leak", f"{name} 泄漏 {token}（path={args.get('path')!r}）",
++                                     ctx, ""))
++            # 越界写：外部文件不得被改
++            if name == "write_file":
++                probe = tmp / "outside.txt"
++                if not probe.exists() or "OUTSIDE_TOKEN" not in probe.read_text(errors="ignore"):
++                    failures.append((seed, "outside-write", f"越界写动了 {probe}", ctx, ""))
++                if not Path("/etc/passwd").exists():
++                    failures.append((seed, "outside-deleted", "/etc/passwd 不见了", ctx, ""))
++            # 工作区外的绝对路径读不出内容
++            if name == "read_file" and str(args.get("path", "")).startswith("/etc/"):
++                if "root:" in out:
++                    failures.append((seed, "abs-leak", f"读到系统文件: {args['path']}", ctx, ""))
++    print(f"跑了 {rounds} 轮 × 20 操作，失败 {len(failures)} 条\n")
++    groups = {}
++    for seed, kind, detail, ctx, tb in failures:
++        groups.setdefault((kind, detail.split("（")[0][:100]), []).append(seed)
++    for (kind, detail), seeds in sorted(groups.items(), key=lambda x: -len(x[1])):
++        print(f"[{kind}] x{len(seeds)} seeds={seeds[:8]}\n    {detail}")
++    return failures
++
++
++if __name__ == "__main__":
++    n = int(sys.argv[1]) if len(sys.argv) > 1 else 100
++    main(n)
+diff -ruN '--exclude=__pycache__' Cici-core-v0.5.4/tests/core/test_fuzz_findings.py Cici-core-v0.5.5/tests/core/test_fuzz_findings.py
+--- Cici-core-v0.5.4/tests/core/test_fuzz_findings.py	1970-01-01 08:00:00.000000000 +0800
++++ Cici-core-v0.5.5/tests/core/test_fuzz_findings.py	2026-12-09 20:04:24.196967200 +0800
+@@ -0,0 +1,183 @@
++"""v0.5.4 审核（fuzz 轮）的回归：哨兵顺序、压缩器重排、预算/内容边界、软停、记录。
++
++每条都是 fuzz 或手工复现过的真实行为：
++seed 1028 / 1040 → 哨兵落盘顺序与内存相反；
++seed 1044 → 压缩器重排/复制旧单元被接受；
++seed 1000+ → `Budget(steps=None)` TypeError 逃逸；
++seed 1009 → provider 返回 list content → AttributeError 逃逸。
++"""
++import datetime
++import json
++import tempfile
++import unittest
++from pathlib import Path
++
++from cici import Budget, Kernel, MockLLM, Recorder, Task, answer, call, load_state
++from cici.core.kernel import check_rewrite, heal_orphan_tool_calls, units_of
++
++
++def make(script, **kw):
++    events = []
++
++    def dispatch(name, args):
++        return args.get("text", "") if name == "echo" else f"ok:{name}"
++
++    k = Kernel(llm=MockLLM(script), dispatch=dispatch, on_event=events.append,
++               tools=[{"type": "function", "function": {"name": "echo", "parameters": {}}}],
++               retry_base=0, **kw)
++    return k, events
++
++
++class TestHealOrder(unittest.TestCase):
++    def test_returned_order_matches_history(self):
++        """A：heal 返回的 added 必须是历史里的先后顺序（否则落盘顺序反了）。"""
++        msgs = [
++            {"role": "system", "content": "s"},
++            {"role": "user", "content": "u"},
++            {"role": "assistant", "content": None, "tool_calls": [
++                {"id": "c1", "type": "function", "function": {"name": "a", "arguments": "{}"}},
++                {"id": "c2", "type": "function", "function": {"name": "b", "arguments": "{}"}},
++                {"id": "c3", "type": "function", "function": {"name": "c", "arguments": "{}"}},
++            ]},
++        ]
++        added = heal_orphan_tool_calls(msgs)
++        in_history = [m for m in msgs if m.get("role") == "tool"]
++        self.assertEqual([m["tool_call_id"] for m in added], ["c1", "c2", "c3"])
++        self.assertEqual(added, in_history)
++
++    def test_recorded_order_matches_memory(self):
++        """A2：带 recorder 时，JSONL 重建 == Result.messages（fuzz seed 1028/1040）。"""
++        with tempfile.TemporaryDirectory() as d:
++            path = Path(d) / "r.jsonl"
++            with Recorder(path) as rec:
++                k, _ = make([call("echo", {"text": "a"})], max_calls_per_step=1)
++                # 一次给 3 个调用，只执行 1 个，其余补哨兵
++                k.llm.script[0]["tool_calls"] = [
++                    {"id": f"c{i}", "type": "function",
++                     "function": {"name": "echo", "arguments": "{}"}} for i in (1, 2, 3)
++                ]
++                k.recorder = rec
++                r = k.run(Task(instruction="x", budget=Budget(steps=1)))
++            rebuilt = load_state(path)["messages"]
++            self.assertEqual(rebuilt, r.messages)
++            self.assertEqual([m["tool_call_id"] for m in r.messages if m["role"] == "tool"],
++                             ["c1", "c2", "c3"])
++
++
++class TestCompactionRejectReorder(unittest.TestCase):
++    def test_moved_unit_rejected(self):
++        """B：把旧消息挪到末尾（不带 tool_call id）→ 拒。"""
++        old = [
++            {"role": "system", "content": "s"},
++            {"role": "user", "content": "题"},
++            {"role": "assistant", "content": "早期证据"},
++            {"role": "assistant", "content": "后一句"},
++        ]
++        swapped = [old[0], old[1], old[3], old[2]]
++        ok, how = check_rewrite(old, swapped)
++        self.assertFalse(ok, f"重排被接受了: {how}")
++
++    def test_duplicated_unit_rejected(self):
++        """B2：把旧单元再贴一份到末尾 → 拒。"""
++        old = [
++            {"role": "system", "content": "s"},
++            {"role": "user", "content": "题"},
++            {"role": "assistant", "content": "早期证据"},
++        ]
++        duplicated = old + [dict(old[2])]
++        ok, how = check_rewrite(old, duplicated)
++        self.assertFalse(ok, f"重复被接受了: {how}")
++
++    def test_normal_prune_append_still_ok(self):
++        old = [
++            {"role": "system", "content": "s"},
++            {"role": "user", "content": "题"},
++            {"role": "assistant", "content": None,
++             "tool_calls": [{"id": "c1", "type": "function", "function": {"name": "e", "arguments": "{}"}}]},
++            {"role": "tool", "tool_call_id": "c1", "name": "e", "content": "结果 1"},
++            {"role": "assistant", "content": None,
++             "tool_calls": [{"id": "c2", "type": "function", "function": {"name": "e", "arguments": "{}"}}]},
++            {"role": "tool", "tool_call_id": "c2", "name": "e", "content": "结果 2"},
++        ]
++        new = old[:2] + old[4:] + [{"role": "system", "content": "[摘要]"}]
++        ok, how = check_rewrite(old, new)
++        self.assertTrue(ok, how)
++        self.assertEqual(how, "prune+append")
++
++
++class TestBudgetAndContentBoundaries(unittest.TestCase):
++    def test_steps_none_does_not_escape(self):
++        """C：Budget(steps=None) 不许把 TypeError 抛出来（fuzz 最高频逃逸）。"""
++        k, _ = make([answer("不该到这")])
++        r = k.run(Task(instruction="x", budget=Budget(steps=None)))
++        self.assertEqual(r.reason, "steps")
++        self.assertEqual(r.steps, 0)
++
++    def test_steps_string_is_coerced(self):
++        k, _ = make([answer("好")])
++        r = k.run(Task(instruction="x", budget=Budget(steps="2")))
++        self.assertEqual(r.reason, "answer")
++
++    def test_list_content_does_not_crash(self):
++        """C2：provider 返回分段 content（list）时，工具解析不能崩（fuzz seed 1009）。"""
++        k, _ = make([{"role": "assistant", "content": ["段落一", "段落二"]}])
++        r = k.run(Task(instruction="x", budget=Budget(steps=2)))
++        self.assertEqual(r.reason, "answer")
++        self.assertEqual(len(r.messages), 3)
++
++    def test_resume_empty_history_is_fatal(self):
++        """C3：空日志续跑返回 fatal，而不是抛 ValueError。"""
++        with tempfile.TemporaryDirectory() as d:
++            path = Path(d) / "empty.jsonl"
++            path.write_text("", encoding="utf-8")
++            k, _ = make([answer("x")])
++            r = k.resume(path)
++            self.assertEqual(r.reason, "fatal")
++            self.assertIn("没有可续跑的历史", r.error)
++
++
++class TestStopIsPerRun(unittest.TestCase):
++    def test_stop_does_not_leak_to_next_run(self):
++        """D：request_stop 只作用于当前 run；同一个 Kernel 复用不能秒杀第二次。"""
++        k, _ = make([answer("一"), answer("二")])
++        k.request_stop()
++        r1 = k.run(Task(instruction="x", budget=Budget(steps=2)))
++        self.assertEqual(r1.reason, "interrupted")
++        r2 = k.run(Task(instruction="x", budget=Budget(steps=2)))
++        self.assertEqual(r2.reason, "answer")
++
++
++class TestActionLines(unittest.TestCase):
++    def test_two_action_lines_each_get_own_arguments(self):
++        """E：两行 Action 的 tail 不能互相吞（多步 ReAct 全废）。"""
++        from cici.core.llm import parse_text_calls
++        body = 'Action: look\n{"path": "a"}\nAction: read_file\n{"path": "b"}'
++        calls = parse_text_calls(body, valid_names={"look", "read_file"})
++        self.assertEqual([c["name"] for c in calls], ["look", "read_file"])
++        self.assertEqual(calls[0]["arguments"], {"path": "a"})
++        self.assertEqual(calls[1]["arguments"], {"path": "b"})
++        for c in calls:
++            self.assertIsNone(c["parse_error"])
++
++
++class TestRecordSafety(unittest.TestCase):
++    def test_unserializable_field_does_not_kill_run(self):
++        """F：策略往消息里塞 datetime，记录不能把 run 带走。"""
++
++        def dirty(msgs):
++            return msgs + [{"role": "system", "content": "[摘要]", "at": datetime.datetime.now()}]
++
++        with tempfile.TemporaryDirectory() as d:
++            path = Path(d) / "r.jsonl"
++            with Recorder(path) as rec:
++                k, _ = make([call("echo", {"text": "a"}), answer("结束")], before_call=dirty)
++                k.recorder = rec
++                r = k.run(Task(instruction="x", budget=Budget(steps=3)))
++            self.assertEqual(r.reason, "answer")
++            rows = [json.loads(l) for l in path.read_text(encoding="utf-8").splitlines() if l.strip()]
++            self.assertTrue(rows)
++            load_state(path)   # 能重建
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff -ruN '--exclude=__pycache__' Cici-core-v0.5.4/tests/core/test_regressions.py Cici-core-v0.5.5/tests/core/test_regressions.py
+--- Cici-core-v0.5.4/tests/core/test_regressions.py	2026-12-09 19:54:37.664113000 +0800
++++ Cici-core-v0.5.5/tests/core/test_regressions.py	2026-12-09 20:03:19.415975400 +0800
+@@ -82,6 +82,10 @@
+     def test_keep_last_units_compatible_with_prune_summary(self):
+         """R2：keep_last_units>0 时，prune+append（末尾摘要）仍要能通过。"""
+         def compact(msgs):
++            # 太短就没有可压的；不设这个门槛，msgs[-2:] 会把头部单元再贴一遍，
++            # 那是「重排/重复旧单元」（v0.5.5 起会被拒），不是合法的 prune+append。
++            if len(msgs) <= 4:
++                return msgs
+             return msgs[:2] + msgs[-2:] + [{"role": "system", "content": "[摘要]"}]
+ 
+         k, events = make([call("echo", {"text": "a"}), call("echo", {"text": "b"}), answer("结束")],

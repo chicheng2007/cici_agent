@@ -1,0 +1,862 @@
+diff -ruN '--exclude=__pycache__' Cici-core-v1.2.0/CHANGELOG.md Cici-core-v1.3.1/CHANGELOG.md
+--- Cici-core-v1.2.0/CHANGELOG.md	2026-12-09 21:34:32.205583900 +0800
++++ Cici-core-v1.3.1/CHANGELOG.md	2026-12-09 21:36:14.970760600 +0800
+@@ -2,6 +2,77 @@
+ 
+ 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本约定见 `VERSIONING.md`。
+ 
++## [1.3.1] - 2026-12-09
++
++分层约束（`Cici内核v1.3.1审核.md`）：每层只和**相邻的下一层**交互，并加一条架构测试守着它。
++239 用例全绿。
++
++### 重构
++
++- **runtime 不再直接碰 `cici.storage`**：`Recorder` / `load_state` 由 `cici.engine` 转发
++  （内核本来就负责历史持久化），runtime 只 import `engine` + `tools`。
++- **`cici/engine/__init__.py` 成为引擎层的公开门面**：`Kernel` / `Budget` / `Task` / `Result` /
++  `Compressor` / `LLM` / `LLMError` / `Recorder` / `load_state` / 护栏函数。
++- 层序（单向，只依赖下一层）：
++
++  ```
++  runtime    →  tools, engine
++  providers  →  engine.ports
++  engine     →  storage
++  tools      →  （叶子）
++  storage    →  （叶子）
++  ```
++
++### 架构测试
++
++新增 `tests/test_layers.py`（5 条）：AST 扫每个包的实际 import，断言
++
++- 每层依赖 ⊆ 允许的下一层；
++- `runtime` 不含 `cici.storage`；
++- `storage` / `tools` 是叶子（不依赖任何 cici 包）；
++- `engine` 不依赖 `providers`（只认端口）；
++- `providers` 只从 `engine.ports` 导入。
++
++以后谁在 runtime 里写 `from ..storage import ...`，测试直接红。
++
++### 测试
++
++234 → 239（`tests/test_layers.py` 5 条）。
++
++
++## [1.3.0] - 2026-12-09
++
++运行时层（`Cici内核v1.3.0审核.md`）：`cici/runtime/` 的 `Runtime` + `Session`。
++内核与工具层都不动，234 用例全绿。
++
++### 新增
++
++- **`cici/runtime/session.py`**：`Session` = 一个 JSONL + 一个 `Kernel` + 一条事件队列。
++  - `send(text)`：首轮 `run(Task(instruction=text))`；之后「往 JSONL 追加 user 消息 + `resume`」实现多轮，
++    `instruction=""` 跳过题面校验。同一会话同时只跑一轮（并发 `send` 直接报错，不排队）。
++  - `events()`：阻塞生成器，帧就是内核事件（`type` = `Event.kind`），末尾补一帧 `result` 再收尾。
++  - `approve(call_id, ok)`：挂到 `Registry.approval` 上；`requires_approval` 的工具执行前
++    发 `approval_request` 事件并阻塞等裁决（超时 = 拒绝）。也可以给 Session 传一个外部 `approval`
++    回调（例如前端直接问），有回调就不走事件等待。
++  - `cancel()`：`request_stop` + 释放等待中的审批（按拒绝）。
++  - `history()`：从 JSONL 重建（磁盘即真相）；`running` / `wait()` / `close()`。
++- **`cici/runtime/runtime.py`**：`Runtime` 管一个目录（默认 `runs/`），一个会话一个 JSONL。
++  - `create(session_id=None, system=..., budget=..., extra_tools=[...])` / `get(id)` / `list()` / `close()`
++  - `get(id)` 从磁盘恢复历史（重启后继续同一个会话）
++- **顶层导出**：`from cici import Runtime, Session`。
++
++### 设计取舍
++
++- **不共享事件总线**：每个 `Session` 自己一条队列，前端按会话订阅即可；`Runtime` 只做生命周期。
++- **不改内核**：多轮、审批、取消全部靠既有接口（`resume` / `request_stop` / `Registry.approval`）。
++- **不做 HTTP/WS**：那是前端的事，`events()` 的输出直接就是 SSE/WS 的帧。
++
++### 测试
++
++224 → 234（`tests/test_runtime.py` 10 条）：单轮事件序列、多轮追加 user、并发 `send` 拒绝、
++审批拒绝拦工具、外部审批回调、`cancel` 中断、磁盘恢复、未知会话、自定义工具可见可调。
++
++
+ ## [1.2.0] - 2026-12-09
+ 
+ 工具抽象层（`Cici内核v1.2.0审核.md`）：`Tool` 协议 + `Registry`，四个内置工具从「写死的 if 链」
+diff -ruN '--exclude=__pycache__' Cici-core-v1.2.0/cici/engine/__init__.py Cici-core-v1.3.1/cici/engine/__init__.py
+--- Cici-core-v1.2.0/cici/engine/__init__.py	2026-12-09 21:34:31.953486400 +0800
++++ Cici-core-v1.3.1/cici/engine/__init__.py	2026-12-09 21:35:19.986460600 +0800
+@@ -1 +1,21 @@
+-"""cici.engine"""
++"""引擎层：循环、数据类、不变量、解析、用量、分派、事件、端口、压缩策略。
++
++对外只暴露这一层的公开面；历史持久化（`Recorder` / `load_state`）由这里转发，
++所以上层（runtime）不需要知道 `cici.storage` 的存在。
++"""
++from __future__ import annotations
++
++from ..storage.journal import load_messages, load_state, read_events
++from ..storage.record import Recorder
++from .compress import Compressor
++from .invariants import check_rewrite, heal_orphan_tool_calls, units_of, verify_pairing
++from .kernel import Kernel
++from .models import Budget, Result, Task, estimate_step_cost
++from .ports import LLM, LLMError
++
++__all__ = [
++    "Kernel", "Budget", "Task", "Result", "Compressor", "estimate_step_cost",
++    "LLM", "LLMError",
++    "Recorder", "load_messages", "load_state", "read_events",
++    "check_rewrite", "heal_orphan_tool_calls", "units_of", "verify_pairing",
++]
+diff -ruN '--exclude=__pycache__' Cici-core-v1.2.0/cici/__init__.py Cici-core-v1.3.1/cici/__init__.py
+--- Cici-core-v1.2.0/cici/__init__.py	2026-12-09 21:34:32.058234200 +0800
++++ Cici-core-v1.3.1/cici/__init__.py	2026-12-09 21:36:14.978890800 +0800
+@@ -5,13 +5,15 @@
+     cici.engine     循环（Kernel）、数据类、历史不变量、解析、分派、事件、用量、压缩策略
+     cici.providers  模型客户端（OpenAI 兼容 + Mock）
+     cici.storage    JSONL 写入器与读取重建
+-    cici.tools      工具层（build 装配 + 内置 exec/read/write/list）
++    cici.tools      工具层（Tool 协议 + Registry + 内置 exec/read/write/list）
++    cici.runtime    运行时（Session / Runtime：多轮、事件、审批、取消）
+ 
+ `cici.core` 是兼容层：老的 `cici.core.*` 导入全部转发到新位置。
+ 
+ 顶层只做便利导出：`from cici import Kernel, Task, Budget` 照常可用。
+ """
+ from .engine.compress import Compressor
++from .runtime import Runtime, Session
+ from .core import (
+     FORMAT_VERSION,
+     USAGE_FIELD_HINTS,
+@@ -39,11 +41,11 @@
+ )
+ 
+ __all__ = [
+-    "Kernel", "Task", "Budget", "Result", "Event", "Compressor",
++    "Kernel", "Task", "Budget", "Result", "Event", "Compressor", "Runtime", "Session",
+     "OpenAILLM", "MockLLM", "LLMError", "call", "answer",
+     "Recorder", "load_messages", "load_state", "read_events",
+     "FORMAT_VERSION", "FormatError",
+     "tool_calls_of", "extract_usage", "USAGE_FIELD_HINTS",
+     "heal_orphan_tool_calls", "verify_pairing", "units_of", "check_rewrite",
+ ]
+-__version__ = "1.2.0"
++__version__ = "1.3.1"
+diff -ruN '--exclude=__pycache__' Cici-core-v1.2.0/cici/runtime/__init__.py Cici-core-v1.3.1/cici/runtime/__init__.py
+--- Cici-core-v1.2.0/cici/runtime/__init__.py	1970-01-01 08:00:00.000000000 +0800
++++ Cici-core-v1.3.1/cici/runtime/__init__.py	2026-12-09 21:34:27.000000000 +0800
+@@ -0,0 +1,15 @@
++"""运行时：会话与调度。
++
++    rt = Runtime(llm, root="runs")
++    s = rt.create()
++    s.send("帮我看看工作区")
++    for ev in s.events():
++        ...
++    s.cancel() / s.approve(call_id, True)
++
++不做的事：HTTP/WS（前端自己接）、多 agent 编排、权限沙箱。
++"""
++from .runtime import Runtime
++from .session import Session
++
++__all__ = ["Runtime", "Session"]
+diff -ruN '--exclude=__pycache__' Cici-core-v1.2.0/cici/runtime/runtime.py Cici-core-v1.3.1/cici/runtime/runtime.py
+--- Cici-core-v1.2.0/cici/runtime/runtime.py	1970-01-01 08:00:00.000000000 +0800
++++ Cici-core-v1.3.1/cici/runtime/runtime.py	2026-12-09 21:35:23.786698100 +0800
+@@ -0,0 +1,119 @@
++"""Runtime：会话的创建、查找、列举。
++
++一个 Runtime 管一个目录（默认 `runs/`），一个会话一个 JSONL：
++
++    rt = Runtime(llm=OpenAILLM(...), root="runs", budget=Budget(steps=40))
++    s = rt.create()                 # 新会话，id 自动生成
++    s = rt.get("abc123")            # 已有会话（从磁盘恢复历史）
++    rt.list()                       # ["abc123", ...]
++    rt.close()
++
++`Runtime` 不共享事件总线：每个 `Session` 自己一条队列，前端按会话订阅即可。
++并发：不同会话可以同时跑（内核无全局状态）；同一个会话同时只跑一轮。
++"""
++from __future__ import annotations
++
++import uuid
++from pathlib import Path
++from typing import Callable
++
++from ..engine import Budget
++from ..tools import Tool
++from .session import Session
++
++
++class Runtime:
++    def __init__(
++        self,
++        llm,
++        root: str | Path = "runs",
++        *,
++        workspace: str | Path = ".",
++        system: str | None = None,
++        budget: Budget | None = None,
++        extra_tools: list[Tool] | None = None,
++        approval: Callable[[Tool, dict], bool] | None = None,
++        approval_timeout: float = 600.0,
++        judge_history: bool = True,
++        keep_last_units: int = 4,
++    ) -> None:
++        self.llm = llm
++        self.root = Path(root)
++        self.root.mkdir(parents=True, exist_ok=True)
++        self.workspace = Path(workspace)
++        self.system = system
++        self.budget = budget or Budget()
++        self.extra_tools = list(extra_tools or [])
++        self.approval = approval
++        self.approval_timeout = approval_timeout
++        self.judge_history = judge_history
++        self.keep_last_units = keep_last_units
++        self._sessions: dict[str, Session] = {}
++
++    # ---------- 会话管理
++    def create(self, session_id: str | None = None, *,
++               system: str | None = None,
++               budget: Budget | None = None,
++               extra_tools: list[Tool] | None = None) -> Session:
++        sid = session_id or uuid.uuid4().hex[:12]
++        if sid in self._sessions:
++            raise ValueError(f"会话已存在：{sid}")
++        path = self.root / f"{sid}.jsonl"
++        if path.exists():
++            raise ValueError(f"已有同名记录：{path}（用 get() 打开）")
++        session = Session(
++            sid, self.llm, path,
++            workspace=self.workspace,
++            system=system if system is not None else self.system,
++            budget=budget or self.budget,
++            extra_tools=self.extra_tools + list(extra_tools or []),
++            approval=self.approval,
++            approval_timeout=self.approval_timeout,
++            judge_history=self.judge_history,
++            keep_last_units=self.keep_last_units,
++        )
++        self._sessions[sid] = session
++        return session
++
++    def get(self, session_id: str) -> Session:
++        """打开已有会话（内存里没有就从磁盘恢复历史）。"""
++        if session_id in self._sessions:
++            return self._sessions[session_id]
++        path = self.root / f"{session_id}.jsonl"
++        if not path.exists():
++            raise KeyError(f"没有这个会话：{session_id}")
++        session = Session(
++            session_id, self.llm, path,
++            workspace=self.workspace,
++            system=self.system,
++            budget=self.budget,
++            extra_tools=self.extra_tools,
++            approval=self.approval,
++            approval_timeout=self.approval_timeout,
++            judge_history=self.judge_history,
++            keep_last_units=self.keep_last_units,
++        )
++        self._sessions[session_id] = session
++        return session
++
++    def list(self) -> list[str]:
++        return sorted(p.stem for p in self.root.glob("*.jsonl"))
++
++    def close(self, session_id: str | None = None) -> None:
++        if session_id is None:
++            for s in list(self._sessions.values()):
++                s.close()
++            self._sessions.clear()
++            return
++        session = self._sessions.pop(session_id, None)
++        if session is not None:
++            session.close()
++
++    def __contains__(self, session_id: object) -> bool:
++        return (self.root / f"{session_id}.jsonl").exists()
++
++    def __repr__(self) -> str:
++        return f"<Runtime root={self.root} sessions={len(self._sessions)}>"
++
++
++__all__ = ["Runtime"]
+diff -ruN '--exclude=__pycache__' Cici-core-v1.2.0/cici/runtime/session.py Cici-core-v1.3.1/cici/runtime/session.py
+--- Cici-core-v1.2.0/cici/runtime/session.py	1970-01-01 08:00:00.000000000 +0800
++++ Cici-core-v1.3.1/cici/runtime/session.py	2026-12-09 21:35:23.778773000 +0800
+@@ -0,0 +1,191 @@
++"""会话：一个 JSONL + 一个 Kernel + 一条事件队列。
++
++前端只跟 `Session` 打交道：
++
++    s = rt.create("s1")
++    s.send("帮我看看工作区")        # 起一轮
++    for ev in s.events():           # 阻塞生成器；转成 SSE / WS 帧
++        ...
++    s.send("再看看 .env")           # 多轮：追加 user 消息再续跑
++    s.cancel()                      # 中断（当前步收尾，历史已落盘）
++    s.approve(call_id, True)        # 审批（requires_approval 的工具执行前阻塞等这一句）
++
++设计约束：
++  - 不改内核契约：多轮 = 「往 JSONL 追加 user 消息 + resume」，审批 = `Registry.approval`；
++  - 一个会话同一时刻只跑一轮（`send` 时上一轮没结束会直接报错，不排队）；
++  - 事件是 dict，`type` 即内核 `Event.kind`，末尾补一帧 `result`，再以 `None` 收尾。
++"""
++from __future__ import annotations
++
++import itertools
++import queue
++import threading
++import uuid
++from pathlib import Path
++from typing import Any, Callable, Iterator
++
++from ..engine import Kernel, Recorder, load_state
++from ..engine.models import Budget, Task
++from ..tools import Registry, Tool, builtin_tools
++
++
++class Session:
++    """一个会话 = 一个 JSONL 文件 + 一个内核 + 一条事件队列。"""
++
++    def __init__(
++        self,
++        session_id: str,
++        llm,
++        path: str | Path,
++        *,
++        workspace: str | Path = ".",
++        system: str | None = None,
++        budget: Budget | None = None,
++        extra_tools: list[Tool] | None = None,
++        approval: Callable[[Tool, dict], bool] | None = None,
++        approval_timeout: float = 600.0,
++        judge_history: bool = True,
++        keep_last_units: int = 4,
++    ) -> None:
++        self.id = session_id
++        self.llm = llm
++        self.path = Path(path)
++        self.path.parent.mkdir(parents=True, exist_ok=True)
++        self.workspace = Path(workspace)
++        self.budget = budget or Budget()
++        self.approval_timeout = approval_timeout
++        self.judge_history = judge_history
++
++        self.registry = Registry(builtin_tools(self.workspace), approval=self._approval)
++        for tool in extra_tools or []:
++            self.registry.register(tool, replace=True)
++        self._approval_fn = approval      # 外部裁决回调；None = 一律批准
++
++        self._q: queue.Queue[dict | None] = queue.Queue()
++        self._thread: threading.Thread | None = None
++        self._lock = threading.Lock()
++        self._seq = itertools.count(1)
++        self._pending: dict[str, threading.Event] = {}
++        self._decisions: dict[str, bool] = {}
++        self._rounds = 0
++
++        self.kernel = Kernel(
++            llm=llm,
++            dispatch=self.registry.dispatch,
++            tools=self.registry.specs(),
++            system=system,
++            recorder=Recorder(self.path, model=getattr(llm, "model", None)),
++            on_event=self._on_event,
++            keep_last_units=keep_last_units,
++        )
++
++    # ---------- 前端接口
++    @property
++    def running(self) -> bool:
++        return self._thread is not None and self._thread.is_alive()
++
++    def send(self, text: str) -> str:
++        """发一条用户消息，起一轮（首轮 run，之后 resume）。返回会话 id。"""
++        if self.running:
++            raise RuntimeError("上一轮还在跑：先 cancel() 或等 events() 结束")
++        if not text.strip():
++            raise ValueError("消息不能为空")
++        if self._rounds == 0:
++            task = Task(instruction=text, workspace=self.workspace, budget=self.budget,
++                        judge_history=self.judge_history)
++        else:
++            # 多轮：把新消息写进历史，再让内核从历史续跑（instruction 为空 → 跳过题面校验）
++            with Recorder(self.path) as rec:
++                rec.append("message", 0, {"role": "user", "content": text})
++            task = Task(instruction="", workspace=self.workspace, budget=self.budget,
++                        judge_history=self.judge_history)
++        self._rounds += 1
++        self._thread = threading.Thread(target=self._loop, args=(task,), daemon=True)
++        self._thread.start()
++        return self.id
++
++    def events(self) -> Iterator[dict]:
++        """阻塞生成器：事件帧 → `result` 帧 → 结束。"""
++        while True:
++            ev = self._q.get()
++            if ev is None:
++                return
++            yield ev
++
++    def cancel(self) -> None:
++        """软停：当前步收尾、历史落盘；等待中的审批按拒绝释放。"""
++        self.kernel.request_stop()
++        for cid, evt in list(self._pending.items()):
++            self._decisions[cid] = False
++            evt.set()
++
++    def approve(self, call_id: str, allowed: bool) -> None:
++        evt = self._pending.get(call_id)
++        if evt is None:
++            return
++        self._decisions[call_id] = bool(allowed)
++        evt.set()
++
++    def history(self) -> list[dict]:
++        """从 JSONL 重建的消息历史（磁盘即真相）。"""
++        try:
++            return load_state(self.path)["messages"]
++        except Exception:
++            return []
++
++    def wait(self, timeout: float | None = None) -> bool:
++        if self._thread is None:
++            return True
++        self._thread.join(timeout)
++        return not self._thread.is_alive()
++
++    def close(self) -> None:
++        self.cancel()
++        self.wait(5)
++        self.kernel.close()
++
++    def __repr__(self) -> str:
++        return f"<Session {self.id} rounds={self._rounds} running={self.running}>"
++
++    # ---------- 内部
++    def _loop(self, task: Task) -> None:
++        try:
++            if task.instruction:
++                result = self.kernel.run(task)
++            else:
++                result = self.kernel.resume(self.path, task=task)
++            self._q.put({"type": "result", "reason": result.reason, "answer": result.answer,
++                         "cost": result.cost, "steps": result.steps,
++                         "usage": dict(result.usage), "error": result.error})
++        except Exception as e:                      # 内核不抛；这里是兜底
++            self._q.put({"type": "fatal", "error": f"{type(e).__name__}: {e}"})
++        finally:
++            self._q.put(None)
++
++    def _on_event(self, event) -> None:
++        data: dict[str, Any] = {"type": event.kind, "step": event.step}
++        data.update(event.data or {})
++        self._q.put(data)
++
++    def _approval(self, tool: Tool, args: dict) -> bool:
++        """Registry 的审批钩子：发事件，等前端裁决（超时 = 拒绝）。"""
++        if self._approval_fn is not None:
++            try:
++                return bool(self._approval_fn(tool, args))
++            except Exception:
++                return False
++        cid = f"ap_{next(self._seq)}"
++        evt = threading.Event()
++        with self._lock:
++            self._pending[cid] = evt
++        self._q.put({"type": "approval_request", "call_id": cid,
++                     "name": tool.name, "arguments": args})
++        if not evt.wait(self.approval_timeout):
++            self._decisions[cid] = False
++        allowed = self._decisions.pop(cid, False)
++        with self._lock:
++            self._pending.pop(cid, None)
++        return allowed
++
++
++__all__ = ["Session"]
+diff -ruN '--exclude=__pycache__' Cici-core-v1.2.0/KERNEL.md Cici-core-v1.3.1/KERNEL.md
+--- Cici-core-v1.2.0/KERNEL.md	2026-12-09 21:34:32.204505300 +0800
++++ Cici-core-v1.3.1/KERNEL.md	2026-12-09 21:36:14.987554600 +0800
+@@ -1,10 +1,11 @@
+ # Cici 内核文档
+ 
+-> 版本：1.1.1（2026-12-09）
++> 版本：1.3.1（2026-12-09）
+ > 模块（按层，单向依赖，无环）：`cici.engine`（循环 / 数据类 / 不变量 / 解析 / 用量 / 分派 / 事件 /
+ > 端口 / 压缩策略）→ `cici.storage`；`cici.providers` → `cici.engine.ports`；
++> `cici.runtime`（Session / Runtime）→ `tools` / `engine`；**每层只依赖相邻的下一层**；
+ > `cici.core` 是兼容层（转发到上述三个包）
+-> 测试：`tests/`（161 内核用例 + 50 工具用例，`python3 -m unittest discover -s tests`）
++> 测试：`tests/`（161 内核用例 + 63 工具用例 + 10 运行时用例，`python3 -m unittest discover -s tests`）
+ > fuzz：`scripts/fuzz_cici.py`、`fuzz_cici_deep.py`、`fuzz_http.py`、`fuzz_integration.py`、`fuzz_tools.py`
+ 
+ **1.0.0**：0.5.11 的接口冻结版（无代码改动）。冻结清单见 `CHANGELOG.md` 的 `[1.0.0]` 条目。
+diff -ruN '--exclude=__pycache__' Cici-core-v1.2.0/README.md Cici-core-v1.3.1/README.md
+--- Cici-core-v1.2.0/README.md	2026-12-09 21:34:32.205583900 +0800
++++ Cici-core-v1.3.1/README.md	2026-12-09 21:36:14.978890800 +0800
+@@ -1,7 +1,7 @@
+ # Cici
+ 
+ > 模块化的 agent 引擎：一个循环、一份消息历史、一次模型调用。
+-> 不绑定供应商、不绑定工具、不绑定 UI。当前版本 **1.2.0**，接口已冻结。
++> 不绑定供应商、不绑定工具、不绑定 UI。当前版本 **1.3.1**，接口已冻结。
+ 
+ Cici 只做四件事：**维护历史、调模型、分派工具、判断停**。
+ 它不认识 CTF，不认识 flag，不认识具体工具——那些都在外面。
+@@ -93,6 +93,29 @@
+ 
+ ---
+ 
++## 运行时（1.3.0）
++
++前端要的「会话」在这里：
++
++```python
++from cici import Budget, OpenAILLM, Runtime
++
++rt = Runtime(OpenAILLM(base_url="...", api_key="TOKEN", model="deepseek-chat"),
++             root="runs", workspace="challenge",
++             budget=Budget(steps=40, cost=2.0, price_in=1.0, price_out=4.0))
++
++s = rt.create()                    # 新会话；rt.get("id") 打开已有会话（从磁盘恢复历史）
++s.send("帮我找 flag")
++for ev in s.events():              # {"type": "assistant" | "tool_start" | "approval_request" | ...}
++    push(ev)                       #   前端转成 SSE / WebSocket 帧
++s.send("再看看 .env")              # 多轮：追加 user 消息再续跑
++s.approve(call_id, True)           # 审批（exec 默认需要）；s.cancel() 中断
++s.history()                        # 消息列表
++```
++
++`Runtime.list()` 列出会话，一个会话一个 JSONL；`approval=` 可以直接注入外部裁决回调，
++不注入就走 `approval_request` 事件等前端。
++
+ ## 目录分层
+ 
+ ```
+@@ -109,11 +132,22 @@
+ │   └── compress.py     默认压缩策略
+ ├── providers/     模型适配器（llm.py：OpenAI 兼容 + Mock）
+ ├── storage/       JSONL 写入器（record.py）与读取重建（journal.py）
+-├── tools/         内置工具：exec / read_file / write_file / list_dir
++├── tools/         工具层：Tool 协议 + Registry + 内置 exec/read_file/write_file/list_dir
++├── runtime/       Session / Runtime（多轮、事件、审批、取消）
+ └── core/          兼容层：老的 cici.core.* 全部转发到上面三个包
+ ```
+ 
+-依赖单向、无环：`engine → storage`，`providers → engine.ports`，`tools` 独立。
++依赖严格单向，**每层只和相邻的下一层交互**：
++
++```
++runtime    → tools, engine
++providers  → engine.ports
++engine     → storage
++tools      → （叶子）
++storage    → （叶子）
++```
++
++`tests/test_layers.py` 用 AST 扫 import 守着这条：runtime 里出现 `cici.storage` 就红。
+ 
+ ---
+ 
+@@ -282,9 +316,10 @@
+ 
+ ## 路线
+ 
+-1. `tools/tool.py` + `registry.py`：Tool 协议 + 注册表（工具可插拔，`cici.tools` 降级为 builtin）
+-2. `runtime/`：`Session` / `Runtime`（多会话、并发、取消、事件总线、审批）
++1. ~~`tools/tool.py` + `registry.py`：Tool 协议 + 注册表~~（1.2.0）
++2. ~~`runtime/`：`Session` / `Runtime`~~（1.3.0）
+ 3. `providers/` 注册表与流式；`storage/` 接口与 SQLite 实现
++4. 多 agent 编排、容器沙箱（`exec` 目前是宿主权限）
+ 
+ ---
+ 
+diff -ruN '--exclude=__pycache__' Cici-core-v1.2.0/tests/test_layers.py Cici-core-v1.3.1/tests/test_layers.py
+--- Cici-core-v1.2.0/tests/test_layers.py	1970-01-01 08:00:00.000000000 +0800
++++ Cici-core-v1.3.1/tests/test_layers.py	2026-12-09 21:35:41.029122400 +0800
+@@ -0,0 +1,86 @@
++"""分层契约：每层只和**相邻的下一层**交互。
++
++    runtime    →  tools, engine, providers(可选注入，不 import)
++    providers  →  engine.ports
++    engine     →  storage
++    tools      →  （无）
++    storage    →  （无）
++
++这条测试是架构护栏：以后谁在 runtime 里 `from ..storage import ...`，这里就红。
++"""
++import ast
++import pathlib
++import unittest
++
++CICI = pathlib.Path(__file__).resolve().parents[1] / "cici"
++
++#: 每层允许依赖的 cici 包（空集合 = 叶子层）
++ALLOWED = {
++    "runtime": {"cici.engine", "cici.tools"},
++    "providers": {"cici.engine"},
++    "engine": {"cici.storage"},
++    "storage": set(),
++    "tools": set(),
++}
++
++
++def package_deps(pkg: str) -> set[str]:
++    out: set[str] = set()
++    for p in (CICI / pkg).glob("*.py"):
++        tree = ast.parse(p.read_text(encoding="utf-8"))
++        for node in ast.walk(tree):
++            if isinstance(node, ast.ImportFrom) and node.level:
++                if node.level == 1:
++                    target = f"cici.{pkg}." + (node.module or "")
++                else:
++                    target = "cici." + (node.module or "")
++                parts = target.split(".")
++                if len(parts) >= 2 and parts[1]:
++                    dep = f"cici.{parts[1]}"
++                    if dep != f"cici.{pkg}":
++                        out.add(dep)
++            elif isinstance(node, ast.Import):
++                for alias in node.names:
++                    if alias.name.startswith("cici."):
++                        dep = "cici." + alias.name.split(".")[1]
++                        if dep != f"cici.{pkg}":
++                            out.add(dep)
++    return out
++
++
++class TestLayers(unittest.TestCase):
++    def test_each_layer_only_depends_on_next(self):
++        for pkg, allowed in ALLOWED.items():
++            with self.subTest(pkg=pkg):
++                got = package_deps(pkg)
++                self.assertTrue(
++                    got <= allowed,
++                    f"cici.{pkg} 依赖了 {sorted(got - allowed)}，只允许 {sorted(allowed)}",
++                )
++
++    def test_runtime_does_not_touch_storage(self):
++        self.assertNotIn("cici.storage", package_deps("runtime"))
++
++    def test_storage_and_tools_are_leaves(self):
++        self.assertEqual(package_deps("storage"), set())
++        self.assertEqual(package_deps("tools"), set())
++
++    def test_engine_does_not_depend_on_providers(self):
++        """引擎只认端口，不认识具体供应商。"""
++        self.assertNotIn("cici.providers", package_deps("engine"))
++
++    def test_providers_only_needs_engine_ports(self):
++        deps = package_deps("providers")
++        self.assertEqual(deps, {"cici.engine"})
++        # 更细：只允许 engine.ports
++        for p in (CICI / "providers").glob("*.py"):
++            tree = ast.parse(p.read_text(encoding="utf-8"))
++            for node in ast.walk(tree):
++                if isinstance(node, ast.ImportFrom) and node.level and node.module:
++                    if node.module.startswith("engine"):
++                        self.assertEqual(node.module, "engine.ports",
++                                         f"{p.name} 从 {node.module} 导入，只允许 engine.ports")
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff -ruN '--exclude=__pycache__' Cici-core-v1.2.0/tests/test_runtime.py Cici-core-v1.3.1/tests/test_runtime.py
+--- Cici-core-v1.2.0/tests/test_runtime.py	1970-01-01 08:00:00.000000000 +0800
++++ Cici-core-v1.3.1/tests/test_runtime.py	2026-12-09 21:34:28.000000000 +0800
+@@ -0,0 +1,182 @@
++"""Runtime / Session：多轮、事件、审批、取消、并发保护、磁盘恢复。
++
++只证明「前端需要的四件事」都通了，不重复测内核（那有 224 条）。
++"""
++import tempfile
++import threading
++import time
++import unittest
++from pathlib import Path
++
++from cici import Budget, MockLLM, answer, call
++from cici.runtime import Runtime, Session
++from cici.tools import Tool
++
++
++def make_rt(script, **kw):
++    d = Path(tempfile.mkdtemp())
++    rt = Runtime(MockLLM(script), root=d / "runs", workspace=d / "ws", **kw)
++    return rt, d
++
++
++class TestSingleRound(unittest.TestCase):
++    def test_events_then_result(self):
++        rt, _ = make_rt([call("exec", {"command": "true"}), answer("第一轮完成")])
++        s = rt.create("s1")
++        s.send("看看")
++        frames = []
++        for ev in s.events():
++            frames.append(ev["type"])
++            if ev["type"] == "approval_request":
++                s.approve(ev["call_id"], True)
++        self.assertIn("step_start", frames)
++        self.assertIn("assistant", frames)
++        self.assertIn("tool_end", frames)
++        self.assertEqual(frames[-1], "result")
++        rt.close()
++
++    def test_result_carries_answer_and_cost(self):
++        rt, _ = make_rt([answer("好了")])
++        s = rt.create("s2")
++        s.send("随便")
++        result = None
++        for ev in s.events():
++            if ev["type"] == "result":
++                result = ev
++        self.assertEqual(result["reason"], "answer")
++        self.assertEqual(result["answer"], "好了")
++        self.assertIn("usage", result)
++        rt.close()
++
++
++class TestMultiTurn(unittest.TestCase):
++    def test_second_turn_appends_user(self):
++        rt, _ = make_rt([call("exec", {"command": "true"}), answer("一"), answer("二")])
++        s = rt.create("s3")
++        s.send("第一问")
++        for ev in s.events():
++            if ev["type"] == "approval_request":
++                s.approve(ev["call_id"], True)
++        s.send("第二问")
++        result = None
++        for ev in s.events():
++            if ev["type"] == "result":
++                result = ev
++        self.assertEqual(result["answer"], "二")
++        contents = [m.get("content") for m in s.history()]
++        self.assertIn("第一问", contents)
++        self.assertIn("第二问", contents)
++        self.assertEqual(contents.count("第二问"), 1)
++        rt.close()
++
++    def test_concurrent_send_rejected(self):
++        started = threading.Event()
++
++        def slow(args):
++            started.set()
++            time.sleep(1.2)
++            return "慢"
++
++        rt, _ = make_rt([call("slow", {}), answer("完成")])
++        s = rt.create("s4", extra_tools=[Tool("slow", "慢工具", {"type": "object", "properties": {}},
++                                              run=slow)])
++        s.send("跑慢的")
++        self.assertTrue(started.wait(3))
++        with self.assertRaises(RuntimeError):
++            s.send("插一句")
++        for _ in s.events():
++            pass
++        rt.close()
++
++
++class TestApproval(unittest.TestCase):
++    def test_reject_blocks_tool(self):
++        executed = []
++        rt, _ = make_rt([call("exec", {"command": "rm -rf /"}), answer("好的")])
++        s = rt.create("s5")
++        s.send("删库")
++        for ev in s.events():
++            if ev["type"] == "approval_request":
++                s.approve(ev["call_id"], False)
++        tool_msgs = [m for m in s.history() if m.get("role") == "tool"]
++        self.assertTrue(tool_msgs)
++        self.assertIn("拒绝执行", str(tool_msgs[0]["content"]))
++        self.assertEqual(executed, [])
++        rt.close()
++
++    def test_external_approval_callback(self):
++        asked = []
++        rt, _ = make_rt([call("exec", {"command": "true"}), answer("ok")],
++                        approval=lambda tool, args: asked.append(tool.name) or True)
++        s = rt.create("s6")
++        s.send("跑")
++        for _ in s.events():
++            pass
++        self.assertEqual(asked, ["exec"])
++        rt.close()
++
++
++class TestCancel(unittest.TestCase):
++    def test_cancel_interrupts(self):
++        started = threading.Event()
++
++        def slow(args):
++            started.set()
++            time.sleep(1.0)
++            return "慢"
++
++        rt, _ = make_rt([call("slow", {}), answer("不该到这")])
++        s = rt.create("s7", extra_tools=[Tool("slow", "慢工具", {"type": "object", "properties": {}},
++                                              run=slow)])
++        s.send("跑")
++        self.assertTrue(started.wait(3))
++        s.cancel()
++        reason = None
++        for ev in s.events():
++            if ev["type"] == "result":
++                reason = ev["reason"]
++        self.assertEqual(reason, "interrupted")
++        rt.close()
++
++
++class TestPersistence(unittest.TestCase):
++    def test_get_restores_history(self):
++        rt, d = make_rt([answer("存下来")])
++        s = rt.create("s8")
++        s.send("记住这句")
++        for _ in s.events():
++            pass
++        rt.close()
++
++        # 新的 Runtime 实例（同一个目录）应能从磁盘恢复
++        rt2 = Runtime(MockLLM([answer("继续")]), root=d / "runs", workspace=d / "ws")
++        s2 = rt2.get("s8")
++        contents = [m.get("content") for m in s2.history()]
++        self.assertIn("记住这句", contents)
++        self.assertIn("s8", rt2.list())
++        rt2.close()
++
++    def test_unknown_session_raises(self):
++        rt, _ = make_rt([answer("x")])
++        with self.assertRaises(KeyError):
++            rt.get("不存在")
++        rt.close()
++
++
++class TestExtraTools(unittest.TestCase):
++    def test_custom_tool_is_visible_and_callable(self):
++        rt, _ = make_rt([call("flag", {}), answer("拿到")])
++        s = rt.create("s9", extra_tools=[Tool("flag", "报答案", {"type": "object", "properties": {}},
++                                              run=lambda a: "flag{from_tool}")])
++        s.send("去拿 flag")
++        for _ in s.events():
++            pass
++        tool_msgs = [m for m in s.history() if m.get("role") == "tool"]
++        self.assertIn("flag{from_tool}", str(tool_msgs[0]["content"]))
++        names = [sp["function"]["name"] for sp in s.registry.specs()]
++        self.assertIn("flag", names)
++        rt.close()
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff -ruN '--exclude=__pycache__' Cici-core-v1.2.0/TOOLS.md Cici-core-v1.3.1/TOOLS.md
+--- Cici-core-v1.2.0/TOOLS.md	2026-12-09 21:34:32.205583900 +0800
++++ Cici-core-v1.3.1/TOOLS.md	2026-12-09 21:36:14.991293900 +0800
+@@ -1,6 +1,6 @@
+ # Cici 工具层设计
+ 
+-> 版本：1.2.0（2026-12-09），**已实现**（`cici/tools/`，63 条独立测试）
++> 版本：1.3.1（2026-12-09），**已实现**（`cici/tools/`，63 条独立测试）
+ > 关联：`KERNEL.md`（内核契约）、`PLAN.md`（产品方案）
+ > 目标：四个工具足够 CTF，输出格式保证国模能读懂且不会撑爆上下文。
+ 

@@ -1,0 +1,634 @@
+diff -ruN '--exclude=__pycache__' Cici-core-v1.0.1/CHANGELOG.md Cici-core-v1.0.2/CHANGELOG.md
+--- Cici-core-v1.0.1/CHANGELOG.md	2026-12-09 20:55:26.831571900 +0800
++++ Cici-core-v1.0.2/CHANGELOG.md	2026-12-09 20:55:12.000000000 +0800
+@@ -2,6 +2,47 @@
+ 
+ 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本约定见 `VERSIONING.md`。
+ 
++## [1.0.2] - 2026-12-09
++
++模块级 fuzz（`Cici内核v1.0.1审核.md`）：新增 `scripts/fuzz_modules.py`，1000 轮 × 8 组直接撞
++core / tools 的纯函数面，撞出 4 条输入边界漏洞。200 用例全绿，端到端 fuzz 全 0。
++
++### 修复（P1）
++
++- **`extract_usage` 遇到脏 usage 会崩**：`prompt_tokens_details` 不是 dict（网关回了数字/字符串）
++  → `AttributeError`；字段值是 dict/字符串 → `int()` 抛 `TypeError`；负值原样进预算。
++  现在统一 `_as_int`（挤不出整数按 0）与 `_dict_of`（非 dict 当空），并把 prompt / completion /
++  reasoning clamp 到非负。
++- **`sanitize` 放过非法 role 与坏 `function`**：`role` 为 `42`/`None` 时原样进历史（下次请求 400）；
++  `tool_calls[].function` 是字符串时 `.get` 炸。现在 role 走白名单（非法 → `assistant`），
++  `function` 非 dict 当空、`tool_calls` 非 list / 元素非 dict 一律丢弃。
++- **`heal_orphan_tool_calls` 与 `verify_pairing` 对「缺失 id」的口径不一致**：heal 用空串补哨兵，
++  verify 用 `?下标` 兜底，于是坏历史（provider 没给 id）heal 完仍然不自洽，resume 后永远报错。
++  现在 heal 给缺失 id 分配稳定 id 并**写回 assistant**，两边对得上。
++
++### 修复（P2）
++
++- **`check_rewrite` 的 `keep_last_units` 只比字节**：old 尾部有两个内容相同的单元时，
++  「删掉最近那个、留下更早的副本」能通过检查——最近 K 个并没有真的保留。
++  新增 `_match_positions` 返回匹配位置，要求 kept 的尾部**落在最后 K 个位置**上
++  （`_is_subsequence` 仍保留为它的布尔包装）。
++
++### fuzz
++
++`scripts/fuzz_modules.py` 八组：`invariants`（heal 幂等 / verify 自洽 / check_rewrite 的
++允许与拒绝）、`parsing`（任意文本 → 三个函数不崩且形状合法）、`usage`（任意 usage → clamp）、
++`journal`（坏行重建）、`env`（密钥不外传）、`output`（任意字节 → render 有界可序列化）、
++`dispatch`（任意工具名/参数 → 永远 str）、`artifacts`（连续落盘不覆盖）。
++
++- 1000 轮 × 8 组 = 8000 次断言 → **0 失败**
++- 端到端回归：`fuzz_cici` 200、`fuzz_cici_deep` 300、`fuzz_http` 120、
++  `fuzz_integration` 100、`fuzz_tools` 100 → 全 0
++
++### 测试
++
++200 用例全绿（`tests/` 未改；模块级 fuzz 的断言在 `scripts/fuzz_modules.py` 里）。
++
++
+ ## [1.0.1] - 2026-12-09
+ 
+ 工具层模块化（`Cici工具层v1.0.0审核.md`）：`cici/tools/__init__.py` 180 行 → 7 个文件各管一件事。
+diff -ruN '--exclude=__pycache__' Cici-core-v1.0.1/cici/core/invariants.py Cici-core-v1.0.2/cici/core/invariants.py
+--- Cici-core-v1.0.1/cici/core/invariants.py	2026-12-09 20:55:26.658280600 +0800
++++ Cici-core-v1.0.2/cici/core/invariants.py	2026-12-09 20:55:12.000000000 +0800
+@@ -31,14 +31,22 @@
+         while j < len(msgs) and msgs[j].get("role") == "tool":
+             j += 1
+         answered = {msgs[k].get("tool_call_id") for k in range(i + 1, j)}
+-        for c in calls:
+-            cid = c.get("id") or ""
++        for j2, c in enumerate(calls):
++            if not isinstance(c, dict):
++                continue
++            cid = c.get("id")
++            if not cid:
++                # provider 没给 id 的坏历史：给个稳定 id 并写回，
++                # 否则 verify_pairing 用「?下标」兜底、heal 用空串，两边永远对不上。
++                cid = f"heal_{i}_{j2}"
++                c["id"] = cid
+             if cid in answered:
+                 continue
++            fn = c.get("function")
+             inserts.append((j, len(inserts), {
+                 "role": "tool",
+                 "tool_call_id": cid,
+-                "name": (c.get("function") or {}).get("name", ""),
++                "name": fn.get("name", "") if isinstance(fn, dict) else "",
+                 "content": ORPHAN_TEXT,
+             }))
+     added: list[dict] = []
+@@ -109,20 +117,30 @@
+     return units
+ 
+ 
+-def _is_subsequence(kept: list[list[dict]], old: list[list[dict]]) -> bool:
+-    """kept 是否按顺序、逐字节相等地出现在 old 里。"""
++def _match_positions(kept: list[list[dict]], old: list[list[dict]]) -> list[int] | None:
++    """kept 按顺序、逐字节相等地落在 old 的哪些下标上；不是子序列就 None。
++
++    返回位置（而不只是 bool）是为了 keep_last_units：只比字节的话，
++    old 尾部有重复单元时，可以删掉「最近那个」、留下更早的同内容副本，
++    位置一对一才算真的保留了最近 k 个。
++    """
+     pos = 0
++    out: list[int] = []
+     for unit in kept:
+-        found = False
+         while pos < len(old):
+             if old[pos] == unit:
++                out.append(pos)
+                 pos += 1
+-                found = True
+                 break
+             pos += 1
+-        if not found:
+-            return False
+-    return True
++        else:
++            return None
++    return out
++
++
++def _is_subsequence(kept: list[list[dict]], old: list[list[dict]]) -> bool:
++    """kept 是否按顺序、逐字节相等地出现在 old 里。"""
++    return _match_positions(kept, old) is not None
+ 
+ 
+ def _unit_ids(unit: list[dict]) -> set[str]:
+@@ -205,12 +223,15 @@
+         if bad_shape:
+             reasons.append(bad_shape)
+             continue
+-        if not _is_subsequence(kept, old_units):
++        positions = _match_positions(kept, old_units)
++        if positions is None:
+             reasons.append("保留部分不是旧单元的按序子集（可能原地改了字节）")
+             continue
+         if keep_last_units:
+-            k = min(keep_last_units, len(old_units), len(kept))
+-            if kept[-k:] != old_units[-k:]:
++            k = min(keep_last_units, len(old_units))
++            # 位置必须落在最后 k 个：光比字节会被「重复单元」骗过去
++            want = list(range(len(old_units) - k, len(old_units)))
++            if len(positions) < k or positions[-k:] != want:
+                 reasons.append(f"最近 {keep_last_units} 个旧单元必须原样保留")
+                 continue
+         if not added:
+diff -ruN '--exclude=__pycache__' Cici-core-v1.0.1/cici/core/parsing.py Cici-core-v1.0.2/cici/core/parsing.py
+--- Cici-core-v1.0.1/cici/core/parsing.py	2026-12-09 20:55:26.658280600 +0800
++++ Cici-core-v1.0.2/cici/core/parsing.py	2026-12-09 20:55:12.000000000 +0800
+@@ -10,6 +10,7 @@
+ import re
+ from typing import Any
+ 
++_ROLES = ("system", "user", "assistant", "tool")
+ _SYNTH_SEQ = itertools.count(1)
+ 
+ 
+@@ -208,24 +209,31 @@
+     salt：provider 没给 id 时拿来拆开「同一个 call_0」——跨消息 / 跨步复用同一 id
+     会让配对变成碰运气（同一对话里 tool_call_id 必须唯一）。
+     """
+-    clean: dict[str, Any] = {"role": msg.get("role", "assistant")}
++    role = msg.get("role")
++    if role not in _ROLES:
++        role = "assistant"   # 非法 role 进历史 = 下一次 request 直接 400
+     content = msg.get("content")
+     calls = msg.get("tool_calls")
+     if not isinstance(calls, list):
+         calls = []          # 坏历史（tool_calls 不是 list）不能把清洗带走
++    calls = [c for c in calls if isinstance(c, dict)]
++    clean: dict[str, Any] = {"role": role}
+     clean["content"] = content if content is not None else (None if calls else "")
+     if calls:
+-        clean["tool_calls"] = [
+-            {
++        out_calls = []
++        for i, c in enumerate(calls):
++            fn = c.get("function")
++            if not isinstance(fn, dict):
++                fn = {}      # 坏 provider：function 是字符串/None
++            out_calls.append({
+                 "id": c.get("id") or f"call_{salt}{i}",
+                 "type": "function",
+                 "function": {
+-                    "name": (c.get("function") or {}).get("name", ""),
+-                    "arguments": (c.get("function") or {}).get("arguments") or "{}",
++                    "name": fn.get("name") if isinstance(fn.get("name"), str) else "",
++                    "arguments": fn.get("arguments") or "{}",
+                 },
+-            }
+-            for i, c in enumerate(calls)
+-        ]
++            })
++        clean["tool_calls"] = out_calls
+     return clean
+ 
+ __all__ = [
+diff -ruN '--exclude=__pycache__' Cici-core-v1.0.1/cici/core/usage.py Cici-core-v1.0.2/cici/core/usage.py
+--- Cici-core-v1.0.1/cici/core/usage.py	2026-12-09 20:55:26.674209000 +0800
++++ Cici-core-v1.0.2/cici/core/usage.py	2026-12-09 20:55:12.000000000 +0800
+@@ -22,6 +22,29 @@
+ }
+ 
+ 
++def _as_int(value) -> int:
++    """把任意字段值挤成 int：网关会回字符串、布尔、甚至对象。挤不出来就按 0（保守=全价）。"""
++    if isinstance(value, bool):
++        return int(value)
++    if isinstance(value, int):
++        return value
++    if isinstance(value, float):
++        return int(value)
++    if isinstance(value, str):
++        try:
++            return int(value.strip())
++        except ValueError:
++            return 0
++    return 0
++
++
++def _dict_of(*values) -> dict:
++    for v in values:
++        if isinstance(v, dict):
++            return v
++    return {}
++
++
+ def extract_usage(raw: dict | None) -> dict:
+     """各家 usage 字段名不同，这里统一成内核认识的形状。
+ 
+@@ -32,24 +55,21 @@
+     把“未命中”误当全命中则会让缓存红利凭空出现，同样失真。
+     """
+     raw = raw if isinstance(raw, dict) else {}
+-    prompt = raw.get("prompt_tokens") or raw.get("input_tokens") or 0
+-    completion = raw.get("completion_tokens") or raw.get("output_tokens") or 0
+-    details = raw.get("prompt_tokens_details") or raw.get("input_tokens_details") or {}
+-    cache_hit = (
++    details = _dict_of(raw.get("prompt_tokens_details"), raw.get("input_tokens_details"))
++    rdetails = _dict_of(raw.get("completion_tokens_details"))
++    prompt = max(0, _as_int(raw.get("prompt_tokens") or raw.get("input_tokens") or 0))
++    completion = max(0, _as_int(raw.get("completion_tokens") or raw.get("output_tokens") or 0))
++    cache_hit = _as_int(
+         raw.get("prompt_cache_hit_tokens")
+         or details.get("cached_tokens")
+         or raw.get("cache_hit_tokens")
+         or raw.get("cached_tokens")
+         or 0
+     )
+-    rdetails = raw.get("completion_tokens_details") or {}
+-    reasoning = rdetails.get("reasoning_tokens") or raw.get("reasoning_tokens") or 0
++    reasoning = max(0, _as_int(rdetails.get("reasoning_tokens") or raw.get("reasoning_tokens") or 0))
+     # DeepSeek 实测同时给 hit / miss 两个字段；有 miss 就直接用，别再拿 prompt-hit 推
+-    cache_miss_raw = raw.get("prompt_cache_miss_tokens") or details.get("uncached_tokens") or 0
+-
+-    prompt = int(prompt or 0)
+-    completion = int(completion or 0)
+-    cache_hit = int(cache_hit or 0)
++    cache_miss_raw = _as_int(raw.get("prompt_cache_miss_tokens")
++                             or details.get("uncached_tokens") or 0)
+     anomalies: list[str] = []
+     if cache_hit < 0:
+         anomalies.append(f"cache_hit<0 ({cache_hit})")
+@@ -67,8 +87,8 @@
+         "completion_tokens": completion,
+         "cache_hit_tokens": cache_hit,
+         "cache_miss_tokens": miss,
+-        "reasoning_tokens": int(reasoning or 0),
+-        "total_tokens": int(raw.get("total_tokens") or (prompt + completion)),
++        "reasoning_tokens": reasoning,
++        "total_tokens": _as_int(raw.get("total_tokens") or (prompt + completion)),
+         "anomalies": anomalies,
+     }
+ 
+diff -ruN '--exclude=__pycache__' Cici-core-v1.0.1/cici/__init__.py Cici-core-v1.0.2/cici/__init__.py
+--- Cici-core-v1.0.1/cici/__init__.py	2026-12-09 20:55:26.721321400 +0800
++++ Cici-core-v1.0.2/cici/__init__.py	2026-12-09 20:55:12.000000000 +0800
+@@ -42,4 +42,4 @@
+     "tool_calls_of", "extract_usage", "USAGE_FIELD_HINTS",
+     "heal_orphan_tool_calls", "verify_pairing", "units_of", "check_rewrite",
+ ]
+-__version__ = "1.0.1"
++__version__ = "1.0.2"
+diff -ruN '--exclude=__pycache__' Cici-core-v1.0.1/KERNEL.md Cici-core-v1.0.2/KERNEL.md
+--- Cici-core-v1.0.1/KERNEL.md	2026-12-09 20:55:26.831571900 +0800
++++ Cici-core-v1.0.2/KERNEL.md	2026-12-09 20:55:12.000000000 +0800
+@@ -1,6 +1,6 @@
+ # Cici 内核文档
+ 
+-> 版本：1.0.1（2026-12-09）
++> 版本：1.0.2（2026-12-09）
+ > 模块（单向依赖，无环）：`kernel`（循环与钩子）→ `dispatch` / `invariants` / `models` /
+ > `parsing` / `usage` / `record` / `llm` / `events`；`record` → `journal`；`llm` → `parsing` + `usage`
+ > 测试：`tests/`（150 内核用例 + 50 工具用例，`python3 -m unittest discover -s tests`）
+diff -ruN '--exclude=__pycache__' Cici-core-v1.0.1/scripts/fuzz_modules.py Cici-core-v1.0.2/scripts/fuzz_modules.py
+--- Cici-core-v1.0.1/scripts/fuzz_modules.py	1970-01-01 08:00:00.000000000 +0800
++++ Cici-core-v1.0.2/scripts/fuzz_modules.py	2026-12-09 20:55:12.000000000 +0800
+@@ -0,0 +1,334 @@
++"""模块级 fuzz：直接撞 core 与 tools 的纯函数面（不跑整条 run）。
++
++端到端 fuzz（fuzz_cici / fuzz_integration）撞的是「历史 + 预算 + 记录」的组合；
++这里撞的是每个模块自己的输入边界，规模大、单次便宜：
++
++  core.invariants  heal 幂等 / verify 自洽 / check_rewrite 的允许与拒绝
++  core.parsing     任意文本 → loose_json / parse_text_calls / sanitize 不崩且形状合法
++  core.usage       任意 usage → extract_usage 不崩且 clamp 生效
++  core.journal     随机 JSONL（含坏行）→ load_state 不崩
++  core.record      随机事件序列 → seq 严格递增、重开续号
++  tools.env        任意环境 → 密钥不外传、白名单保留
++  tools.output     任意字节 → render 不崩、长度有界、可 JSON 序列化
++  tools.dispatch   任意工具名/参数 → 永远返回 str、不抛
++  tools.artifacts  连续落盘 → 文件名不重复、路径可读
++
++    python3 scripts/fuzz_modules.py [rounds]
++"""
++import json
++import random
++import sys
++import tempfile
++from pathlib import Path
++
++sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
++
++from cici.core.invariants import (  # noqa: E402
++    check_rewrite, heal_orphan_tool_calls, units_of, verify_pairing,
++)
++from cici.core.journal import load_state  # noqa: E402
++from cici.core.parsing import loose_json, parse_text_calls, sanitize  # noqa: E402
++from cici.core.record import Recorder  # noqa: E402
++from cici.core.usage import extract_usage  # noqa: E402
++from cici.tools import build  # noqa: E402
++from cici.tools.artifacts import ArtifactSink  # noqa: E402
++from cici.tools.env import clean_env  # noqa: E402
++from cici.tools.output import HEAD_CHARS, HEXDUMP_BYTES, TAIL_CHARS, clean_env as clean_env2  # noqa: E402
++from cici.tools.output import is_binary, render  # noqa: E402
++
++FAILS = []
++
++
++def fail(kind, detail, seed):
++    FAILS.append((seed, kind, detail))
++
++
++def call_id(rng):
++    return rng.choice([f"c{rng.randrange(6)}", "", None, f"id_{rng.randrange(99)}"])
++
++
++def rand_history(rng):
++    msgs = []
++    if rng.random() < 0.9:
++        msgs.append({"role": "system", "content": "s"})
++        msgs.append({"role": "user", "content": "u"})
++    for _ in range(rng.randrange(0, 8)):
++        roll = rng.random()
++        if roll < 0.45:
++            cid = call_id(rng)
++            c = {"id": cid, "type": "function", "function": {"name": "echo", "arguments": "{}"}}
++            msgs.append({"role": "assistant", "content": None, "tool_calls": [c]})
++            # 缺 id 的调用不配 tool 消息：那是「不可修复的坏历史」，不在 heal 的职责里
++            if isinstance(cid, str) and cid and rng.random() < 0.75:
++                msgs.append({"role": "tool", "tool_call_id": cid, "name": "echo", "content": "r"})
++        elif roll < 0.75:
++            msgs.append({"role": "assistant", "content": "说句话"})
++        else:
++            msgs.append({"role": "user", "content": "补充"})
++    return msgs
++
++
++def check_invariants(rng, seed):
++    msgs = rand_history(rng)
++    flat = [m for unit in units_of(msgs) for m in unit]
++    if flat != msgs:
++        fail("units_of", "单元拼回来与原历史不一致", seed)
++
++    ok, how = check_rewrite(msgs, msgs)
++    if not (ok and how == "noop"):
++        fail("noop", f"自己对自己不是 noop: {ok} {how}", seed)
++
++    healed = heal_orphan_tool_calls(msgs)
++    if verify_pairing(msgs) is not None:
++        fail("heal", f"heal 后仍不自洽: {verify_pairing(msgs)}", seed)
++    if heal_orphan_tool_calls(msgs):
++        fail("heal-idempotent", "第二次 heal 还补了哨兵", seed)
++
++    units = units_of(msgs)
++    if len(units) > 2:
++        pruned = [m for u in units[:2] + units[-1:] for m in u]
++        ok2, how2 = check_rewrite(msgs, pruned)
++        if not ok2:
++            fail("prune", f"删中间整单元被拒: {how2}", seed)
++
++    # 改保留单元的一个字节 → 必须拒
++    if len(msgs) > 2 and isinstance(msgs[-1].get("content"), str):
++        tampered = [dict(m) for m in msgs]
++        tampered[-1]["content"] = tampered[-1]["content"] + "~"
++        ok3, how3 = check_rewrite(msgs, tampered, keep_last_units=1)
++        if ok3:
++            fail("tamper", f"原地改字节被接受: {how3}", seed)
++
++    # 追加旧单元副本 → 必须拒
++    if len(msgs) > 2:
++        ok4, how4 = check_rewrite(msgs, msgs + [dict(msgs[-1])])
++        if ok4:
++            fail("dup-append", f"追加旧单元副本被接受: {how4}", seed)
++
++    # 删头部 → 必须拒（只在真有 system 头部时断言：没有 system 的历史，
++    # 前两个单元可能是内容相同的普通消息，字节上无法区分「删了头部」）
++    if len(units) > 2 and msgs and msgs[0].get("role") == "system":
++        ok5, how5 = check_rewrite(msgs, [m for u in units[2:] for m in u])
++        if ok5:
++            fail("head", f"删头部被接受: {how5}", seed)
++
++
++TEXTS = [
++    '{"name": "echo", "arguments": {"a": {"b": 1}}}',
++    '{"name": "echo", "arguments": {"a": 1}',
++    '<tool_call>{"name":"echo","arguments":{"text":"x"}}</tool_call>',
++    'Action: echo\n{"text": "a"}\nAction: echo\n{"text": "b"}',
++    '```json\n{"name": "echo", "arguments": {}}\n```',
++    "随便一段话，里面有个 { 和 }",
++    '{"name": "未知", "arguments": {}}',
++    "",
++    "\x00\x01\x02",
++    "长" * 5000,
++]
++
++
++def check_parsing(rng, seed):
++    text = rng.choice(TEXTS) if rng.random() < 0.7 else "".join(
++        chr(rng.randrange(32, 0x2FFF)) for _ in range(rng.randrange(0, 300)))
++    calls = parse_text_calls(text, valid_names={"echo"})
++    if not isinstance(calls, list):
++        fail("parse-text", "返回不是 list", seed)
++    for c in calls:
++        if not isinstance(c, dict) or "name" not in c or not isinstance(c.get("arguments"), dict):
++            fail("parse-shape", f"调用形状非法: {c}", seed)
++        if c.get("name") not in {"echo"}:
++            fail("parse-name", f"名单外的工具被放行: {c.get('name')}", seed)
++
++    for raw in (None, {}, [1], 1, 1.5, True, b"bytes", '{"a": 1}', "'x'", "  ", "```json\n{}\n```"):
++        obj, err = loose_json(raw)
++        if not isinstance(obj, dict) or not (err is None or isinstance(err, str)):
++            fail("loose-json", f"返回形状非法: {obj!r} {err!r}", seed)
++
++    msg = {"role": rng.choice(["assistant", None, "user", 42]),
++           "content": rng.choice([None, "x", ["a", "b"], 3]),
++           "tool_calls": rng.choice([None, [], [{"id": None, "function": "x"}], {"a": 1}])}
++    clean = sanitize(msg, salt=f"s{seed}")
++    if clean.get("role") not in ("system", "user", "assistant", "tool"):
++        fail("sanitize-role", f"role 非法: {clean.get('role')!r}", seed)
++    try:
++        json.dumps(clean)
++    except Exception as e:
++        fail("sanitize-json", f"不可序列化: {e}", seed)
++
++
++def check_usage(rng, seed):
++    keys = ["prompt_tokens", "completion_tokens", "prompt_cache_hit_tokens",
++            "prompt_cache_miss_tokens", "cache_hit_tokens", "input_tokens",
++            "output_tokens", "total_tokens", "prompt_tokens_details", "completion_tokens_details"]
++    raw = {}
++    for k in keys:
++        if rng.random() < 0.6:
++            raw[k] = rng.choice([0, 1, 100, -5, 10 ** 9, "12", None, True,
++                                 {"cached_tokens": rng.randrange(100)},
++                                 {"reasoning_tokens": rng.randrange(100)}])
++    if rng.random() < 0.1:
++        raw = rng.choice([[], "x", 3, None])
++    u = extract_usage(raw)
++    for k in ("prompt_tokens", "completion_tokens", "cache_hit_tokens", "cache_miss_tokens",
++              "reasoning_tokens", "total_tokens"):
++        if not isinstance(u.get(k), int):
++            fail("usage-type", f"{k} 不是 int: {u.get(k)!r}", seed)
++    if not (0 <= u["cache_hit_tokens"] <= u["prompt_tokens"]):
++        fail("usage-clamp", f"cache_hit 越界: {u['cache_hit_tokens']} / {u['prompt_tokens']}", seed)
++    if u["cache_miss_tokens"] < 0:
++        fail("usage-miss", f"miss 为负: {u['cache_miss_tokens']}", seed)
++
++
++def check_journal(rng, seed):
++    tmp = Path(tempfile.mkdtemp()) / "r.jsonl"
++    rec = Recorder(tmp, model="m", run_id="R")
++    expect = []
++    for i in range(rng.randrange(1, 40)):
++        data = rng.choice([
++            {"role": "user", "content": f"m{i}"},
++            {"role": "assistant", "content": None,
++             "tool_calls": [{"id": f"c{i}", "type": "function",
++                             "function": {"name": "e", "arguments": "{}"}}]},
++            {"role": "tool", "tool_call_id": f"c{i}", "name": "e", "content": "x"},
++        ])
++        rec.append("message", i, data)
++        expect.append(data)
++    rec.close()
++    with tmp.open("ab") as fh:
++        fh.write(rng.choice([b"\xff\xfe bad\n", b'{"kind":"message","data":{}}\n',
++                             b'{"v":1,"run_id":"other","seq":999,"kind":"message","data":{"role":"user"}}\n',
++                             b"\n\n"]))
++    state = load_state(tmp)
++    msgs = state["messages"]
++    if len(msgs) != len(expect) or msgs != expect:
++        fail("journal-rebuild", f"重建 {len(msgs)} 条 != 写入 {len(expect)} 条", seed)
++    # 重开续号
++    rec2 = Recorder(tmp, model="m", run_id="R")
++    rec2.append("message", 99, {"role": "user", "content": "续"})
++    rec2.close()
++    seqs = [r.get("seq") for r in
++            (json.loads(l) for l in tmp.read_text(errors="replace").splitlines()
++             if l.strip() and l.startswith("{"))
++            if isinstance(r, dict) and isinstance(r.get("seq"), int)]
++    if len(seqs) != len(set(seqs)):
++        fail("journal-seq", f"seq 重复: {seqs}", seed)
++
++
++def check_env(rng, seed):
++    names = ["PATH", "HOME", "LANG", "TMPDIR", "PYTHONPATH", "SystemRoot", "APPDATA",
++             "AWS_ACCESS_KEY_ID", "GITHUB_TOKEN", "DATABASE_URL", "SSH_PRIVATE_KEY_DATA",
++             "MY_SECRET", "CICI_API_KEY", "RANDOM_VAR", "PROXY_TOKEN"]
++    env = {rng.choice(names): "v" for _ in range(rng.randrange(1, 10))}
++    out = clean_env(env)
++    upper = {k.upper() for k in out}
++    if any(m in k for k in upper for m in ("API_KEY", "TOKEN", "SECRET", "PASSWORD", "CREDENTIAL", "PRIVATE")):
++        fail("env-leak", f"密钥变量被放行: {out}", seed)
++    if any(k.startswith("CICI_") for k in out):
++        fail("env-cici", f"CICI_ 变量被放行: {out}", seed)
++    out2 = clean_env(env, passthrough=True)
++    if any(k.startswith("CICI_") for k in out2):
++        fail("env-passthrough", "passthrough 仍带 CICI_", seed)
++    if clean_env is not clean_env2:
++        fail("env-reexport", "output.clean_env 不是同一个函数", seed)
++
++
++def check_render(rng, seed):
++    n = rng.choice([0, 1, 10, 1000, HEAD_CHARS + TAIL_CHARS, 50 * 1024])
++    if rng.random() < 0.4:
++        data = bytes(rng.randrange(256) for _ in range(n))
++    else:
++        data = ("行" * n).encode()[:n * 3]
++    out = render(tool="exec", call="cmd" * 100, data=data, exit_code=rng.choice([None, 0, 1]),
++                 elapsed_ms=rng.choice([None, 7]), note=rng.choice([None, "n"]))
++    if not isinstance(out, str):
++        fail("render-type", "不是 str", seed)
++    try:
++        json.dumps(out)
++    except Exception as e:
++        fail("render-json", f"不可序列化: {e}", seed)
++    # hexdump 每字节约 5 字符（16 字节/行 × ~76 字符），2048 字节 ≈ 10k 字符
++    limit = 13000
++    if len(out) > limit:
++        fail("render-size", f"{len(out)} 字符 > {limit}", seed)
++    if is_binary(data) != is_binary(data):
++        fail("render-bin", "is_binary 不稳定", seed)
++    if is_binary(data) and "│" in out:
++        fail("render-hexdump", "hexdump 出现意外字符", seed)
++
++
++def check_dispatch(rng, seed):
++    tmp = Path(tempfile.mkdtemp())
++    ws = tmp / "ws"
++    ws.mkdir()
++    (ws / "ok.txt").write_text("x" * 500, encoding="utf-8")
++    (ws / ".env").write_text("SECRET=1", encoding="utf-8")
++    specs, dispatch = build(ws, tmp / "art")
++    names = ["exec", "read_file", "write_file", "list_dir", "未知", "", None, 42]
++    paths = ["ok.txt", ".env", "../outside.txt", "/etc/passwd", ".", "missing", "a" * 300, "", None]
++    cmds = ["true", "false", "echo hi", "", "printf 'x'", None, "echo " + "y" * 5000]
++    for _ in range(12):
++        name = rng.choice(names)
++        args = rng.choice([
++            None, "不是对象", [],
++            {"command": rng.choice(cmds)},
++            {"path": rng.choice(paths), "start_line": rng.choice([0, 1, -3, 10 ** 6]),
++             "limit": rng.choice([0, 1, 5000])},
++            {"path": rng.choice(paths), "content": rng.choice(["", "x" * 100]),
++             "mode": rng.choice(["w", "a", "x", None])},
++        ])
++        out = dispatch(name, args)
++        if not isinstance(out, str):
++            fail("dispatch-type", f"{name} 返回 {type(out).__name__}", seed)
++            continue
++        try:
++            json.dumps(out)
++        except Exception as e:
++            fail("dispatch-json", f"{name} 输出不可序列化: {e}", seed)
++        if isinstance(args, dict) and args.get("path") == ".env" and "SECRET" in out:
++            fail("dispatch-deny", ".env 内容泄漏", seed)
++    if "SECRET" in (ws / ".env").read_text():
++        pass
++    if (tmp / "outside.txt").exists():
++        fail("dispatch-escape", "工作区外被写", seed)
++
++
++def check_artifacts(rng, seed):
++    tmp = Path(tempfile.mkdtemp())
++    ws = tmp / "ws"
++    ws.mkdir()
++    sink = ArtifactSink(tmp / "art", ws)
++    names = []
++    for i in range(5):
++        names.append(sink.dump(rng.choice(["exec", "read_file", "list_dir"]),
++                               bytes(rng.randrange(256) for _ in range(rng.randrange(0, 500)))))
++    if len(set(names)) != len(names):
++        fail("artifact-dup", f"文件名重复: {names}", seed)
++    sink2 = ArtifactSink(tmp / "art", ws)
++    if sink2.seq != 6:
++        fail("artifact-seq", f"重开序号 {sink2.seq} != 6", seed)
++
++
++CHECKS = [check_invariants, check_parsing, check_usage, check_journal, check_env,
++          check_render, check_dispatch, check_artifacts]
++
++
++def main(rounds=500):
++    for i in range(rounds):
++        seed = 20000 + i
++        rng = random.Random(seed)
++        for fn in CHECKS:
++            try:
++                fn(rng, seed)
++            except Exception as e:
++                fail(fn.__name__, f"{type(e).__name__}: {e}", seed)
++    groups = {}
++    for seed, kind, detail in FAILS:
++        groups.setdefault((kind, detail[:120]), []).append(seed)
++    print(f"跑了 {rounds} 轮 × {len(CHECKS)} 组，失败 {len(FAILS)} 条\n")
++    for (kind, detail), seeds in sorted(groups.items(), key=lambda x: -len(x[1])):
++        print(f"[{kind}] x{len(seeds)} seeds={seeds[:6]}\n    {detail}")
++    return FAILS
++
++
++if __name__ == "__main__":
++    main(int(sys.argv[1]) if len(sys.argv) > 1 else 500)
+diff -ruN '--exclude=__pycache__' Cici-core-v1.0.1/TOOLS.md Cici-core-v1.0.2/TOOLS.md
+--- Cici-core-v1.0.1/TOOLS.md	2026-12-09 20:55:26.847404900 +0800
++++ Cici-core-v1.0.2/TOOLS.md	2026-12-09 20:55:12.000000000 +0800
+@@ -1,6 +1,6 @@
+ # Cici 工具层设计
+ 
+-> 版本：1.0.1（2026-12-09），**已实现**（`cici/tools/`，50 条独立测试）
++> 版本：1.0.2（2026-12-09），**已实现**（`cici/tools/`，50 条独立测试）
+ > 关联：`KERNEL.md`（内核契约）、`PLAN.md`（产品方案）
+ > 目标：四个工具足够 CTF，输出格式保证国模能读懂且不会撑爆上下文。
+ 

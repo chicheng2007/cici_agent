@@ -1,0 +1,40 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.venv/
+venv/
+
+# Node / Tauri
+node_modules/
+dist/
+.vite/
+src-tauri/target/
+src-tauri/gen/
+releases/
+
+# Rust
+target/
+
+# 运行时产物
+runs/
+.cici-artifacts/
+in.jsonl
+*.jsonl
+*.log
+
+# 打包产物
+build/
+*.exe
+*.msi
+*.zip
+
+# 密钥
+.env
+.env.*
+!.env.example
+
+# 系统
+.DS_Store
+Thumbs.db

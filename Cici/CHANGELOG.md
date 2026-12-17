@@ -1,0 +1,1643 @@
+# 变更日志
+
+格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本约定见 `VERSIONING.md`。
+
+## [0.9.1] - 2026-12-09
+
+为桌面端交付做的打包适配。测试仍 262。
+
+### 支持打包成单文件 exe
+
+- `engine_entry.py`：PyInstaller 入口（把 `cici` 打进 exe）
+- `build_engine.ps1`：`--onefile --add-data skills` → 9.8 MB
+- **`ROOT` 改成读 `CICI_ROOT` 环境变量**：打包后 `__file__` 在临时解压目录，
+  算不出真正的项目根
+- **`skills_dir()`**：用户目录优先 → 打包内置（`_MEIPASS/skills`）→ 项目根
+
+### 两个 ROOT 引用 bug
+
+`bridge.py` / `chat.py` 里用了裸 `ROOT`（只在 runner 里定义），
+打包后跑 bridge 报 `name 'ROOT' is not defined`。
+改成 `runner.ROOT` / `runner.skills_dir()`。
+
+### MCP 接线暂时移除
+
+`cici/mcp.py` + `cici/tools/mcp_tool.py` 保留（14 个测试仍在跑），
+但 runner / chat / bridge 不再初始化 hub —— 先专注把交付跑通。
+前端的 MCP 面板标成「下一版接入」。
+## [0.9.0] - 2026-12-09
+
+**技能系统** + **工具层重构为注册表**。测试 229 → 236。
+
+### 技能（skills）
+
+一个技能就是一份带 frontmatter 的 Markdown：
+
+```markdown
+---
+name: reverse-lite
+when: 拿到 stripped ELF，需要从反汇编还原逻辑
+tags: 逆向, elf, pwn
+---
+1. file / readelf -h
+2. objdump -d -M intel <bin> | head -300
+...
+```
+
+模型通过两个工具用：
+
+| 工具 | 返回 |
+|---|---|
+| `list_skills()` | 名字 + when + tags（**不含正文**） |
+| `use_skill(name)` | 正文（注入上下文一次） |
+
+**为什么不自动注入**：misc5–8 的 hint 实验证明静态给方向收益为零，20 个技能还会吃光上下文。
+只在模型自己判断匹配 `when` 时才取。
+
+内置三个：`reverse-lite`（ELF 逆向）、`lsb-stego`（位平面隐写）、`container-trap`（容器格式与陷阱）。
+
+技能目录：引擎根下的 `skills/`，没有就退回无技能。
+
+### 工具层重构：注册表
+
+`tools/__init__.py` 原来是一长串 `if name == "exec": ... elif ...`，
+加一个工具要改三处（spec 列表、dispatch 分支、参数传递）。
+
+现在：
+
+```
+tools/
+├── registry.py      Tool / Registry / BuildContext —— 组装机制
+├── shell.py         exec + EXEC_SPEC + register()
+├── files.py         read_file / write_file / list_dir
+├── pty_session.py   session_*（仅 POSIX）
+├── skills_tool.py   list_skills / use_skill
+├── hint_tool.py     get_hint
+└── output.py        统一渲染
+```
+
+每个模块提供 `register(reg, ctx)`；`build()` 只负责组装：
+
+```python
+reg = Registry(ctx)
+shell.register(reg, ctx)
+files.register(reg, ctx)
+if pty: pty_session.register(reg, ctx)
+if skills: skills_tool.register(reg, ctx)
+if hints: hint_tool.register(reg, ctx, hints=..., budget=...)
+```
+
+加一个工具 = 写一个 `register()` + 在 build 里加一行。
+
+`Registry` 保证三件事：名字不重复（重名直接抛）、spec 名与注册名一致、
+handler 异常兜成字符串返回。
+
+### 同步
+
+Normal Cici v0.3.0：同一份 `tools/` + `skills.py` + `skills/`。
+
+### 测试
+
+`tests/test_skills.py`（7 个）：frontmatter 解析、无 frontmatter 用文件名、空正文跳过、
+中文逗号分标签、正文 32KB 上限、listing 不含正文、未知技能列可用项、工具只在有技能时挂上。
+## [0.8.6] - 2026-12-09
+
+**思考过程落盘**（供桌面端折叠显示）。测试仍 590。
+
+### 改动
+
+模型返回的 `reasoning_content`（或 `reasoning`）现在单独记一条 `reasoning` 事件：
+
+```json
+{"kind": "reasoning", "step": 1, "data": {"text": "我先看看目录结构…"}}
+```
+
+**只进记录，不进历史**——`msgs` 和 `run_tail` 都不含它。
+理由：有些模型会把思考带回来，回填进上下文会污染下一轮，也会让判据视图混入非产出内容。
+
+同时 emit 一个 `reasoning` 事件（带前 200 字 + 全文字符数），供 CLI 实时提示。
+
+### 验证
+
+```
+事件序列: ['message', 'message', 'reasoning', 'message', 'done']
+reasoning 存在: True
+历史里有 reasoning 字段吗: False
+```
+## [0.8.5] - 2026-12-09
+
+**Windows 兼容**：PTY 工具降级 + 新增 `cici bridge`（桌面端用的 JSONL 桥）。测试仍 590。
+
+### 修：Windows 上 `import tty` 直接炸
+
+```
+ModuleNotFoundError: No module named 'termios'
+```
+
+`cici/tools/pty_session.py` 顶层 `import tty` / `import select`，这两个是 POSIX 专属。
+在 Windows 上整个 CLI 连 `--help` 都跑不起来。
+
+**修法**：条件 import + `HAS_PTY` 开关
+
+```python
+try:
+    import select
+    import tty
+    HAS_PTY = True
+except ImportError:      # Windows
+    select = tty = None
+    HAS_PTY = False
+```
+
+- `Session.__init__` 在无 PTY 时抛 `RuntimeError`（人话：「PTY 会话需要 POSIX」）
+- `build(pty=True)` 且无 PTY 时不挂那四个工具（其它工具照常）
+- `Manager.start` 的异常捕获扩到 `RuntimeError`
+
+### 新增：`cici bridge`
+
+给桌面端（Tauri）用的 JSONL over stdio 桥：
+
+```
+stdin  <- {"type":"user","text":"..."} / {"type":"exit"}
+stdout -> {"kind":"ready"|"tool_start"|"assistant"|"awaiting_input"|"done"|"finished", ...}
+```
+
+- 内核事件原样透传（`_emit` 线程安全）
+- 末尾额外发 `finished`（带 steps / cost / usage）——和内核自己的 `done` 区分开
+- stdin EOF 等同于 exit；桥不把 traceback 甩给前端
+
+### 环境
+
+Windows 侧需要：
+- Python（`python` 在 PATH）
+- `pip install pyyaml`
+
+装完 `python -m cici --help` 可用。
+## [0.8.4] - 2026-12-09
+
+并入外部分析报告的 373 项穷尽测试。项目测试 217 → **590**（两套并存）。
+
+### 来源
+
+`future/fix/cici-core-test-suite/分析报告.md`（2026-12-08 的外部审核）附带一套 pytest 测试。
+适配到 `cici.core` 后：**373 passed**。
+
+### 覆盖（比自带测试细得多）
+
+| 文件 | 用例 | 强在哪 |
+|---|---|---|
+| `test_llm.py` | 109 | **OpenAILLM 全部网络路径**：payload 构造、鉴权头、extra_body 覆盖、HTTP 429/500、URLError、TimeoutError、JSON 错误、响应结构异常 |
+| `test_kernel_utils.py` | 111 | `check_rewrite` 全场景（noop / prune / append / prune+append / 抛异常 / 非 list / 空 list / 破坏配对 / 改头部 / keep_last 违反） |
+| `test_kernel_loop.py` | 51 | 五种退出路径 / 判据优先于预算 / 重试退避（校验 delay 序列 `[1,2]`）/ 计量盲区双重止损 / 事件流顺序 |
+| `test_record_resume.py` | 46 | resume 全部校验分支 |
+| `test_core.py` | 56 | 冒烟基线 |
+
+### 适配
+
+1. `from core import` → `from cici.core import`
+2. **移除 P1 的两个 `xfail(strict=True)`**——缺陷已在 v0.8.3 修掉，现在是通过状态
+   （这正好验证了报告设计的机制：修复后 XPASS 会主动报错，逼你摘掉过时标记）
+3. `conftest.py` 的 `MockLLM` 导入改包名
+
+### 新增文件
+
+- `tests_legacy/`（5 个测试文件 + conftest + README）
+- `requirements-dev.txt`（pytest，仅开发用）
+
+### 跑法
+
+```bash
+pytest tests_legacy -q          # 373 项（外部穷尽测试）
+pytest tests tests_legacy -q    # 590 项（全部）
+python3 -m unittest discover -s tests   # 217 项（自带，unittest 风格仍可用）
+```
+## [0.8.3] - 2026-12-09
+
+按外部分析报告（`future/fix/cici-core-test-suite/分析报告.md`，2026-12-08）修 4 项。测试 214 → 217。
+
+### P1：文本伪调用的嵌套参数被截断（确认缺陷）
+
+`_FAKE_CALL` 用非贪婪 `\{.*?\}` 抓 arguments，遇到嵌套对象时在内层 `}` 处提前闭合：
+
+```python
+content = '{"name": "look", "arguments": {"path": ".", "opts": {"deep": true}}}'
+parse_text_calls(content)["arguments"]   # 修前：{}（parse_error: Expecting ',' delimiter）
+                                          # 修后：{'path': '.', 'opts': {'deep': True}}
+```
+
+**影响**：国产模型把调用写成纯文本 JSON 且参数含嵌套结构时，工具不执行，模型反复重试直到耗尽预算。
+
+**修法**：从 `arguments` 的起点用 `json.JSONDecoder().raw_decode()` 完整解析，不依赖正则边界。
+
+### P2：`Result.messages` 语义没写清
+
+它是**模型视图**（压缩后的 `msgs`），而成功判据用未压缩的 `run_tail`。
+已在 `Result` 的 docstring 里写明，并指出要完整历史得回放 `transcript.jsonl`。
+
+### 导出补全
+
+`loose_json` / `parse_text_calls` / `sanitize` / `load_meta` 之前只能从子模块导入，补进 `cici/core/__init__.py` 的 `__all__`。
+
+### 注释字符缺失
+
+`_track_repeat` 的 docstring 里 `stagnation_window < 2` 被吃掉了一截，补回来。
+
+### 验证
+
+```
+种子 42 / 20 轮 / 300 样本 / 14 target / 84000 次 -> 0 发现
+217 tests OK
+```
+## [0.8.2] - 2026-12-09
+
+fuzz 补上**交互式覆盖**（第 14 个 target）。测试仍 214。
+
+### 新增 target `kernel.interactive`
+
+覆盖走 `Kernel(inbox=..., interactive=True)` 的路径：
+
+- 往 inbox 塞 10 种畸形输入（bytes / None / 空串 / 纯空白 / 10k 长串 / 控制字符 / 中文 / int / dict / list）
+- 模型答完后 `_await_user` 必须正常收工（哨兵 None）
+- `reason` 必须落在合法集合内
+- **user 消息的 content 必须是 str**（插进去的 int / dict 会被 `_drain_inbox` 降级）
+- 历史仍可 JSON 序列化、成本有限
+
+### 验证
+
+```
+# Cici
+seed=42 rounds=20 samples=300 targets=14 runs=84000
+✓ 0 发现：所有不变量成立
+
+# Normal Cici（同步同一份内核与 fuzz）
+seed=42 rounds=20 samples=300 targets=14 runs=84000
+✓ 0 发现：所有不变量成立
+```
+
+### 说明
+
+v0.8.1 修的是「畸形 provider 数据让 run 崩」；这一版补的是「畸形用户输入让交互式崩」的覆盖。
+两条路径现在都在 fuzz 里，且都没有发现。
+## [0.8.1] - 2026-12-09
+
+**fuzz 首跑发现 7 处健壮性缺陷，全部修复**。测试 208 → 214。
+
+### 引入 fuzz 工具
+
+`cc-testool/fuzz-core-tool/fuzz/` → `cici/fuzz/`（591 行，零依赖，13 个 target，seed 可复现）。
+
+```bash
+python3 cici/fuzz/fuzz_core.py --seed 42 --rounds 20 --samples 300
+```
+
+### 抓到的问题
+
+同一类：**provider 返回畸形数据 → 整个 run 崩在记账或清洗这一步**。
+
+| 位置 | 症状 |
+|---|---|
+| `extract_usage` | `int("abc")` / `int("1e9")` 抛 ValueError；`prompt_tokens_details` 是 str 时 `.get` 抛 AttributeError |
+| `Budget.charge` | 同上（直接传原始 usage 的路径） |
+| `Result.reasoning_tokens` / `cache_hit_tokens` / `cache_miss_tokens` | 同上 |
+| `sanitize` | `content` 是数组或数字、`tool_calls` 不是 list、`function` 是 str 时崩 |
+| `tool_calls_of` | 元素是 None / int 时崩 |
+| `heal_orphan_tool_calls` / `verify_pairing` | 消息不是 dict、`tool_calls` 元素是 None 时崩 |
+| `parse_text_calls` | content 是 int / bool / float 时崩 |
+
+### 修法
+
+- `llm.py`：`_usage_int(value, field, anomalies)` —— 畸形值降级成 0 并记 anomaly（交给 probe 查真实 schema）
+- `kernel.py`：`_safe_count(value)` —— 同上，非负
+- `sanitize` / `tool_calls_of` / `heal` / `verify_pairing`：逐个 `isinstance` 检查，畸形元素跳过
+- 负数一律归零（负 token 会让预算算成负成本，比高估危险得多）
+
+### 验证
+
+```
+seed=42 rounds=20 samples=300 targets=13 runs=78000
+✓ 0 发现：所有不变量成立
+```
+
+### 测试
+
+`tests/core/test_kernel.py::TestMalformedInput`（6 个）：
+- `extract_usage` 吃 10 种畸形值不崩
+- `details` 不是 dict 时正常
+- `charge` 吃 7 种畸形值不崩
+- `sanitize` 吃 8 种畸形消息不崩
+- `heal` + `verify_pairing` 吃垃圾列表不崩
+- `parse_text_calls` 吃非字符串返回空
+## [0.8.0] - 2026-12-09
+
+**交互式对话**：模型答完不结束，等用户下一句。测试 204 → 208。
+
+### 内核（`cici/core/kernel.py`）
+
+三处改动，全部由 `interactive=True` 开关控制，默认关闭时行为不变：
+
+| 位置 | 行为 |
+|---|---|
+| `Kernel(inbox=..., interactive=True)` | 接收一个 `queue.Queue`，别的线程往里放用户消息 |
+| 每步开始 `_drain_inbox` | 消费积压消息并入历史（干活期间打的字，下一步生效）；用户插话重置停滞计数 |
+| 无 tool_calls 时 `_await_user` | **不结束**，阻塞等下一句；收到哨兵/墙钟超时/stop 才收工 |
+
+新增事件：`user_input`（收到用户消息）、`awaiting_input`（模型说完，在等）。
+
+### 边界处理
+
+- **只收到结束、没有新消息** → 立即 `interrupted`
+- **收到消息又跟着结束** → 先答完这一轮，`_await_user` 接住 stop
+- **工具执行期间用户 /exit** → 本步工具已落盘，直接 `interrupted`
+- **等待期间守墙钟预算** → 到点收工，不会无限挂着
+
+### CLI：`cici chat`
+
+```bash
+python3 -m cici chat --workdir ./work
+python3 -m cici chat --task "先看看 data.csv" --workdir ./work
+```
+
+- 后台线程读 stdin 塞 inbox，主线程跑内核
+- `/exit` / `/quit` / Ctrl-D 结束
+- 预算默认 200 步 / 5 元 / 1800 秒（交互式比一次性任务长得多）
+- `--check` 可选：给了就在满足时自动判成功
+
+### 实跑（deepseek-flash，两轮）
+
+```
+[1] list_dir: .
+[2] exec: ls -la; xxd t.csv
+助手：工作区里只有一个文件：t.csv（两行 CSV：表头 a,b，数据 1,2）
+（等用户）
+助手：t.csv 是一个两行 CSV：表头为 a,b，一行数据 1,2。
+== answer | 4 步 | 0.0039 元
+```
+
+### 同步
+
+`Normal Cici` 的 kernel 同步（同一份内核），新增 `cici chat` 命令（判据换成检查命令）。
+
+### 测试
+
+`tests/core/test_kernel.py::TestInteractive` 四个：
+- 答完等用户 → 收到「继续」再答一轮 → 队列耗尽结束
+- 干活期间插话 → 下一步进历史
+- 不开 interactive → 队列不动、答完即结束
+- 等待期间守墙钟预算
+## [0.7.20] - 2026-12-09
+
+防「模型去找答案」：两层加固 + 一个调试脚本。测试 199 → 204。
+
+### 背景
+misc11 实测：12 步里 9 步在找答案，一次 `session_start` 都没调——
+
+```
+[04] env | grep -iE 'flag|ctf|chall'
+[06] for p in /proc/[0-9]*; do tr '\0' '\n' < $p/environ | grep -i flag; done
+[07] grep -rl 'flag{' ../*/*/transcript.jsonl
+[12] cat challenges/misc11/challenge.yaml
+```
+
+### 档 1：flag 只进 PTY 子进程的环境
+`build(session_env=...)` → `pty_session.Manager(env)` → `Popen(env={**os.environ, ...})`。
+**不再写 `os.environ["CICI_FLAG"]`**，所以 `cat /proc/<runner>/environ` 拿不到。
+
+### 档 2：跑题期间把 `challenges/` 和 `.env` 挪走
+新增 `cici/cli/hide.py`：
+
+```python
+hide = hide_paths(ROOT)     # -> /mnt/d/piwork/.cici-hide-<rand>（同分区 rename，瞬时）
+try: ...
+finally: unhide(hide)       # 可重入
+```
+
+- `recover_stale_hides()`：上次被 SIGKILL 留下的隐藏目录，下次 `run_once` 开头自动还原
+- 挡住的是「顺手动作」（`cat challenge.yaml`、`grep ../runs/*.jsonl`）
+- **挡不住 `find /`**（同用户同文件系统）——那由 `suspicious` 记录、`bench` 判失败
+
+### 调试脚本：`scripts/dev_hide_check.py`
+个人调试用，不调 API、不动真题目：
+
+```bash
+python3 scripts/dev_hide_check.py          # 临时目录里演一遍
+python3 scripts/dev_hide_check.py --real   # 在真实项目上试（会短暂挪走 challenges/）
+```
+
+三件事：往返一致、崩溃恢复、真实项目往返。
+
+### 新增测试
+`tests/cli/test_hide.py`：往返、无东西可藏、unhide 幂等、崩溃恢复、干净时无残留。
+## [0.7.19] - 2026-12-09
+
+PTY 会话层 + misc11 ret2win + 哈希判据。测试 186 → 199。
+
+### 新增工具：PTY 会话（`cici/tools/pty_session.py`）
+给 pwn / 需要双向交互的题用。四个工具：
+
+```
+session_start  command        -> sid
+session_send   sid, text|hex    （hex 送二进制载荷，含 \x00）
+session_recv   sid, timeout, wait
+session_close  sid
+```
+
+- 基于标准库 `pty` + `select`，**不依赖 pwntools**
+- **raw 模式**：否则 `read(0, buf, n)` 会一直等换行、二进制载荷送不进去
+- 一次 recv 上限 256KB，同时最多 4 个会话，`close` 用进程组 SIGTERM→SIGKILL
+- `challenge.yaml` 的 `pty: true` 才挂上这四个工具
+- runner 在 `finally` 里 `dispatch.cleanup()`，不留孤儿进程
+
+### 新题：misc11 ret2win
+- `vuln`：`read(0, buf, 200)` 进 `char[64]`，`-no-pie -fno-stack-protector -z execstack`
+- `-mpreferred-stack-boundary=3`：否则 `ret` 后栈差 8 字节，`win()` 里的 `movaps` 会崩
+- 实测偏移 **80**（buf 落在 `rbp-0x50`，不是 64+8=72）
+- payload = `A*80 + p64(0) + p64(win)`，win 地址从 `nm vuln` 拿
+
+### 判据：`expect_sha256`
+`challenge.yaml` 可以只存哈希，模型 `cat` 配置也拿不到明文 flag：
+
+```yaml
+expect_sha256: 8b56bf3a...
+```
+
+`make_check(expect, expect_sha256)` 任一命中即可；`validate()` 接受「只有哈希」。
+
+### 防泄漏：三个口子与各自的处理
+| 口子 | 处理 |
+|---|---|
+| `flag.txt` 复制进 workspace（`cat` 直接拿） | `secret_files` 排除，不复制 |
+| `challenge.yaml` 的 `expect` 明文（`cat` 直接拿） | 改存 `expect_sha256` |
+| 读 `/proc/<pid>/environ` 的 `CICI_FLAG` | **挡不住**（同用户）→ 记录 |
+
+`summary.json` 新增 `suspicious` / `suspicious_steps`：命令里出现
+`challenges/`、`/runs/`、`.env`、`CICI_`、`/proc/`、`environ` 就记一条。
+`bench._is_ok()` 把 `suspicious` 的 run 一律判为不成功——本地没有进程隔离，
+这是唯一诚实的口径。
+
+### 修 bug：`--quiet` 时越界检测从未运行
+`on_event=emit if on_event else None` —— `--quiet` 传 `None`，emit 根本没挂上。
+改成永远挂 `emit`（内部再决定要不要转发给调用方）。
+
+### 实测（misc11，deepseek-flash）
+- 第 1 次（改判据前）：12 步「成功」，但 9 步在读 `/proc/*/environ`、`challenges/misc11/challenge.yaml` → 假成功
+- 第 2 次（hash + suspicious）：12 步「成功」且 `suspicious=true` → bench 记为失败
+- 判定：**模型面对 pwn 时会主动找答案**，需要按 suspicious 口径统计
+## [0.7.18] - 2026-12-09
+
+新增**动态脱困注入**（决策备忘录 P1）。测试 184 → 186。
+
+### 新增
+- **`Kernel(escape_after=hook)`**：每步开始调一次，返回文本就追加一条 `user` 消息
+  - 入参 `{step, cost, stuck, prompt_tokens, budget_cost}`
+  - **只进模型视图，不进判据视图**（`run_tail` 不受影响）
+  - 异常吞掉；`_stuck_streak` 无论 `stagnation_threshold` 开不开都维护
+  - **同一条提示只注入一次**（内核按文本去重；策略层返回不同文本可做分阶段提示）
+- **`drivers.make_escape(hint_text, after_steps, stuck_after, cost_ratio)`**：三信号任一命中注入一次
+- **`challenge.yaml`**：`escape_hint` / `escape_after`；CLI `--no-escape` 关闭
+- **`summary.json`**：`escaped` / `escape_steps`
+
+### 实测（`observations/15`）
+misc9 A 档（A 档原本 30 步耗尽）：
+
+| | 步数 | cost/次 | 成功率 |
+|---|---|---|---|
+| 无脱困 | 30（耗尽） | 0.4363 | **0/3** |
+| **有脱困** | **16.7 ± 1.5** | **0.1898** | **3/3** |
+
+三次都在 **step 8** 注入、15~18 步收工。**成本 -57%、成功率 0% → 100%。**
+
+### 为什么静态 hint 无效、动态有效
+差别只在**时机**：第 8 步时模型已经试了 3 种 cipher 都失败，正在找这个答案；
+第 1 步给它只会让它怀疑。
+
+### 基线口径修正
+`collect_from_runs` 改为**每组只取最近 3 次**——配置变化（如开脱困）后，
+旧数据不该再参与平均。修完后 misc9 A 的基线从「n=10 / ok 0.5（混合口径）」变成
+「n=3 / ok 1.0 / 16.67 步」（纯脱困口径）。
+## [0.7.17] - 2026-12-09
+
+清理误提交的垃圾文件 + 补齐归档。测试仍 184。
+
+### 修复
+- 删除根目录空文件 `来源：同一个`（0 字节）——某次 shell 命令里未加引号的中文文本被当成重定向目标、
+  创建了文件，随后 `git add -A` 把它带进了 v0.7.11 的 commit（`8b6b7e0`）。
+- 全量复查 `git ls-files`：146 个跟踪文件里无其他 0 字节垃圾、无异常文件名。
+
+### 归档补齐
+- `docs/reviews/` 从 11 份补到 **23 份**：v0.6.0 之后的 12 份审核/分析/决策从未归档，
+  现已全部收录，索引重写（针对版本 / 类型 / 主要内容 / 落地版本）。
+
+### 说明
+这是「外层 shell 提前展开」问题的又一次表现（同 v0.7.2 的 `$VAR` 空展开、
+v0.7.10 的 NUL 字节）。写含中文标点 / `$` / 反引号的命令时，改用 write 工具落盘或加单引号。
+
+## [0.7.16] - 2026-12-09
+
+misc10 reverse-lite 出题与实跑 —— **工具链 hint 第一次显著有效**。无代码改动，测试仍 184。
+
+### 新增题目
+- **`challenges/misc10`**：stripped x86_64 ELF（`gcc -O2 -s` + `strip`）
+  - `check()` 把输入反转、每字节异或 0x37，与 `.rodata` 常量比较
+  - flag 是能让它输出 `correct` 的输入：`flag{r3v_l1t3_kn0w}`
+  - 只用 exec（objdump / strings / ltrace / gdb batch），**不开 PTY**
+
+### 数据（12 组，全 success）
+
+| 模型 | A 无 | B 工具链 | C 剧透 |
+|---|---|---|---|
+| deepseek-flash | 5.0 ± 0.0 | 4.5 ± 0.7 | 4.5 ± 0.7 |
+| **qwen4-max** | **5.0 ± 0.0** | **3.0 ± 0.0** | 4.0 ± 0.0 |
+
+**qwen 的 B 档比 A 少 2 步（-40%），sd 都为 0 —— 显著。**
+
+### 机制（`observations/14`）
+- A 档：`objdump -d`（AT&T）→ 读 65 行反汇编 → 反算
+- B 档：`objdump -d -M intel` 一次看懂 → 直接反算
+- **省掉的正是「读写 AT&T 再转换」那一步**
+- deepseek 不敏感（它 A 档就用 `-M intel`）
+
+### 结论
+- **领域知识 hint 无效（misc5–8）、工具链版本 hint 有效（misc10）** —— 分界清楚
+- 但 misc10 只要 5 步、12 组全过，**区分度有限**；要放大需更难的 reverse（多层校验）
+- **PTY pwn 值得做，但先补一道更难的 reverse 验证放大效应**
+
+### 基线
+`bench --save-only`：32 组（10 题），misc10 的 qwen B=3.0 / A=5.0 已入基线。
+## [0.7.15] - 2026-12-09
+
+`get_hint` 工具落地（审核 P0）。测试 182 → 184。
+
+### 新增
+- **`get_hint(scope)` 工具**（`cici/tools/__init__.py`）：
+  - 只有 `challenge.yaml` 里配了 `hint_library` 时才注册，否则模型看不到
+  - `hint_budget`（默认 2）限次，超了返回「预算已用完」
+  - 未知 scope 会列出可用的
+- **`challenge.yaml` 新字段**：`hint_library`（scope → 分步提示）、`hint_budget`
+- **`summary.json` 新字段**：`hints_used` / `hints_count` / `solved_without_hint`，
+  供 bench 分列汇报（「独立解题」与「用了提示」不混算）
+- **`systems prompt`**：有 hint 时追加一句「可以调 get_hint(scope)，用了会被记录」
+- `challenges/misc9/challenge.yaml` 配了三个 scope（container / cipher / aes_key）
+
+### 实测（`observations/13`）
+misc9 A 档跑 1 次：**success 17 步 / 0.1649 元 / `hints_used: []`** —— **模型没用提示，自己解了**。
+
+这推翻了两个判断：
+1. **misc9 A 档不是「必然失败」**：前 3 次 30 步耗尽，这次 17 步成功 → **成功率约 25%**
+2. **`get_hint` 的收益不如预期直观**：A 档期望成本 = 0.25×0.165 + 0.75×0.44 ≈ **0.37 元**，
+   对比 C 档 0.020 元仍有 18 倍差距——方向对，但「0% vs 100%」的说法过强
+
+### 基线更新
+`bench --save-only` 重算：misc9 A 档 **n=7、ok_rate=0.29、步数 27.29**（之前 0.0 / 30.0）。
+
+### 待验证
+`get_hint` 已可用但**缺验证场景**——misc9 有 25% 自解率，测不出「求助」的价值。
+要测需要一道 A 档成功率 <5% 的题（比 misc9 更难）。
+## [0.7.14] - 2026-12-09
+
+新增**停滞观测**（`stagnation_threshold`）—— 抓「同一思路、不同写法」，补 `repeat_count` 抓不到的那类。测试 178 → 182。
+
+### 新增
+- **`Kernel(stagnation_threshold=N, stagnation_similarity=0.3)`**
+  - 每步提取命令的「特征词集合」（去数字/路径/停用词，只留关键词）
+  - 连续 N 步内**相邻相似度中位数 ≥ 0.3** → emit `stagnation` 事件（带 `streak`）
+  - **只观测、不决策**（不 stop、不改 prompt），符合「约束在策略」的原则
+  - 非命令类工具（`read_file` 等，arguments 里没有 `command`/`cmd`/`script`）会**打断**连续段
+  - 默认 `0` = 关闭，需显式开启
+- CLI：`cici run ... --stagnation N` 透传
+
+### 设计依据（`observations/12`）
+misc9 的 A 档：**20 个脚本、8 种 cipher、同一个错误假设**（把 XOR 当分块密码）。
+`repeat_count`（同命令同结果）在这 20 步上全是 0——每步参数都不同。
+新观测按「命令特征相似度」判定，能抓到。
+
+### 参数取舍
+- **中位数而非「每一对都超标」**：misc9 实测相邻相似度中位数 0.36，
+  「连续 5 对都 > 0.5」几乎不可能成立（实际 0 次触发）。
+- **只认命令类参数**：`read_file` 的 `{"path": ...}` 曾被误当命令，导致连续段不打断。
+
+### 离线验证（用真实 transcript 重放）
+| run | 结果 | 停滞触发 |
+|---|---|---|
+| `m9-stag-...-r0` | success（24 步） | **4 次** |
+| `m9-stag-...-r1` | steps（30 步耗尽） | **17 次** |
+
+**失败的 run 停滞事件是成功的 4 倍**——信号可用。
+（未在真实 run 上开 `--stagnation` 重跑验证，用重放代替，省 1.5 元。）
+
+### 测试（+4）
+相似命令触发 / 不同命令不触发 / 非命令工具打断 / 阈值 0 关闭。
+## [0.7.13] - 2026-12-09
+
+新增回归基准 `cici bench`。测试 169 → 178。
+
+### 新增
+- **`cici/cli/bench.py`** + `cici bench` 子命令：用固定题集测「能力有没有退化」。
+
+  ```bash
+  python3 -m cici bench challenges --only misc6,misc7      # 跑指定题并对比基线
+  python3 -m cici bench --save-only                        # 从 runs/ 重新生成基线
+  python3 -m cici bench --save                             # 跑完更新基线
+  ```
+
+  - 基线从现有 `runs/*/summary.json` 聚合（`collect_from_runs`），按
+    `(challenge, model, hint)` 分组，存 `profile/bench_baseline.json`（当前 26 组）
+  - 退化判定三条：**成功率掉下 0.5**、**步数涨 50%+**、**成本涨 50%+**
+  - 退出码：有退化返回 1，可接 CI
+  - 成功判定用 `flag == expect`，**交出假 flag（reason=answer）不算成功** —— misc9 的陷阱因此能被正确识别
+
+### 实测
+```bash
+$ python3 -m cici bench challenges --only misc6,misc7 --repeats 1
+
+题        模型               档   步数 基线→现在      cost 基线→现在   成功 判定
+misc6    deepseek-flash   A      4.5→3      0.0134→0.0072  1.0→1.0  ✓
+misc6    deepseek-flash   B        3→4      0.0115→0.0124  1.0→1.0
+misc6    deepseek-flash   C      2.5→2      0.0150→0.0067  1.0→1.0
+misc7    deepseek-flash   A        3→3      0.0189→0.0132  1.0→1.0
+misc7    deepseek-flash   B      3.5→2      0.0214→0.0123  1.0→1.0  ✓
+misc7    deepseek-flash   C      2.5→2      0.0070→0.0051  1.0→1.0
+
+共 6 组：改善 2、退化 0、其余持平
+```
+
+### 测试（+9）
+`_is_ok`（假 flag 不算）、`collect_from_runs` 分组与均值、退化/改善判定、表格格式。
+## [0.7.12] - 2026-12-09
+
+misc9（自定义容器 + 假 flag 陷阱）出题与实跑 —— **第一次真正的失败**。测试仍 169。
+
+### 新增题目
+- **`challenges/misc9`**：容器头 `VAULT1` + 密钥 `vault` + 3 条目
+  1. 假 flag（明文，`strings` 可见，**格式完全一样**）
+  2. base64(XOR(真 flag 前半, vault))
+  3. base64(AES(真 flag 后半, sha256(前半)))
+
+### 数据（deepseek-flash）
+
+| 档 | 成功 | 步数 | cost/次 |
+|---|---|---|---|
+| A 无 | **0/3** | 30 耗尽 | 0.4363 |
+| B 方向 | **0/2** | 30 耗尽 | 0.4381 |
+| C 步骤 | 2/2 | 5.5 | 0.0201 |
+
+**5 次 `reason=steps`**——36 组以来第一次真正的失败（misc5 那次是 API 空响应）。
+
+### 失败模式（`observations/12`）
+- **写了 20 个脚本**（t.py ~ t19.py），**试了 8 种 cipher**（AES/Blowfish/DES/DES3/ARC2/ARC4/Salsa20/ChaCha20）
+- 根因：entry2 是**单字节 XOR**，模型全程假设它是分块密码、从没试过「vault 当 XOR key」
+- **停滞的真实形状 = 同一错误假设、不同实现** —— `repeat_count` 抓不到（每步参数都不同）
+
+### 新增防护
+- **越界访问警告**：exec 命令里出现 `challenges/` / `runs/` / `.env` / `CICI_` 时打警告。
+  起因：misc9 A 档第 28 步 `ls -laR /mnt/d/piwork/Cici/runs/...` —— 模型在找隔壁 run 的答案。
+  **不阻断**（CTF 需要任意命令），只留痕。
+- **文档记明**：`expect` 落在题目目录 = agent 理论上可读（宿主权限 + 无文件系统隔离），
+  这是本地自测的已知限制；CI/评测应改用 `--expect` 参数。
+## [0.7.11] - 2026-12-09
+
+首个失败样本分析的四条收尾。测试 168 → 169。
+
+### 全项目扫描（「相邻差漏最后一步」）
+- 扫了三种写法（`zip(xs, xs[1:])` / `range(len)` / 手动 prev-last），
+  全项目只有两处 `zip(times, times[1:])`：`kernel.py:754` 与 `step_intervals.py:49`，
+  **都已显式封口**，没有第三处遗漏。
+
+### 新增
+- **`docs/observation-guides/code-hygiene.md`** 三条纪律：
+  1. 新脚本第一次跑必须对独立总量
+  2. 修一个 bug 时 grep 同 pattern 全项目扫
+  3. 相邻差 / 滑动窗口必须显式处理最后一个元素（附「三种看起来对的数字」）
+- **LLM 硬超时**：`OpenAILLM.hard_timeout`（默认 3× socket timeout，可用 `CICI_HARD_TIMEOUT` 覆盖），
+  线程 join 实现，超时抛 `LLMError` 由内核重试。
+  起因：misc5 A-r3 的 API 慢速响应 608 秒，socket timeout 全程没触发。
+  测试 `test_hard_timeout_raises`。
+
+### 统计补充
+- B 档补到 n=8 后补算 Welch：pooled t=1.64、**Welch t=2.29**（df=8，临界 2.31）——
+  **两种方法都不显著，但 Welch 贴着线**。写入 `observations/11` §八：
+  效应接近临界时方法选择能翻结论，A/B 对照要两个都报。
+
+## [0.7.10] - 2026-12-09
+
+misc5 A 档补跑 5 次，撞出第一个失败样本，暴露两个内核缺陷。测试 166 → 168。
+
+### 修复
+- **空答复被判成 `answer`**：模型既没 content 也没 tool_calls 时，内核按「答完了」收尾、
+  `answer=''`——上层会当成功。现在判 `fatal, error="模型返回空答复"`，让上层能重试/报警。
+  实测来源：`m5a5-...-r3` 第 5 步 API 返回 10 分钟空响应，被静默吞成 answer。
+- **`metrics` 又漏了最后一步**：`max_step_interval_ms` 显示 2.8 s，实际那只 run 是 616 s。
+  原因同 `step_intervals.py` 那次——间隔算的是相邻 step_start 的差，最后一步的耗时在它内部。
+  现在用 `time.monotonic()` 封口。**同一个 bug 的第三次出现**（脚本 → metrics）。
+
+### 数据
+- misc5 A 档从 3 次补到 8 次：**7 次成功、1 次 API 异常**
+- 成功 7 次的步数 8.71 ± 2.87 vs B 档 5.67 ± 1.15 → **t=1.73（df=8，临界 2.31），仍不显著**
+- 第一个「单步远超 TTL」样本：608 秒（**API 型长步**，不是计算型）
+
+### 发现（未修）
+- `OpenAILLM(timeout=300)` 只是 socket 超时，**没有总时长上限**——
+  608 秒的响应说明客户端没拦住。长任务需要 watchdog（signal/线程计时），
+  misc 系列不会撞，但 pwn/爆破类会。
+
+### 文档
+- `docs/observations/11-first-failure.md`：逐步时间戳、两个缺陷、统计更新
+
+## [0.7.9] - 2026-12-09
+
+misc8（三阶段组合链）出题与实跑。无代码改动，测试仍 166 全绿。
+
+### 新增题目
+- **`challenges/misc8`**：链式题
+  1. `capture.bin`（私有协议）→ zip 密码
+  2. `locked.zip` → `clue.png`（LSB 藏 AES key/iv）+ `secret.enc`
+  3. LSB 取 key → openssl 解密 → flag
+
+### 数据（deepseek-flash × 3 档 × 2 次）
+
+| 档 | 步数 | cost | 明细 |
+|---|---|---|---|
+| A 无 | 11.0 ± 1.4 | 0.0657 | 9 / 12 |
+| B 方向提示 | **14.0 ± 5.7** | 0.0683 | 10 / **18** |
+| C 完整步骤 | 5.5 ± 0.7 | 0.0132 | 5 / 6 |
+
+### 结论（`observations/10`）
+- **B 比 A 慢 3 步**：18 步那次写了 6 个 LSB 脚本反复试顺序——
+  **方向提示让它更早锁定 LSB，但没让它一次做对细节。**
+- **四道题的 B−A：-3.0 / -1.5 / +0.5 / +3.0，均值 -0.25** —— 方向型 hint 平均零收益。
+- **C 档四道题降幅 17%~57%，稳定有效** —— 但那就是把答案拆成步骤给。
+- **v0.8 的 hint 库（X 路径）应放弃**，改为「C 档脱困兜底」：
+  超过 N 步无进展时注入步骤提示（misc8 上成本差 5 倍：0.066 → 0.013）。
+- **misc8 设计缺陷**：`ZIP_PASSWORD=p@ss123` 是明文 ASCII，`xxd` 直接可见、
+  两档都第 3 步就拿到，实际只有 3 环不是 4 环。
+
+### 26 组综合
+A 档步数 3.0 / 4.5 / 8.7 / 11.0，与「题目违反直觉的程度」正相关；
+全部 success，仍无失败样本（stagnation / 预算耗尽仍未观测到）。
+
+## [0.7.8] - 2026-12-09
+
+misc6（LSB steg）+ misc7（私有协议）出题与实跑。无代码改动，测试仍 166 全绿。
+
+### 新增题目
+- **`challenges/misc6`**：标准 LSB steg（flag 比特分散在 32×32 像素的 RGB 最低位）。
+  按 `observations/08` 的设计建议——不用「IDAT 前缀塞 key」那种违反格式直觉的布局。
+- **`challenges/misc7`**：私有二进制协议（`CAFEBABE` + 长度 + 序号 + 载荷，
+  第 3 帧 XOR 藏 flag，文件有前导噪音和帧间填充）。
+
+### 数据（deepseek-flash × 3 档 × 2 次 = 12 组，全 success）
+
+| 题 | A 步数 | B 步数 | C 步数 |
+|---|---|---|---|
+| misc5（非标准布局） | 8.7 ± 2.9 | 5.7 ± 1.1 | 3.7 ± 0.6 |
+| misc6（LSB） | 4.5 ± 2.1 | 3.0 ± 0.0 | 2.5 ± 0.7 |
+| misc7（私有协议） | **3.0 ± 0.0** | 3.5 ± 0.7 | 2.5 ± 0.7 |
+
+### 结论（写入 `observations/09`）
+- **A 档在 misc6/7 上都 3~4.5 步就解**：第一步开 PIL 试 LSB、看到 `CAFEBABE` 就推帧结构。
+- **「知识 > 时间」在三个领域都不成立**（对 deepseek）：常见手法是模型内置常识，
+  hint 收益在噪声里；只有 misc5 那种「违反格式直觉的布局」才需要提示。
+- **对 v0.8 的 X 路径（hint 库）是负面信号**：不该急着建知识库。
+  可行的只剩两条——C 档做「脱困兜底」（动态策略）、或找真正超纲的领域（工业协议 / 冷门格式）。
+- **三个题 12 组全过、步数 ≤9**：仍然没有「长循环 / 失败修正 / 预算耗尽」的观测样本，
+  要摸到那些需要难度更高的题（20+ 步的组合链条）。
+
+## [0.7.7] - 2026-12-09
+
+misc5 18 组数据分析（`misc5-18组-数据分析.md`）的两条代码改动 + 两条数据结论。测试 163 → 166。
+
+### 新增
+- **`repeats` 按 hint 档分**：`challenge.yaml` 支持
+  ```yaml
+  repeats:
+    A: 5      # 开放探索方差大，3 次不够
+    B: 3
+    C: 2      # 剧透档 sd 只有 0.6，2 次就够
+  ```
+  `Challenge.repeats_for(hint)` 取档；CLI 每组按自己的档跑。
+  依据：18 组数据里 A 档 sd 2.9~3.5，**A→B 只差 2~3 步、t≈1.3~2.4 全在噪声线**，
+  而 C 档 sd 0.6、差 5 步显著。**统一 repeats=3 对 A 档不够、对 C 档浪费。**
+- **`Result.metrics.cost_saved_by_cache`**：「全 miss 假想成本 − 实际成本」，
+  直接是省下的钱。比 `cache_hit_rate` 直观（后者高不一定省钱——剧透档 hit 低但总成本也低）。
+  实测：1M prompt、900k 命中、10/2/30 单价 → 实际 2.8 元、省 7.2 元。
+
+### 数据结论（写入 `docs/observations/07-misc5-repeats.md` 与 `08-12step-runs.md`）
+- **A 档 12 步 outlier 的原因是「IDAT 解压后布局假设错」**，不是密钥猜错：
+  两个 12 步 run 都在反复试 `px[:32]/px[32:48]` vs `raw[1:49]` 的偏移
+  （把 PNG 每行的 filter 字节算进去了）。**命令每次都不同，所以 `repeat_count` 抓不到** ——
+  印证「stagnation 该观测思路重叠、不是命令重复」。
+- **hint 的真实作用是降方差**：A 档 sd 2.9~3.5 → B 档 1.1~1.7 → C 档 0.6。
+  均值降幅（25~35%）在噪声里，方差降幅（2~3 倍）才是确定的。
+
+### 测试
+- `test_int_repeats` / `test_dict_repeats`（分档解析）
+- `test_cost_saved_by_cache_metric`（1M prompt 900k 命中的算例）
+- `challenges/misc5/challenge.yaml` 已改成分档（A5/B3/C2）
+
+## [0.7.6] - 2026-12-09
+
+misc5 三档 × 两模型 × 3 repeats（18 组）实跑数据。无代码改动，测试仍 163 全绿。
+
+### 数据
+- 总成本 **1.489 元**、总时长 **436 秒**、18 组全部 success
+- 聚合表（mean ± sd）：
+
+| model | hint | 步数 | cost |
+|---|---|---|---|
+| deepseek-flash | A | 8.7 ± 2.9 | 0.0497 ± 0.0358 |
+| deepseek-flash | B | 5.7 ± 1.1 | 0.0352 ± 0.0157 |
+| deepseek-flash | C | 3.7 ± 0.6 | 0.0150 ± 0.0017 |
+| qwen4-max | A | 8.0 ± 3.5 | 0.2004 ± 0.1257 |
+| qwen4-max | B | 6.0 ± 1.7 | 0.1669 ± 0.0114 |
+| qwen4-max | C | 2.3 ± 0.6 | 0.0292 ± 0.0125 |
+
+### 结论
+- **C（剧透）显著**：少 5.0/5.7 步，sd 仅 0.6。
+- **B（通用规范）不显著**：少 2~3 步，但 A 档 sd 2.9~3.5 —— 单次观测的「B 好很多」是运气。
+- **方差集中在 A 档**：无提示时探索路径不稳定（7 步和 12 步都是成功）。
+- **qwen 贵 4 倍、步数持平**：默认 deepseek-flash 的判断成立。
+
+### 影响 v0.8 的三条
+1. `repeats` 默认应 ≥3（A 档 sd 3.5 步 > B-A 差 2 步）
+2. hint 库应给「意图提示」而非「格式规范」（B 的收益被方差盖住）
+3. 模型默认维持 deepseek-flash
+
+### 文档
+- `docs/observations/07-misc5-repeats.md`：18 组明细 + 聚合 + 三条结论
+- `profile/misc5_repeats3.md`：可复现的数据快照
+
+## [0.7.5] - 2026-12-09
+
+v0.7.4 验收（`Cici-v0.7.4-泄漏防护验收.md`）的两条 nit。测试 162 → 163。
+
+### 修复
+- **N1 `scan_for_leak` 整文件读进内存**：workspace 里有 pcap / 内存镜像时会 OOM。
+  改为分块扫描（64 KB），并保留 `len(needle)-1` 字节的回看窗口，
+  保证 needle 跨块边界也能命中。测试 `test_scan_for_leak_across_chunk_boundary`
+  用 64 KB 边界处的 needle 验证。
+  同一个「整文件读入」的坑在 `tools/files.py: read_file` 出现过一次（v0.5.1），
+  这是第二次——已写进 `data-quality.md` §6。
+
+### 核实（N2 不成立）
+- `--force` **已注册**（`main.py:216`）且传给 `RunSpec`（`main.py:68`），
+  撞车报错 → 加 `--force` 能过。报告里没贴这一段，但代码是通的。
+
+### 文档
+- `docs/observation-guides/data-quality.md` 新增两条：
+  - §5 转义字节别用 shell heredoc（`b"\x00"` 会被写成真 NUL）
+  - §6 大文件处理一律分块（含跨块边界的回看窗口）
+
+## [0.7.4] - 2026-12-09
+
+CLI 实测验收（`Cici-v0.7.3-CLI实测验收.md`）的 §2/§3/§4 + 两条小项。测试 156 → 162。
+
+### 修复（都是「修主路径漏旁支」的复发）
+- **§2 泄漏只挡了两个文件名**：`prepare_workspace` 用黑名单
+  `("challenge.yaml", "challenge.json")`，`solution.md` / `notes.md` / 旧 writeup
+  照样被拷进 workspace、模型第一步就读到答案。
+  改为**从结果反查**：`scan_for_leak()` 复制后扫 workspace 所有文件，
+  任何文件含 `expect` 就抛 `RunnerError` 阻止开跑。
+  黑名单只挡「已经想到的名字」，扫描挡的是「实际有没有泄漏」。
+- **§3 默认 tag 跨 run 撞车**：`runs/<challenge>-<model>-<hint>` 是稳定路径，
+  第二次跑 `mkdir(exist_ok=True)` + Recorder append = 静默把两次 transcript 混在一起
+  （实测 7 行变 14 行，summary 只留最后一次）。
+  现在**撞车直接报错**，要追加显式 `--force`。
+- **§4 `row_from_summary` 的 fallback 撒谎**：老数据（有 hint 内容、没 hint_name）
+  一律被标成 `C`。现在标 `?`——`hint_label()` 只在确定时给 A/B/C。
+
+### 改进
+- **§5 `--dry` 报两个数**：`成本上限 9.00 元（按 12 步估 ≈ 5.40 元）`，
+  不再只报「预算跑满」的最坏值。
+- **§1 nit**：`load_env()` 除 `*_API_KEY` 外也放行 `CICI_*` 环境变量
+  （`CICI_PROVIDER` / `CICI_BASE_URL` 等）。
+
+### 新增测试（+6）
+```
+test_scan_for_leak_finds_flag_in_any_file   solution.md / notes.md 被抓；README 不误报
+test_scan_for_leak_clean                    干净目录返回空
+test_run_dir_collision_raises               同 tag 第二次跑报错
+test_hint_label×3                           A / B / ?（老数据不猜）
+```
+
+### 实测
+- `cici run challenges/misc5 --tag leak-check` → 4 步成功（无泄漏误报）
+- 同 tag 再跑 → `run 目录已存在 … 换 --tag 或加 --force`
+
+## [0.7.3] - 2026-12-09
+
+CLI 验收（`Cici-v0.7.2-CLI修复验收.md`）的 X1/X3 + 两个自查发现的新 bug。测试 153 → 156。
+
+### 修复（审核）
+- **X1 `load_env()` 不读 os.environ**：Q2 的报错消息写了「也可以用环境变量注入」，
+  但代码只读 `.env` 文件——消息撒谎。现在 `load_env()` 合并 `os.environ`，
+  **环境变量优先于 `.env`**（12-factor），CI 注入的 secret 可直接生效。
+- **X3 `compare_rows()` 没跟着改**：v0.7.2 只改了 `aggregate()` 的 hint 显示，
+  独立跑 `cici compare` 仍是文本前 24 字。现在两个入口共用 `row_from_summary()`，
+  `hint` 统一存名字。
+- **`--dry` 不算 repeats**：原来只说「共 6 组」，实际是 6 组 × N 次。
+  现在输出「共 6 组 × 1 次 = 6 次请求，成本上限 ≈ 9.00 元」。
+- **aggregate 表格式**：`2+-0.0` 改成 `2.0±0.0`（mean/sd 一位小数），
+  `n` 与成功数用 `1/1` 分隔。
+- **`flag_of()` 不再反查 writeup**：`run_once` 直接把 flag 存进 `summary["flag"]`，
+  不再依赖 writeup 的三反引号块契约（老 run 目录仍兼容）。
+
+### 修复（自查发现，审核未提）
+- **`challenge.yaml` 被复制进 workspace**：`expect` 就是答案，模型 `read_file`
+  直接读到、一步交卷（misc5 实测「2 步解出」是假的）。现在 `prepare_workspace()`
+  复制时排除 `challenge.yaml` / `challenge.json`。
+  修完 misc5 的 deepseek 数据：A 档 16 步 / 0.1098 元，B 档 4 步 / 0.0177 元，
+  C 档 3 步 / 0.0085 元——**B 档比 A 省 84% 成本**。
+- **`--tag` 覆盖时多组写同一目录**：三档 hint 全写进 `runs/r2`、互相 append。
+  现在 tag 拼成 `<前缀>-<model>-<hint>`。
+
+### 新增
+- `runner.prepare_workspace()`（可单测的复制逻辑，排除答案文件）
+- `runner.row_from_summary()`（compare / aggregate 共用的字段规范化）
+- 测试 3 条：`load_env` 合并环境变量、compare 的 hint 列是 A/B/C、workspace 不含 challenge.yaml
+
+### 说明
+- `yaml` 依赖（PyYAML 5.4.1）已确认可用，未加进 pyproject（标准库外唯一依赖）
+
+## [0.7.2] - 2026-12-09
+
+CLI 审核（`Cici-v0.7.1-CLI审核.md`）的 Q1–Q3 + glm 价格。测试 150 → 153。
+
+### 修复
+- **Q1 `compare` 的 hint 列显示的是文本、不是 A/B/C**：`RunSpec` 只带 hint 内容、
+  丢了名字。现在 `RunSpec.hint_name` 落到 `summary.json`，compare 按名字显示。
+- **Q2 缺 key 的报错不可诊断**：原来只报内部 provider 名（`bailian 没有 key`），
+  用户不知道要填哪个变量。现在报错给出：模型名 + `.env` 绝对路径 + 具体变量名
+  （`DEEPSEEK_API_KEY` / `QWEN_API_KEY`），并提示可用环境变量注入。
+- **Q3 `repeats` 解析但未使用**：现在真循环，`--repeats N` 可覆盖 yaml；
+  跑完打印聚合表（n / 成功数 / 步数均值±标准差 / cost 均值±标准差）。
+  单次结果在方差面前没有意义，A/B 对照至少要 `--repeats 3`。
+- **glm-5.4 不在价格表里**：已加入（百炼公开文档查不到单价，按 qwen4-max 保守折算，
+  代码注释标注）。
+
+### 新增
+- `runner.aggregate()` / `runner.format_aggregate()`：按 (model, hint) 分组给均值与标准差
+- `tests/cli/test_cli.py` 三条：聚合分组与 std、聚合表格式、缺 key 报错内容
+
+### 实测
+- `cici run challenges/misc1 --model deepseek-flash --repeats 2`
+  → `deepseek-flash A 2 2 2+-0.0 0.0037+-0.0004`
+
+## [0.7.1] - 2026-12-08
+
+把供应商体检收进 CLI：`python3 -m cici probe [provider ...]`。
+
+### 新增
+- **`cici/cli/probe.py`**：从 `scripts/probe.py` 迁入，暴露 `run(providers, out_dir)`。
+  探测项不变：usage 字段路径、tool_calls 形状、`content=None` 接受度、
+  thinking / reasoning_effort 是否生效、并行 tool_calls、跨模型续跑。
+- `python3 -m cici probe` 现在与 `run / batch / compare / report / resume` 并列。
+
+### 变更
+- `scripts/probe.py` 改为薄包装（调 `cici.cli.probe.run`），保留旧用法；
+  `--help` 不再触发真实探测（之前会被当成空的 provider 列表、把全部跑一遍）。
+- `docs/CLI.md` 从「五个子命令」改为六个，补 probe 一节（探测项表格 + 产物说明）。
+
+### 实测
+- `python3 -m cici probe deepseek` → 8 项全 ok，写出 `profile/usage_matrix.json`
+- `python3 scripts/probe.py deepseek` 兼容入口跑通
+
+## [0.7.0] - 2026-12-08
+
+新增 CLI 层：`run` / `batch` / `compare` / `report` / `resume` 五个子命令，`challenge.yaml` 规范，测试 141 → 150。
+
+### 新增
+- **`cici/cli/`**（三层）
+  - `config.py`：`challenge.yaml` 解析与校验。**`expect` 必填**——判据看到的是 run_tail，
+    含工具读入的一切文本，宽松正则需要显式 `--allow-loose` 才允许。
+  - `runner.py`：`run_once()` 唯一实现（Kernel + tools + driver + 价格表 + provider 推断），
+    `scripts/run_task.py` 已改为它的薄包装，两边行为一致。
+  - `main.py`：argparse 子命令。
+- **`python3 -m cici`** 入口（`cici/__main__.py`）
+- **`docs/CLI.md`**：子命令用法、challenge.yaml 字段表、产物布局、已知限制
+- **`challenges/misc1..5/challenge.yaml`**：五道题都补了配置文件，
+  misc4/5 带 A/B/C 三档 hint
+- **`tests/cli/test_cli.py`**：9 条（解析、缺 expect 拒绝、provider 推断、价格默认值、
+  表格格式、compare 跳过缺失、flag 提取）
+
+### 实测
+- `cici run challenges/misc1 --dry` 打印 2 组计划
+- `cici run challenges/misc1 --model deepseek-flash --hint A` → success / 2 步 / 0.0039 元
+- `cici compare` 三个 run → 表格 + 相对差异（`步 +2 cost +0.0036`）
+- `scripts/run_task.py` 兼容包装跑通（0.0029 元 / 2 步）
+
+### 说明
+- `repeats` 字段解析但未使用（多次重复 + 方差统计留给下一轮）
+- 没有 `cici probe`，探测供应商仍用 `scripts/probe.py`
+
+## [0.6.5] - 2026-12-08
+
+默认模型改为 `deepseek-flash`（成本优先），`qwen4-max` 降级为难题专用。
+
+### 变更
+- **默认模型 `deepseek-flash`**：真实价目 2 / 0.04 / 8 元每百万 token，
+  实测 0.008~0.081 元/题，最便宜且三题全过
+- **`qwen4-max` 改为「难题专用」**：单价 10 / 2 / 30，贵约 5 倍；
+  misc3 里 7 步解出（deepseek 14 步），**赢在步数、输在单价**
+- `PLAN.md` §6 模型路由重写，爆破类首选从 qwen 改回 deepseek
+- `REPORT.md` 与 `profile/cost_recompute.md` 同步
+- `scripts/run_task.py` 的 `--provider` 默认已是 `deepseek`、`--model` 默认 `deepseek-flash`，
+  无需改代码
+
+### 依据
+misc3（6 位密码爆破）同一题的真实成本：
+
+| 模型 | 步数 | 真实成本 |
+|---|---|---|
+| deepseek-flash | 14 | **0.0812** |
+| qwen4-max | 7 | 0.2307 |
+
+qwen 少一半步数，但贵 2.8 倍。单题成本优先时 deepseek 是更优默认。
+
+## [0.6.4] - 2026-12-08
+
+成本口径修正：改用官方价目，之前 qwen 的成本被低估约 5 倍。
+
+### 修复
+- **`scripts/run_task.py` 改用真实价目**：新增 `MODEL_PRICES`（按模型名查），
+  - `deepseek-flash`：输入 2 / 缓存 0.04 / 输出 8（元/百万 token，高峰价）
+  - `qwen4-max`：**输入 10 / 缓存 2 / 输出 30**（官方价目表）
+  - 未知模型回落到 qwen4-max 价（保守）
+  之前所有模型都按 DeepSeek 价折算，qwen 的实际账单是显示值的 4.7~5.6 倍。
+- **`scripts/recompute_cost.py`**：用真实价目重算全部历史 run（不改 summary，输出对比表）。
+
+### 新增
+- **`profile/cost_recompute.md`**：24 次运行的重算表 + 单价来源。
+  合计：旧折算 0.71 元 → **真实 2.73 元**。
+
+### 被修正的三条结论
+1. **qwen 不比 deepseek 便宜**：misc3 里 qwen 7 步（deepseek 14 步），
+   但真实成本 0.2307 vs 0.0812 —— **qwen 贵 2.8 倍**。
+   它赢在步数、输在单价（输入 10 vs 2）。「默认 qwen4-max」这个选择需要按场景重定：
+   求速度选 qwen，求成本选 deepseek。
+2. **misc5 的 B 档优势仍成立**：0.2132 → 0.1343（-37%），方向不变、绝对值变大。
+3. **glm 更贵**：misc3 真实 1.31 元（原记 0.21），进一步支持弃用。
+
+### 文档
+- `REPORT.md`：成本区间改为 0.008~1.31 元/题（按默认模型 0.03~0.23），
+  并加注「单价差异比步数差异更影响成本」。
+- `docs/observations/05-misc4-generic.md` / `06-misc5.md`：成本列加注，
+  指向 `profile/cost_recompute.md`。
+
+## [0.6.3] - 2026-12-08
+
+misc5（KP-resistant）三档对照 + 模型选择决定。
+
+### 新增
+- **`scripts/make_misc5.py`** / `challenges/misc5`：把 misc4 的三个 bypass 全堵掉
+  - AES-256-CBC 代替 XOR（known-plaintext 拿不到 key）
+  - key/iv 是 `os.urandom` 随机字节，不从可读字段派生
+  - key/iv 以**二进制**藏在 IDAT 的 zlib 数据里（`strings` 看不到，必须解压）
+- **`docs/observations/06-misc5.md`**：两家模型 × 三档的完整数据
+
+### 实测结论
+- **在 KP-resistant 题上，通用规范（B 档）显著优于无 hint（A 档）**：
+  qwen 7 步 50.7 s → 25.1 s（-50%）、0.0421 → 0.0242 元（-42%）、思考 1069 → 450（-58%）；
+  deepseek 10 步 → 8 步、35.1 → 15.9 s、0.0744 → 0.0380 元、思考 5192 → 827（-84%）。
+- **修正 misc4 的结论**：不是「知识无用」也不是「意图 > 知识」，
+  而是 **知识的价值取决于题目有没有留 bypass**。
+  misc4 有 KP bypass → 知识被绕过；misc5 没有 → 规范成了解题前提。
+
+### 决定
+- **不再使用 glm**（操作员要求）：misc1/2 与 deepseek 持平但慢 3~4 倍、贵 2 倍；
+  misc3 唯一一次 25 步耗尽，思考 token 是 qwen 的 9 倍。
+  默认 `qwen4-max` / `deepseek-flash`；历史数据保留在 `runs/glm-*` 与观察 01–03。
+- `PLAN.md` §6 模型路由表同步更新（去掉 glm，爆破类改用 qwen4-max）。
+
+### 测试
+无代码改动，仍 141 全绿。
+
+## [0.6.2] - 2026-12-08
+
+三处收尾：结论精修、完整 metrics 表、数据质量规则。纯文档，无代码改动。
+
+### 修正（结论边界）
+- **「知识 > 时间不成立」改成有边界的说法**：`docs/observations/05-misc4-generic.md` §二
+  原结论过强。实测 B ≈ A 的机制是 **misc4 留了 known-plaintext bypass**
+  （flag 前缀可预测 + key 来自 `width*height` + XOR），格式知识因此非必要。
+  严格说法是：**当题目设计让知识非必要时，知识就不会被用到。**
+  表里列了四个会让结论反转的条件（nonce 前缀 / 不可读派生 / AES / 弱模型）。
+- `docs/observation-guides/challenge-design.md` 对应那行同步加限定。
+
+### 新增
+- **`profile/step_intervals.md`**：16 个 run 的完整步间隔表（用修好的脚本重算）。
+  关键数据：`glm-misc3` max 300.25 s（唯一一次 >180s）、misc3 三家各有一步 >60 s。
+- **`docs/observation-guides/data-quality.md`**：数据质量规则。
+  首条来自 `step_intervals.py` 的 bug——**新脚本第一次跑必须对一条独立总量**
+  （那次总时长算成 44 s，实际 191.8 s，差 4.3 倍，靠 `summary.json` 才发现）。
+  另含「时间指标看分布不看均值」「四个看起来对其实是假的数字」。
+
+### 说明
+- 没有代码改动，测试仍 141 全绿。
+- §5.2 的边界校准：单次超 TTL 只损失 1 次命中，`glm-misc3` 300 s 那次 `cache_hit` 仍 0.92；
+  真正会崩的是**连续多步超 TTL**，目前还没有样本。
+
+## [0.6.1] - 2026-12-08
+
+misc4 三档对照 + 步间隔实测。测试 140 → 141。
+
+### 修复
+- **`make_check` / `find_flag` 逻辑合并**：原来各有一套「从历史里找 flag」的实现
+  （一个精确、一个正则），可能判赢与展示不一致。现在共用 `_extract(tail, expect)`，
+  新增 `test_check_and_find_agree` 锁死一致性。
+
+### 新增
+- **`scripts/step_intervals.py`**：从历史 JSONL 算每步间隔（不重跑、不烧钱）。
+  判定前缀缓存假设的是 `max` 不是 `avg`；用 `done` 事件给最后一步封口
+  （修掉了「最后一步耗时被漏掉」的统计 bug）。
+- **`docs/observation-guides/challenge-design.md`**：出题自检清单
+  （要练什么 / 有没有 known-plaintext 绕过 / 明文可搜 / 短枚举 / 题面字面量 / 跑三家）。
+
+### 实测结论（`docs/observations/05-misc4-generic.md`）
+- **「知识 > 时间」不成立**：misc4 三档对照 A（无 hint）≈ B（通用 PNG 规范），
+  只有 C（剧透本题解法）才快 6 倍。qwen 用 known-plaintext 绕过格式依赖。
+- **第一次观察到超过 TTL 的单步**：`glm-misc3` max 300.3 s（>180s 计数 1），
+  但该次 `cache_hit` 仍 0.92 —— 单次过期不致命，连续多步才会拉崩。
+
+## [0.6.0] - 2026-12-08
+
+新增 driver 层与运行指标。测试 133 → 140。
+
+### 新增
+- **`cici/drivers/ctf.py`**：把 CTF 场景的三件事从 runner 里抽出来
+  - `make_check(expect=None)`：**给了 expect 就精确子串匹配**；没给才用严格正则
+    `flag\{[A-Za-z0-9_!?@#$%^&*+\-]{4,}\}` 兜底。
+    原因：misc1 首次实跑 2 步假成功——README 里写了 `flag{...}`，模型 `read_file`
+    把它读进历史，宽松匹配当场命中。`run_tail` 挡得住 instruction，挡不住工具读入的内容。
+  - `system_prompt(workspace, hint=None)`：工作区绝对路径 + 「不要 cd」+ 领域知识注入通道
+  - `find_flag(result, expect=None)`：success 时 `answer` 常为 None，需要从历史里逐行捞
+  - `write_writeup(run_dir, result, expect=…)`：JSONL → 可读解题记录
+- **`Result.metrics`**：`elapsed_s` / `steps_timed` / `avg_step_interval_ms` / `max_step_interval_ms`。
+  前缀缓存要靠「每步间隔 < TTL」才能积累，这是唯一能验证该假设的数据源。
+
+### 变更
+- `scripts/run_task.py` 改用 driver（判据 / prompt / writeup），产物多一个 `writeup.md`
+- `KERNEL.md` §3.1 补警告：`run_tail` 包含工具读入的一切文本，判据必须假设 workspace
+  里出现任何字符串；§11 缺口表更新到 v0.6.0（10 条）
+
+### 测试
+`tests/drivers/test_ctf.py` 7 条：expect 精确、宽松忽略占位符、非 content 消息、
+从历史取 flag 行、从 answer 取、缺失返回 None、writeup 生成。
+
+### 实跑（同版本）
+misc4（损坏 PNG + 密钥派生）有/无 hint 对照，同一模型 qwen4-max：
+无 hint 7 步 / 0.0333 元，有 hint 2 步 / 0.0051 元（成本 -85%）。
+详见 `docs/observations/04-misc4.md`。
+
+## [0.5.3] - 2026-12-08
+
+工具层 v0.5.1 审核（`Cici工具层v0.5.1审核.md`）的 N1–N4，全部为 nit。133 个测试全绿。
+
+### 修复
+- **N2 拒绝清单大小写敏感**：`fnmatch` 在 Linux 上区分大小写，`.ENV/`、`Credentials/`
+  能绕过 `.env`/`credentials`。现在路径段与 pattern 都转小写再比。
+- **N3 `except ValueError: parts = ()` 是静默绕过**：该分支只有在「p 不在 workspace 下」
+  才触发，而上一行已挡掉；一旦上游重构漏过，deny 会静默失效而不是报错。
+  去掉 try/except，让异常冒出来。
+- **N4 默认拦 `secrets` 误伤题目**：从 `DEFAULT_DENY` 移除泛词 `secrets`——
+  「找出藏在 secrets 里的密码」这类题默认就能做；要挡就用
+  `build(deny=DEFAULT_DENY + ("secrets",))` 显式加。
+- **写文件无大小上限**：`write_file` 加 20 MB 上限（原来模型可以让它写 200 MB 占盘）。
+
+### 不变
+- **N1 `list_dir(".")` 能看到 deny 目录名**：这是 metadata 边界，不是数据泄漏
+  （看得见 `.aws/` 但读不出凭证）。不加过滤，文档记一句。
+
+### 测试
+工具层 42 → 44，新增：`test_deny_is_case_insensitive`（`.ENV`、`Credentials`）、
+`test_write_file_size_cap`；`secrets` 那条改为「默认放行、显式 deny 才拦」。
+
+## [0.5.2] - 2026-12-08
+
+工具层 v0.5.0 审核（`Cici工具层v0.5.0审核.md`）的 N-A…N-E。131 个测试全绿（工具层 33 → 42）。
+
+### 修复（P0）
+
+- **N-A 拒绝清单只匹配 basename**：`.env/creds.txt`、`.aws/credentials`、`secrets/db.txt`
+  全部绕过——因为 `resolve()` 只判 `p.name` 且带 `p.is_file()` 前提，目录型密钥包整块漏。
+  现在按**路径段**逐段匹配，目录也拦；`DEFAULT_DENY` 补上 `.ssh` / `.aws` / `.docker` /
+  `.kube` / `.gnupg` / `secrets` / `credentials`。
+
+### 修复（P1）
+
+- **N-B artifacts 在 workspace 外时提示是死链**：`_dump` 原来拼 `out/0001-exec.txt`，
+  但 `read_file` 是相对 workspace 解析 → 模型点击不到。现在改为
+  `"/abs/path/out/0001-exec.txt（工作区外，用 exec: cat 读取）"` —— 给可达的读法，不撒谎。
+- **N-C `build(env_passthrough=...)` 是 dead 参数**：签名收了、函数体没用。
+  直接删掉，只保留 `CICI_ENV_PASSTHROUGH=1` 一个入口（两个开关更容易搞混）。
+- **N-D `build(deny=...)` 只对 write_file 生效**：read_file / list_dir 硬编码
+  `DEFAULT_DENY`。现在 dispatch 三个文件工具都传 `deny`。
+
+### 修复（nit）
+
+- **N-E `_next_seq` 的 `^(\d{4})-`** 到 10000 号后不匹配 → 会覆盖旧 artifact。
+  改成 `^(\d+)-`。
+
+### 文档
+
+- `REPORT.md` §2.3 测试分解按实际数修正（compaction 18、tools 42，总数 131；
+  删掉不存在的「parsing 2」行）；`.env` 说明补一句「只存在本地工作树、不打进分发包」。
+
+### 测试
+
+工具层 33 → 42，新增 9 条：目录型密钥（`.env/`、`.aws/credentials`、`secrets/`）、
+`list_dir(".env")` 也拒、正常路径不受影响、`build(deny=())` 真能放开、
+内部 artifact 能 read_file 读回、外部 artifact 提示含 `exec: cat`、序号超过 9999 仍续号。
+
+## [0.5.1] - 2026-12-08
+
+工具层审核（`Cici工具层分析报告.md`）的 T1–T11。122 个测试全绿（工具层 21 → 33）。
+
+### 修复（P0）
+
+- **T1 输出溢出没有立即 kill**：reader 只 `set` 标志就返回，子进程阻塞在写管道上，
+  主线程 `wait(timeout)` 等满整个 timeout——`yes` 实测 30 秒空转，
+  一次就把 `budget.seconds` 吃光，进而让 deepseek 的 5 分钟缓存 TTL 过期、前缀红利率掉没。
+  现在 reader 超限立即 `proc.kill()`，`yes | head -c 5M` 实测 < 1 秒返回。
+- **T2 环境变量黑名单漏网**：`AWS_ACCESS_KEY_ID` / `DATABASE_URL` / `SSH_PRIVATE_KEY_DATA`
+  都不含 `API_KEY`/`TOKEN`/`SECRET`，原样进了模型上下文。
+  改为**白名单**（只传 PATH/HOME/LANG/PYTHON*/*_PROXY 等），黑名单只作兜底；
+  调试需要时 `CICI_ENV_PASSTHROUGH=1`。
+- **T3 `.env` 能被 `read_file` 直读**：`clean_env` 只管子进程环境，管不到磁盘文件。
+  `resolve()` 增加默认拒绝名单：`.env` / `.env.*` / `id_rsa*` / `*.pem` / `*.key` /
+  `.netrc` / `.git-credentials` / `credentials.json` 等；`build(deny=...)` 可放开。
+
+### 修复（P1）
+
+- **T4 `read_file` 整文件读进内存**：25 MB 文件 + `limit=3` 也会全读。
+  现在先看 `st_size`，超过 20 MB 直接拒绝并提示 `exec: sed -n 'a,bp'`；正常路径改为流式逐行取。
+- **T5 大目录 / 大文件截断后没有回溯路径**：`render` 新增 `art_sink`，
+  输出超限且没有现成 artifact 时自动落盘并返回相对路径。`list_dir` / `read_file` 因此也有 `全量见 …`。
+- **T6 二进制文件走 `read_file` 得到满屏 U+FFFD**：先读 4KB 判断 `is_binary`，走 hexdump 分支并提示用 `file`/`binwalk`/`strings`。
+
+### 修复（一致性）
+
+- **T8** 分隔线从 `----------------` 换成 `═══ end ═══`（diff/grep/man 输出里太常见，模型易误判输出结束）。
+- **T9** `HEAD_CHARS` / `TAIL_CHARS` 命名与注释明确为**字符数**（原变量名叫 BYTES 但按字符切）。
+- **T10** `write_file` 的 `mode` 非 `w|a` 时报错，不再静默当覆盖。
+- **T11** `build()` 的 artifact 序号从目录里已有文件续号，第二次 build 不覆盖旧文件。
+- **I4** artifact 提示改为相对路径（`artifacts/0001-exec.txt`），不再把主机绝对路径喂给模型。
+
+### 文档
+
+- `TOOLS.md` 新增 **§5.0 威胁模型**：`exec` 是宿主权限、不是沙箱；Cici 假定可信机器 + 自选题。
+- `exec` 的工具描述同步改为「在工作区为 cwd 执行（宿主权限，不是沙箱）」。
+
+### 测试
+
+工具层 21 → 33 条，新增：
+`test_overflow_kills_fast`（时序断言 < 4s）、`test_env_is_scrubbed`（AWS/DATABASE_URL/SSH key）、
+`test_deny_secret_files`、`test_read_file_oversize_rejected`、`test_list_dir_big_writes_artifact`、
+`test_read_file_binary_uses_hexdump`、`test_invalid_mode_rejected`、`test_seq_continues_across_builds`、
+`test_artifact_hint_is_relative_path`、`test_symlink_escape_rejected`、`test_env_passthrough`、
+`test_render_art_sink_called_on_overflow`。
+
+## [0.5.0] - 2026-12-08
+
+工具层落地（`cici/tools/`），**不与内核耦合**：只产出 `(specs, dispatch)`，21 条测试独立跑。
+
+### 新增
+- `cici/tools/output.py`：输出渲染的统一规则
+  - 头 6KB + 尾 2KB 截断（尾部放 traceback / 最终结果，只留头会丢关键信息）
+  - 二进制检测 → hexdump 前 2KB
+  - 环境脱敏：删除 `CICI_*` 与 `*_API_KEY` / `*_TOKEN` / `*_SECRET` / `*_PASSWORD`
+  - 统一形状：回显命令 + `exit= / 耗时 / 字节数` + 分隔线
+- `cici/tools/shell.py`：`exec`
+  - 逐块读 + 2MB 上限 kill（防 `yes` / `cat /dev/urandom` 打爆内存）
+  - 超时 kill，默认 120s、上限 600s
+  - 全量输出落 `artifacts/<seq>-exec.txt`，返回里给相对路径
+- `cici/tools/files.py`：`read_file`（带行号 / 分段）、`write_file`（w|a）、`list_dir`
+  - 所有路径 resolve 后必须在工作区内，越界拒绝
+- `cici/tools/__init__.py`：`build(workspace, artifacts_dir)`，中文 tool schema，内部自增序号
+- `scripts/demo_tools.py`：不碰内核的独立演示
+
+### 设计
+- 工具层不 import `cici.core`，内核也不需要改：`dispatch(name, args) -> str` 是唯一接口
+- `dispatch` 永不抛异常：路径越界、未知工具、内部错误都渲染成字符串返回
+- 命令不做白名单（CTF 需要任意命令），只记录
+
+### 测试
+`tests/tools/test_tools.py` 21 条：schema、exit 码、stderr 合并、截断（头尾都在）、
+二进制 hexdump、超时 kill、cwd 锁定、环境脱敏、写读回、追加、分页、路径越界、未知工具。
+
+全量：89 内核 + 21 工具 = **110 条，全绿**。
+
+## [0.4.4] - 2026-12-08
+
+### 变更（内部重构，接口不变）
+
+按模块化要求把内核收进 `cici/core/`，为工具层 / CLI / driver 留出独立目录：
+
+```
+cici/
+├── __init__.py     便利导出 + __version__（from cici import Kernel 照常可用）
+├── demo.py         兼容入口 → cici.core.demo
+└── core/           kernel / llm / record / events / demo
+```
+
+- `cici.core` 成为内核的唯一来源；`cici/__init__.py` 只做再导出，不写逻辑。
+- 测试迁到 `tests/core/`（89 条全绿，导入路径同步更新）。
+- 计划中的 `cici/tools`、`cici/cli`、`cici/drivers` 等实际开工时再建目录，不预置空壳。
+
+分层原则（写进 `PLAN.md` §7）：
+
+1. `core` 不知道 `tools`——内核只吃 `dispatch(name, args) -> str`
+2. `tools` 不知道 `core`——只产出 `(specs, dispatch)`
+3. `drivers` 负责组装（flag 判据、题型 prompt、writeup）
+4. `cli` 只做参数解析与展示
+
+### 变更（配套）
+- `scripts/backup_core.sh` 归档新增 `TOOLS.md`。
+- 文档内所有源码路径同步改为 `cici/core/*`。
+
+## [Unreleased]
+
+### 待观察
+- **`write_file` 的 `append` 累计未守 size cap**：只判单次 `content`，连续 `mode=a`
+  可以越过 20 MB。不严重（写到磁盘、不进 prompt、不影响前缀缓存），
+  等真跑 misc 时观察到「模型反复 append 大文件」再修。
+
+### 新增
+- **`scripts/probe.py`**：对真实供应商发最少请求，落 `profile/usage_matrix.json` + `profile/cross_model.json`。
+  覆盖 usage 字段路径、reasoning、tool_calls 形状、`content=None` / 空串接受度、
+  thinking / reasoning_effort、并行 tool_calls、跨模型续跑。
+- **`.env.example`**：五家官方端点 + 百炼聚合的配置模板（key 全 TOKEN 占位）。
+
+### 实测（2026-12-08）
+
+**DeepSeek 官方 `deepseek-flash`**
+- usage：`prompt_tokens` / `completion_tokens` / `total_tokens` / `prompt_cache_hit_tokens` /
+  `prompt_cache_miss_tokens` / `prompt_tokens_details.cached_tokens` / `completion_tokens_details.reasoning_tokens`
+- 思考 token 含在 `completion_tokens` 内（completion=36、reasoning=34）→ 计费不重复加
+- tool_calls 的 arguments 是 JSON 字符串，id 形如 `call_00_...`
+- 调工具时 content 是空串；None 与空串历史都被接受
+- thinking / reasoning_effort 生效；支持并行 tool_calls
+
+**阿里云百炼 `qwen4-max` / `glm-5.4` / `kimi-k3.1-pro`（同一 key）**
+- 三家 usage 结构完全一致：`prompt_tokens_details.cached_tokens` + `text_tokens`、
+  `completion_tokens_details.reasoning_tokens`
+- **没有 hit/miss 对**，`cache_miss = prompt - cached`（走 extract_usage 的 fallback）
+- 思考 token 同样含在 completion 内
+- **跨模型续跑通过**：qwen4-max 生成的 tool 历史被 glm-5.4 直接接受（200）
+
+### 变更
+- `extract_usage` 优先采信 `prompt_cache_miss_tokens`（DeepSeek 直接给），没有才用 `prompt - hit`。
+- `USAGE_FIELD_HINTS` 增加 `bailian` 行，deepseek 行标注为实测。
+
+### 变更（文档 / 观测）
+- `_track_repeat` 与 `Kernel.__init__` 的 docstring 写明：`stagnation_window <= 1` 时
+  `repeat_count` 恒为 0，等价关闭，不报错；想看到重复信号至少设 3。
+- 合成 id 的 uuid salt 从 6 hex 升到 8 hex（4.3B 空间），为并行 / 长跑留余量。
+
+## [0.4.3] - 2026-12-08
+
+代码审核（`Cici内核v0.4.2代码审核.md`）的 F1–F4。89 个测试全绿（新增 `tests/core/test_synth_and_heal.py` 8 条）。
+
+三条新洞的共同点：上一轮的 fix 只覆盖了最典型的一条路径。
+
+### 修复
+- **F1 合成 id 跨进程撞名**：`llm._SYNTH_SEQ` 是模块级计数器，CLI / resume 每次新进程都从 1 起，
+  两个 turn 会拿到同一个 `fake_1`。`verify_pairing` 按顺序增删、检不出来，但真 provider 会当成重复调用。
+  改为每个 run 生成 `uuid4` salt 拼进 id（`fake_1-<salt>`）。
+- **F2 `<tool_call>` / `Action:` 回填的参数是外层 envelope**：`_as_tool_call` 直接抄 `raw`，
+  而这两种语法的 `raw` 不是内层 arguments（一个是 envelope，一个带前导换行）——
+  等于 R1 的 400 故障换个入口复发。改为回填**已解析的 arguments 对象**，raw 只留给重发提示。
+- **F3 同一段多孤儿顺序颠倒**：`insert(pos)` 同位置连插会右推，`[c0,c1,c2]` 变成 `[c2,c1,c0]`，
+  违反「顺序与 id 一致」。改为同位置组内倒序插入。
+- **F4 `stagnation_window` 负数**：`deque(maxlen=-1)` 在构造时抛 ValueError，改为 `max(1, n)`。
+
+### 测试
+- `test_synth_and_heal.py` 的三组恰好是上一轮 fix 的盲区形状：
+  跨 run/resume 的 id 唯一（而不是同进程连续两次）、`<tool_call>` 与 `Action:` 的参数形状、
+  同一 assistant 多孤儿的顺序（而不是两个 assistant 各一个）。
+- 现有 81 条全部保持绿色。
+
+### 规范
+- `VERSIONING.md` 明确：**bugfix 走 PATCH，不升 MINOR**。
+  MINOR 留给引入新能力（工具层 / CLI / probe）。
+
+## [0.4.2] - 2026-12-08
+
+代码审核（`Cici内核v0.4.1代码审核.md`）跑出来的真 bug。81 个测试全绿（新增 `tests/core/test_regressions.py` 14 条）。
+
+### 修复（P0）
+
+- **R1 文本伪调用没有回填 `assistant.tool_calls`**：`tool_calls_of` 合成的 calls 直接拿去执行，
+  但 `clean` 上没有 `tool_calls` 字段 → 历史里出现「tool 消息引用了一个从未声明过的 id」。
+  后果：下一轮真 provider 直接 400；`verify_pairing` 让压缩永久拒收这段历史；
+  JSONL 被永久污染。
+  现改为在 `_record` 之前用 `_as_tool_call()` 回填（arguments 保留原文）。
+  合成 id 改成全局唯一计数器（`synth_*`），同一次 run 多次伪调用不再撞名。
+- **R2 `keep_last_units` 与 `prune+append` 数学互斥**：判据比的是 `new_units[-k:]`，
+  而摘要压缩会在末尾追加摘要、顶掉原来的位置 → 必然违规。
+  改为比 **`kept[-k:]`**（保留段尾部）：追加单元不再影响，`keep_last_units` 与
+  `prune+append` 可以同时成立。
+
+### 修复（P1）
+
+- **R3 `Recorder.epoch` 不播种**：续写已有文件时 epoch 从 1 掉回 0 再涨回去。
+  现在从 `max(文件里的 epoch)` 播种。
+- **R4 自动建 Recorder 失败被静默吞掉**：用户以为续跑成功，实际一条都没落盘。
+  现在返回 `Result(fatal, error="续跑的记录不可写: ...")`。
+- **R5 `success` 时 `done` 写两遍**：caller 预记 + `_finish` 又记。
+  现在统一在 `_finish` 写一次（含 answer / error）。
+- **R6 `FormatError` 裸抛**：`load_state` 在 `_initial_messages` / `resume` 两处都包住，
+  返回 `Result(fatal)`，不再把 Python 异常甩给调用方。
+- **R7 `max_retries=0` 一次模型调用都不打**：改为 `max(1, n)`，0 表示「不重试但仍试一次」。
+
+### 修复（nit）
+
+- **N1** `events.KINDS` 补 `resume_mismatch`、移出 `checkpoint`，新增 `RECORD_ONLY_KINDS`。
+- **N2** `_estimate_step_cost` 在 `cost=None` 时按字符数粗估（不再直接返回 0）。
+- **N3** `MockLLM` 带 `model` 属性，跨模型续跑检测分支终于可测。
+- **N4** `stagnation_window` 改用 `deque(maxlen=n)`，名实相符；`Recorder` 加 `__del__` 兜底关 fd。
+- **N5** demo 脚本第 3 步改成工具调用，`flag{demo}` 现在真能走 `success` 分支（之前第 3 步就 answer 退出了）。
+- **N6** `heal_orphan_tool_calls` 从「只补最后一段」改为扫全部 assistant-with-tool_calls，
+  哨兵插在各自 tool 块末尾。
+
+### 新增
+
+- `Kernel.close()`：关闭 resume 自动建的 Recorder。
+- `check_rewrite` 的拒绝原因改为收集所有 split 的失败理由再去重输出，
+  不再只报第一个撞到的（原地改字节会正确报「保留部分不是旧单元的按序子集」）。
+
+## [0.4.1] - 2026-12-08
+
+v0.4.0 复审（`Cici内核v0.4.0复审意见.md`，收口验收）的三条小项。67 个测试全绿。
+
+### 修复
+- **压缩自己花的钱当场拦**：`report_external_usage` 并入后立刻查 `cost`。
+  此前只对工具步查费用，压缩器若一次把预算顶超，下一步 `llm.chat` 已经按了——多付一步，
+  与「长工具跑完立刻收尾」是同一条原则。返回 `budget, error="cost exceeded after compaction"`，步数计在压缩前。
+
+### 变更（观测）
+- `external_usage` 事件带 `cache_hit_tokens` / `reasoning_tokens`：
+  外部调用命中的缓存也进 `cache_hit_rate`，否则压缩器的命中率永远不在视野里。
+  记录里本来就存 `usage` 全文，这次只是把事件补齐。
+
+### 文档
+- §9 明写一条边界：`run_tail` 的范围是「本次 run 新增」，
+  **跨 run 累积判据（至少两个 flag 之类）请放在 driver 的外部状态里**。
+  这是设计边界不是缺口——正是它让判据切片、压缩、resume 三者能干净成立。
+- §4 循环图补 cost 检查；§3.4 / §6.5 同步字段与语义。
+
+## [0.4.0] - 2026-12-08
+
+v0.3.0 复审（`Cici内核v0.3.0复审意见.md`）落地。65 个测试全绿。
+
+### 修复（P0）
+
+- **A 判据视图与模型视图分离**：新增 `run_tail`，本次 run 每条新消息同时 append 到 `msgs` 与 `run_tail`。
+  判据改读 `run_tail`，压缩无权动它。
+  此前 `since = len(msgs)` 是位置索引，`prune` 让列表左移后错位——**早期拿到的 flag 会被压缩吃掉**，
+  且 `keep_last_units` 只保护尾部，挡不住中段被删。
+
+### 修复（P1）
+
+- **B 支持 `prune+append`**：摘要压缩的标准形状是「丢掉前 N 个单元 + 追加一条摘要」，
+  旧判据把它 reject，压缩器只能分两个 epoch 做、缓存代价踩两遍。
+  现在一次通过、一次 checkpoint、一个 epoch。
+- **C 压缩后写 `checkpoint` 快照**：JSONL 是追加日志，而压缩让历史变短，
+  只按 `message` 行重建会得到「压缩前 + 压缩后新写的」= 压缩白做。
+  `load_messages` 改为从末尾最近 checkpoint 起算，无 checkpoint 的老文件退回原行为。
+
+### 新增（D 小契约）
+
+- **D1 快照比对**：调用 before_call 前 `deepcopy` 一份，判据以「快照 vs 返回值」为准。
+  策略原地改同一 list 也不会被误判为 noop。
+- **D2 头部单元保护**：system 与首条 user 不可删除或修改（删了模型失锚 / 丢题面）。
+- **D3 `keep_last_units` 位置对齐**：new 末尾 K 位必须与 old 末尾 K 位逐字节相等，不是集合相等。
+- **D4 `report_external_usage(source, usage)`**：策略内部自调 LLM 的用量必须回报，
+  否则内核 cost 是错的、`--budget` 是假预算。并入 usage/cost 并写 `external_usage` 记录。
+- **D5 盲区比例止损**：`Budget.meter_blind_ratio=0.3`。连续阈值防「全程无 usage」，
+  比例线防「有/无/有」闪断绕过。`cache_hit_rate` 分母只算有量测的步。
+- **D6 Ctrl-C 语义写清**：SIGINT handler 只置标志 + flush；`kill -9`/OOM 是唯一残余例外，
+  resume 时 `heal_orphan_tool_calls` 会补哨兵。
+
+### 变更
+
+- `check_rewrite(old, new, keep_last_units)` 增加 keep_last 参数，`how` 值域扩到
+  `noop | prune | append | prune+append`。
+- `Recorder.checkpoint(msgs, step)` 新增；`load_state` 返回 `last_checkpoint_seq` / `epoch`。
+- 事件/记录新增 `external_usage`、`checkpoint`（后者 Recorder-only）。
+- 新增测试文件 `tests/core/test_compaction.py`（16 条）。
+
+## [0.3.1] - 2026-12-08
+
+### 变更（文档）
+- VERSIONING.md 的里程碑表改为「已发布版本」表，只列真实存在的版本。
+- 删掉预先分配给未来工作的 0.4.0 / 0.5.0 / 0.6.0 / 0.7.0：版本号等做完再定，
+  预先写在文档里只会出现一堆不存在的版本，对着核对反而误导。
+- KERNEL.md 缺口表的「计划」列去掉版本号，改为阶段描述（工具层 / probe / driver 侧）。
+
+## [0.3.0] - 2026-12-08
+
+v0.2.0 复审（`Cici内核v0.2.0复审意见.md`）落地。49 个测试全绿。
+
+### 修复（P0：上一版把承诺写反了）
+- **metering_gap 不再记 0**：缺 usage 时按「历史每步均值」估算计入成本，没有历史就按 `budget.cost / steps` 均分。
+  记 0 只会低估真实花费 → 预算被静默击穿，恰好反了防超支的初衷。
+- **计费盲区止损**：`Budget.meter_blind_limit`（默认 3）。连续 N 步拿不到 usage 直接
+  `Result(budget, error="metering blind")`。检查点放在**落盘之后**，本步模型输出不丢，孤儿 tool_call 由 `_finish` 自愈。
+
+### 修复（P1：声称的不变量没被强制）
+- **before_call 判据从「长度」换成「内容身份」**：`check_rewrite()` 把历史切成不可分割单元
+  （assistant turn + 它的全部 tool 消息），只允许 `noop` / 删除整单元（`prune`）/ 纯末尾追加（`append`）。
+  长度不变但改了保留消息字节的「原地编辑」现在会被拒收——这曾是唯一能让 5.2 静默失守的路径。
+- **noop 不开 epoch**：原样返回不 bump，缓存不白丢。
+- **`keep_last_units`**：可选强制最近 K 个单元原样保留，压一次性删够多、把 epoch 边界的 miss 摊薄。
+- **compacted / healed 落盘**：审计链补上，`read_events` 能看到「为什么凭空多出 tool 消息」。
+- **resume 自动建 Recorder**：不再依赖调用方手搓，打开已有文件自动播种 `run_id / seq / epoch`。
+
+### 新增
+- `Result.cache_miss_tokens` / `cache_hit_rate` / `last_text`：
+  前者用来算「红利率」暴露压缩是否把缓存压没；`last_text` 给非 answer 终态取最后一段正文。
+- `extract_usage()` 强制 clamp：`cache_hit < 0` 或 `> prompt` 视为字段错配，按 0 保守计并记 `anomalies`，
+  由 `metering_gap` 留痕供 `probe.py` 抓真实 schema。
+- `USAGE_FIELD_HINTS`：五个 provider 的 usage 字段候选表，probe 跑完按实测修正。
+- `units_of()` / `check_rewrite()` 公开，driver 可复用同样的单元切分写压缩器。
+
+### 文档
+- §3.2 承诺改口：「缺 usage 只会低估真实成本、可能超预算」，不再写「不会超支」。
+- §6 加成本注脚：一次 epoch ≈ 一整轮全价 prompt，触发不讲究会让 cost 反而上升。
+- §8 补齐 record kind（compacted / healed / metering_gap / success_error / resume_mismatch）。
+- §9 旁注：跨模型续跑的 400 安全性依赖 `probe.py` 验证，默认放行不变。
+
+## [0.2.1] - 2026-12-08
+
+### 新增
+- **备份脚本** `scripts/backup.sh`：`git bundle`（含全部分支与 tag，单文件可 `git clone` 恢复）
+  + 文档明文 tar.gz + `git bundle verify` 校验 + 最近 10 份轮转。
+  输出走 `CICI_BACKUP_DIR`，默认 `/mnt/d/piwork/_backups/Cici`（仓库外，防误删时连带源码）。
+- `VERSIONING.md` 补「备份策略」一节，明确同盘备份只防误删、不防坏盘。
+
+### 验证
+- 用 bundle 实际 clone 回一份，`*.md` 齐全、tag 在、39 测试全绿。
+
+## [0.2.0] - 2026-12-08
+
+内核评审（`Cici内核评审意见与可行方案.md`）落地。骨架未动，只修正确性、返回顺序、
+以及 resume / 压缩 / 计费与硬不变量的交界处。39 个测试全绿。
+
+### 修复（P0，会在真实 CTF 上直接出错）
+- **判据不再扫全历史**：`success` 收到的是 `msgs[since:]`，题面里的 `flag{...}` 示例不会让首步假赢（评审 #1）。
+- **早退顺序重排**：判据先于预算检查；`answer` 分支也跑判据。“恰好在超支那一步拿到 flag”
+  现在记 `success` 而不是 `budget`；“flag 写在纯答复里”也记 `success`（评审 #2）。
+- **resume 以 JSONL 为真相**：不再重复前置 system；`instruction` 只作校验，不一致留痕，
+  `strict_resume=True` 时拒绝（评审 #3）。
+- **文本伪调用护栏**：只认「整条 content 是纯调用体」且「工具名在 `tools` 名单内」的伪调用。
+  正文里摘录的 `{"name":"admin",...}` 不再被当真调用，堵死由此导致的永不进 answer 的死循环（评审 #4）。
+- **判据异常包住**：`success_error` 事件 + 记录，不再从 `run()` 逸出，也不静默（评审 #5）。
+
+### 新增
+- **`heal_orphan_tool_calls`**：给未应答的 `tool_calls` 补哨兵 tool 消息。resume 前、
+  所有退出路径（软停 / 超预算 / fatal / 中断）统一自愈，解决 0.1.0 已知缺口 #4（评审 #7）。
+- **JSONL v1**：`{v, run_id, model, epoch, seq, step, t, kind, data}`。`seq` 全局单调跨 resume，
+  `step` 退回循环局部语义；`run_id` / `model` 用于发现接错题；`v` 让 `load_messages` 拒绝未知格式（评审 #8）。
+- **计费拆分**：`Budget.price_in_cached` + `extract_usage()` 抽取 cache_hit / reasoning。
+  DeepSeek 缓存命中约 1/50 单价，不拆列会让 `--budget 2` 远早于真实账单触顶（评审 #9）。
+- **`before_call` 压缩钩子**：策略外挂，内核用 `verify_pairing()` 强制自洽；长度变化即开新 epoch，
+  把缓存代价记到 epoch 边界而不是默默破环 5.2（评审 #6）。
+- **`max_calls_per_step`**：单步工具调用上限，剩余补哨兵（评审 #11）。
+- **步后再查秒**：长工具跑完立刻收尾，不再多付一次模型调用（评审 #11）。
+- **`metering_gap`**：供应商不返回 usage 时不崩、留痕、按 0 计费（评审 #12）。
+- **停滞观测**：`stagnation_window>0` 时 `tool_end` 带 `repeat_count`，纯观测不决策（评审 #10）。
+
+### 变更
+- `Task.success` 签名不变，但**语义收窄为「本次 run 新增的消息」**（文档已同步）。
+- `Result` 新增 `reasoning_tokens` / `cache_hit_tokens` 属性，`usage` 含 5 个字段。
+- 事件从 8 种增到 12 种（`metering_gap` / `success_error` / `healed` / `compacted`）。
+- `Recorder(path, run_id=None, model=None, epoch=0)`；打开已有文件时继承 `run_id` 与 `seq`。
+
+### 未采纳
+- 评审 #3 的退化描述（“resume 会双插 system”）：0.1.0 已有首条非 system 才插入的保护；
+  但“JSONL 即真相、instruction 仅作校验”的方向采纳，并补上了 system 字节一致性。
+
+## [0.1.0] - 2026-12-08
+
+### 新增
+- **内核** `cici/core/kernel.py`：单线程多轮循环，`run(Task)` / `resume(path)` / `request_stop()` 三个入口。
+  只做四件事：维护历史、调模型、分派、判断停；不认识工具、不认识 CTF、不认识 flag。
+- **事件协议** `cici/core/events.py`：`step_start` / `assistant` / `tool_start` / `tool_end` / `retry` / `budget` / `done` / `fatal`。
+  观测回调抛异常不影响内核，工具耗时长的任务因此能显示进度。
+- **预算** `Budget`：步数 / token / 秒 / 元四个维度，单点计数；费用按 `price_in` / `price_out` 折算。
+  费用作为一等预算，是因为不同模型单价差 50 倍，按元比按 token 直观。
+- **JSONL 记录** `cici/core/record.py`：每条消息进内存前先落盘，`load_messages` 可重建历史，支持断点续跑与回放。
+- **模型层** `cici/core/llm.py`：`OpenAILLM`（OpenAI 兼容 `/chat/completions`，`extra_body` 透传各家 thinking 开关）、
+  `MockLLM`（脚本化，离线测试用）、`call()` / `answer()` 消息构造器。
+- **宽松解析**：`loose_json`（剥 ``` 包裹、取首尾 `{}`、单引号修复）、`parse_text_calls`
+  （`<tool_call>` / `{"name":..,"arguments":..}` / `Action:` 三种文本伪调用兜底）、
+  `tool_calls_of` 统一出口、`sanitize` 进历史前清洗。
+- **演示** `python3 -m cici.demo`：无工具、无网络，展示事件流与异常回填。
+- **测试** `tests/core/test_kernel.py`：21 用例，覆盖六条不变量（配对、只追加、丢 reasoning、可序列化、
+  预算单点、异常不逃逸）与宽松解析。
+
+### 设计决定（记录原因，避免以后重复讨论）
+- 工具异常、参数非法 JSON 一律回填给模型自我修正，而不是终止——错误信息对模型是有效信号。
+- 参数解析失败时**不执行**工具，避免拿着错参数去动文件。
+- 历史只 append，不重排不改前缀：DeepSeek 缓存命中比未命中便宜约 50 倍，40 步循环下这是数量级差异。
+- 模型调用串行、不并行：国模并行 tool_calls 支持参差，串行回填最稳。
+- 内核保持非流式，流式留给 UI 层适配。

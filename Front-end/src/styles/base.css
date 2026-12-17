@@ -1,0 +1,146 @@
+/* 骨架：顶栏 / 内容区 / 空态。组件样式在各自文件。 */
+
+.topbar {
+  display: flex;
+  align-items: center;
+  gap: var(--cici-gap-3);
+  height: 52px;
+  padding: 0 var(--cici-gap-4);
+  background: color-mix(in srgb, var(--cici-bg) 78%, transparent);
+  backdrop-filter: saturate(180%) blur(20px);
+  -webkit-backdrop-filter: saturate(180%) blur(20px);
+  border-bottom: 1px solid var(--cici-border);
+  position: relative;
+  z-index: 5;
+  user-select: none;
+}
+
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--cici-gap-2);
+}
+
+.brand-mark {
+  width: 22px;
+  height: 22px;
+  border-radius: 7px;
+  display: grid;
+  place-items: center;
+  background: var(--cici-accent);
+  color: var(--cici-accent-text);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  box-shadow: var(--cici-shadow-sm);
+}
+
+.topbar h1 {
+  margin: 0;
+  font-family: var(--cici-font-serif);
+  font-size: var(--cici-fs-lg);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.topbar .spacer { flex: 1; }
+
+.engine-tag {
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
+  padding: 0 var(--cici-gap-3);
+  border-radius: var(--cici-radius-pill);
+  background: var(--cici-surface);
+  border: 1px solid var(--cici-border);
+  font-size: var(--cici-fs-sm);
+  color: var(--cici-text-dim);
+  cursor: pointer;
+  transition: background 140ms ease;
+}
+.engine-tag:hover { background: var(--cici-surface-hover); }
+
+/* 分段控件（苹果）：一个胶囊里两个选项 */
+.engine-switch {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  gap: 2px;
+  background: var(--cici-bg-inset);
+  border: 1px solid var(--cici-border);
+  border-radius: var(--cici-radius-pill);
+}
+
+.engine-switch .seg {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 10px;
+  border: none;
+  border-radius: var(--cici-radius-pill);
+  background: transparent;
+  color: var(--cici-text-dim);
+  font-size: var(--cici-fs-sm);
+  box-shadow: none;
+}
+.engine-switch .seg:hover { background: transparent; color: var(--cici-text); }
+.engine-switch .seg.active {
+  background: var(--cici-surface);
+  color: var(--cici-text);
+  box-shadow: var(--cici-shadow-sm);
+}
+
+.topbar > button {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: var(--cici-radius-pill);
+  background: transparent;
+  border-color: transparent;
+  color: var(--cici-text-dim);
+}
+.topbar > button:hover { background: var(--cici-surface-hover); color: var(--cici-text); }
+
+.topbar .hint {
+  font-size: var(--cici-fs-xs);
+  color: var(--cici-text-faint);
+  padding: 0;
+}
+
+.content {
+  flex: 1;
+  overflow: auto;
+  padding: var(--cici-gap-6);
+}
+
+.hint {
+  color: var(--cici-text-dim);
+  font-size: var(--cici-fs-sm);
+  padding: var(--cici-gap-6);
+  text-align: center;
+}
+
+/* 空态：大留白 + 衬线标题（Claude 的杂志感） */
+.empty {
+  height: 100%;
+  min-height: 320px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--cici-gap-2);
+  text-align: center;
+  color: var(--cici-text-faint);
+}
+
+.empty .icon { color: color-mix(in srgb, var(--cici-accent) 45%, var(--cici-text-faint)); margin-bottom: var(--cici-gap-1); }
+.empty h2 {
+  margin: 0;
+  font-family: var(--cici-font-serif);
+  font-size: var(--cici-fs-xl);
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  color: var(--cici-text);
+}
+.empty p { margin: 0; font-size: var(--cici-fs-sm); color: var(--cici-text-dim); max-width: 420px; }
+.empty-tips { margin-top: var(--cici-gap-4); font-size: var(--cici-fs-xs); color: var(--cici-text-faint); }

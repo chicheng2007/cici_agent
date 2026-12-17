@@ -1,0 +1,457 @@
+diff -ruN '--exclude=__pycache__' Cici-core-v1.0.2/CHANGELOG.md Cici-core-v1.1.0/CHANGELOG.md
+--- Cici-core-v1.0.2/CHANGELOG.md	2026-12-09 21:14:54.539635000 +0800
++++ Cici-core-v1.1.0/CHANGELOG.md	2026-12-09 21:14:39.000000000 +0800
+@@ -2,6 +2,38 @@
+ 
+ 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本约定见 `VERSIONING.md`。
+ 
++## [1.1.0] - 2026-12-09
++
++新增内置压缩策略（`Cici内核v1.1.0审核.md`）：钩子、护栏、checkpoint、`keep_last_units` 一直在，
++但仓库里没有一个能直接用的 `before_call`——每个 driver 都要自己写一遍。211 个测试（内核 161、工具 50）。
++
++### 新增
++
++- **`cici/compress.py`（`Compressor`）**：保留 `system` + 首条 `user` + 最近 K 个单元，
++  中段交给摘要模型压成一段 `system` 摘要追加在末尾。摘要失败/空内容 → 退化为「只删不追加」。
++  - 用法：`Compressor(summary_llm, keep_last_units=4, trigger_units=12).attach(kernel)`
++  - 摘要用量走 `report_external_usage`（来源 `compress`），计入预算
++  - 摘要头部带轮次（`[前情摘要 N]`）：否则第二次压缩会产出与上一版**逐字节相同**的 system，
++    被 `check_rewrite` 判成「复制旧单元」而整次回滚（fuzz 之外的口径冲突，测试里钉住了）
++- **`Kernel.set_before_call(fn)` + 策略的 `trigger_msgs`**：策略可以声明「消息数不超过它时
++  一定不需要处理」，内核据此**跳过快照与调用**。热路径实测：接 `Compressor` 的 noop 路径
++  **+0.4%**；不做这个跳过是 **+274%**（每步一次整条历史 deepcopy，34µs/步）。
++
++### 性能
++
++| 场景 | 无钩子 | 接 Compressor（noop） | 差 |
++|---|---|---|---|
++| `Kernel.run` 21 步 ×30（排除构造成本） | 7.01 ms | 7.04 ms | **+0.4%** |
++
++触发压缩时才付摘要请求（一次模型调用）与一次 `deepcopy`，与「上下文涨到爆掉重发整段历史」比是净赚。
++
++### 测试
++
++200 → 211（`tests/test_compress.py` 11 条）：头部/尾部保留、`check_rewrite` 通过、
++`keep_last_units` 位置对齐、摘要失败退化 prune、用量回报、超长截断、真内核 30 步压缩 + 记录重建、
++连续两次压缩合法（轮次头）、大工具输出不撑爆摘要请求。
++
++
+ ## [1.0.2] - 2026-12-09
+ 
+ 模块级 fuzz（`Cici内核v1.0.1审核.md`）：新增 `scripts/fuzz_modules.py`，1000 轮 × 8 组直接撞
+diff -ruN '--exclude=__pycache__' Cici-core-v1.0.2/cici/compress.py Cici-core-v1.1.0/cici/compress.py
+--- Cici-core-v1.0.2/cici/compress.py	1970-01-01 08:00:00.000000000 +0800
++++ Cici-core-v1.1.0/cici/compress.py	2026-12-09 21:14:40.000000000 +0800
+@@ -0,0 +1,155 @@
++"""内置压缩策略：长题跑到上下文装不下时，把中段压成一段摘要。
++
++内核只提供钩子与护栏（`before_call` / `check_rewrite` / `keep_last_units` / checkpoint），
++策略在外面——这就是那个默认策略：
++
++    保留  system + 首条 user（题面与锚点，永不删）
++    保留  最近 keep_last_units 个单元（近期线索 + 缓存红利）
++    中段  喂给摘要模型压成一段 system 摘要，追加在末尾
++
++它输出的一定是 `check_rewrite` 能接受的最小改写：**只删整单元 + 末尾追加一条全新 system**。
++摘要失败就退化成「只删不追加」——宁可丢细节，也不能把 run 弄崩。
++
++用法：
++
++    comp = Compressor(summary_llm, keep_last_units=4, trigger_units=12).attach(kernel)
++    kernel.run(Task(...))        # 之后每步自动判断要不要压
++
++`summary_llm` 建议用便宜模型（压缩本身也花钱，会通过 `report_external_usage` 计入预算）。
++同一个 `OpenAILLM` 也能用：摘要请求不带 tools，与主循环互不干扰。
++"""
++from __future__ import annotations
++
++from typing import Any, Callable
++
++from .core.invariants import units_of
++from .core.llm import LLMError
++
++#: 摘要请求的 system prompt。写死在这里，driver 想换就自己实现 ``before_call``。
++SUMMARY_SYSTEM = (
++    "你是上下文压缩器。把下面的对话片段压成一段简报，只保留："
++    "当前目标、已确认的事实与证据（路径、命令输出里的关键行、flag 片段、凭据）、"
++    "已经失败的尝试及原因。不要编造，不要复述过程，不要输出 Markdown 标题。"
++)
++
++#: 单个单元喂给摘要模型时的字符上限（工具输出可能很大）
++MAX_UNIT_CHARS = 2000
++#: 整个摘要请求的字符上限（防止压缩本身把上下文再撑爆一次）
++MAX_INPUT_CHARS = 24000
++#: 摘要头部带轮次：第二次压缩时新摘要必须与「上一版摘要」不同，
++#: 否则 check_rewrite 会判成「复制旧单元」而整次回滚。
++def summary_header(n: int) -> str:
++    return f"[前情摘要 {n}] "
++
++
++class Compressor:
++    """`before_call` 的默认实现：头部 + 最近 K 单元 + 末尾摘要。"""
++
++    def __init__(
++        self,
++        llm,
++        *,
++        keep_last_units: int = 4,
++        trigger_units: int = 12,
++        max_summary_chars: int = 2000,
++        source: str = "compress",
++        on_usage: Callable[[str, dict], None] | None = None,
++        render_unit: Callable[[dict], str] | None = None,
++    ) -> None:
++        self.llm = llm
++        self.keep_last_units = max(0, keep_last_units)
++        self.trigger_units = max(0, trigger_units)
++        self.max_summary_chars = max(64, max_summary_chars)
++        self.source = source
++        self.on_usage = on_usage
++        self.render_unit = render_unit or _default_render
++        self._n = 0          # 已压缩次数，用作摘要头部（保证每次摘要唯一）
++        #: 供内核读取：消息数不超过它时不必调用（省掉每步一次的整条历史快照）
++        self.trigger_msgs = self.trigger_units
++
++    # ---------- 装配
++    def attach(self, kernel) -> "Compressor":
++        """挂到内核上：接管 `before_call`，并让内核的 keep_last 与服务端一致。"""
++        kernel.set_before_call(self)
++        kernel.keep_last_units = max(kernel.keep_last_units, self.keep_last_units)
++        self.on_usage = kernel.report_external_usage
++        return self
++
++    # ---------- 钩子
++    def __call__(self, msgs: list[dict]) -> list[dict]:
++        # 单元数 <= 消息数：消息数都没到阈值就一定不该压，O(1) 快速路径。
++        # 内核每步都会调这里（含快照 deepcopy），noop 必须便宜。
++        if self.trigger_units and len(msgs) <= self.trigger_units:
++            return msgs
++        units = units_of(msgs)
++        if self.trigger_units and len(units) <= self.trigger_units:
++            return msgs                      # 不够长：原样返回（noop，缓存不丢）
++        head = units[:2]
++        tail = units[-self.keep_last_units:] if self.keep_last_units else []
++        middle = units[len(head): len(units) - len(tail)]
++        if not middle:
++            return msgs
++
++        self._n += 1
++        summary = self._summarize(middle, self._n)
++        out = [m for unit in head + tail for m in unit]
++        if summary:
++            out.append({"role": "system", "content": summary})
++        return out
++
++    # ---------- 摘要
++    def _summarize(self, units: list[list[dict]], seq: int) -> str | None:
++        prompt = [
++            {"role": "system", "content": SUMMARY_SYSTEM},
++            {"role": "user", "content": self._render(units)},
++        ]
++        try:
++            msg = self.llm.chat(prompt, [])
++        except LLMError:
++            return None                      # 摘要失败：退化为「只删不追加」
++        except Exception:
++            return None
++        usage = msg.get("_usage") if isinstance(msg, dict) else None
++        if isinstance(usage, dict) and usage and self.on_usage is not None:
++            try:
++                self.on_usage(self.source, usage)
++            except Exception:
++                pass
++        content = msg.get("content") if isinstance(msg, dict) else None
++        if not isinstance(content, str) or not content.strip():
++            return None
++        text = content.strip()[: self.max_summary_chars]
++        return summary_header(seq) + text
++
++    def _render(self, units: list[list[dict]]) -> str:
++        parts: list[str] = []
++        used = 0
++        for unit in units:
++            for m in unit:
++                line = self.render_unit(m)
++                if used + len(line) > MAX_INPUT_CHARS:
++                    return "\n".join(parts) + "\n…（更早的内容已省略）"
++                parts.append(line)
++                used += len(line) + 1
++        return "\n".join(parts)
++
++
++def _default_render(m: dict) -> str:
++    """把一条消息渲染成「[role] 内容」，工具调用只留名字。"""
++    role = m.get("role") or "?"
++    content = m.get("content")
++    if content is None and m.get("tool_calls"):
++        names = []
++        for c in m.get("tool_calls") or []:
++            if isinstance(c, dict):
++                fn = c.get("function")
++                if isinstance(fn, dict) and isinstance(fn.get("name"), str):
++                    names.append(fn["name"])
++        content = "调用: " + ", ".join(names) if names else None
++    text = str(content) if content is not None else ""
++    if len(text) > MAX_UNIT_CHARS:
++        text = text[:MAX_UNIT_CHARS] + "…"
++    return f"[{role}] {text}"
++
++
++__all__ = ["Compressor", "SUMMARY_SYSTEM", "summary_header", "MAX_UNIT_CHARS", "MAX_INPUT_CHARS"]
+diff -ruN '--exclude=__pycache__' Cici-core-v1.0.2/cici/core/kernel.py Cici-core-v1.1.0/cici/core/kernel.py
+--- Cici-core-v1.0.2/cici/core/kernel.py	2026-12-09 21:14:54.358551300 +0800
++++ Cici-core-v1.1.0/cici/core/kernel.py	2026-12-09 21:14:40.000000000 +0800
+@@ -80,6 +80,7 @@
+         self.max_retries = max_retries
+         self.retry_base = retry_base
+         self.before_call = before_call
++        self._before_trigger = getattr(before_call, "trigger_msgs", 0) if before_call else 0
+         self.max_calls_per_step = max_calls_per_step
+         self.stagnation_window = stagnation_window
+         self.strict_resume = strict_resume
+@@ -108,6 +109,17 @@
+         self._run_tail: list[dict] | None = None
+         self._resume_run_tail: list[dict] | None = None
+ 
++    # ---------- 压缩钩子
++    def set_before_call(self, fn) -> None:
++        """挂/换压缩钩子，并同步  缓存。
++
++        策略可以声明 ：消息数不超过它时「一定不需要处理」，
++        内核据此跳过快照与调用（快照是每步一次整条历史 deepcopy，实测 34µs/步）。
++        直接用  赋值不会更新缓存——缓存保持旧值（保守：不跳过）。
++        """
++        self.before_call = fn
++        self._before_trigger = getattr(fn, "trigger_msgs", 0) if fn is not None else 0
++
+     # ---------- 外部控制
+     def request_stop(self) -> None:
+         """软停：当前步收尾，历史已落盘，可 resume。"""
+@@ -433,6 +445,11 @@
+ 
+     def _apply_before_call(self, msgs: list[dict], step: int) -> list[dict]:
+         """压缩钩子：策略外挂，返回的自洽性与前缀稳定性由内核强制校验。"""
++        # 策略可以声明 trigger_msgs：消息数不超过它时「一定不需要处理」。
++        # 内核据此跳过快照与调用——快照是每步一次整条历史 deepcopy，实测 34µs/步，
++        # 在「历史还短」的绝大多数步骤里纯属浪费。
++        if self._before_trigger and len(msgs) <= self._before_trigger:
++            return msgs
+         snapshot = copy.deepcopy(msgs)   # 策略可以原地改，判据以快照为准
+         try:
+             new_msgs = self.before_call(msgs)
+diff -ruN '--exclude=__pycache__' Cici-core-v1.0.2/cici/__init__.py Cici-core-v1.1.0/cici/__init__.py
+--- Cici-core-v1.0.2/cici/__init__.py	2026-12-09 21:14:54.422655600 +0800
++++ Cici-core-v1.1.0/cici/__init__.py	2026-12-09 21:14:39.000000000 +0800
+@@ -8,6 +8,7 @@
+ 
+ 顶层只做便利导出：`from cici import Kernel, Task, Budget` 照常可用。
+ """
++from .compress import Compressor
+ from .core import (
+     FORMAT_VERSION,
+     USAGE_FIELD_HINTS,
+@@ -35,11 +36,11 @@
+ )
+ 
+ __all__ = [
+-    "Kernel", "Task", "Budget", "Result", "Event",
++    "Kernel", "Task", "Budget", "Result", "Event", "Compressor",
+     "OpenAILLM", "MockLLM", "LLMError", "call", "answer",
+     "Recorder", "load_messages", "load_state", "read_events",
+     "FORMAT_VERSION", "FormatError",
+     "tool_calls_of", "extract_usage", "USAGE_FIELD_HINTS",
+     "heal_orphan_tool_calls", "verify_pairing", "units_of", "check_rewrite",
+ ]
+-__version__ = "1.0.2"
++__version__ = "1.1.0"
+diff -ruN '--exclude=__pycache__' Cici-core-v1.0.2/KERNEL.md Cici-core-v1.1.0/KERNEL.md
+--- Cici-core-v1.0.2/KERNEL.md	2026-12-09 21:14:54.429674200 +0800
++++ Cici-core-v1.1.0/KERNEL.md	2026-12-09 21:14:39.000000000 +0800
+@@ -1,6 +1,6 @@
+ # Cici 内核文档
+ 
+-> 版本：1.0.2（2026-12-09）
++> 版本：1.1.0（2026-12-09）
+ > 模块（单向依赖，无环）：`kernel`（循环与钩子）→ `dispatch` / `invariants` / `models` /
+ > `parsing` / `usage` / `record` / `llm` / `events`；`record` → `journal`；`llm` → `parsing` + `usage`
+ > 测试：`tests/`（150 内核用例 + 50 工具用例，`python3 -m unittest discover -s tests`）
+@@ -503,7 +503,7 @@
+ | 2 | 没发过真实模型请求 | thinking 参数、usage 字段、跨模型 400 全未验证 | `probe.py` |
+ | 3 | 无 CLI 入口 | 只能 `-m cici.demo` | 跟工具层一批 |
+ | 4 | SIGINT 未接管 | 历史侧由 `_finish` 的 heal 兜住；`kill -9`/OOM 是唯一残余例外，resume 时也会补哨兵 | 信号处理：置标志 + flush |
+-| 5 | 压缩策略未实现 | 钩子、判据、checkpoint、keep_last 都已就位，只差策略本身 | 跟 driver 一起 |
++| 5 | ~~压缩策略未实现~~ | 1.1.0 起 `cici/compress.py` 提供默认策略（头 + 最近 K + 摘要） | 已实现 |
+ | 6 | 无流式 | 长任务看不到增量 | UI 层 |
+ | 7 | 工具输出截断归工具层 | 现在无防护 | 工具层必须带默认实现 |
+ | 8 | `resume` 只能从末尾续 | 不能从任意步分叉 | 按需 |
+diff -ruN '--exclude=__pycache__' Cici-core-v1.0.2/tests/test_compress.py Cici-core-v1.1.0/tests/test_compress.py
+--- Cici-core-v1.0.2/tests/test_compress.py	1970-01-01 08:00:00.000000000 +0800
++++ Cici-core-v1.1.0/tests/test_compress.py	2026-12-09 21:14:39.000000000 +0800
+@@ -0,0 +1,155 @@
++"""内置压缩策略（`cici/compress.py`）：头部 + 最近 K 单元 + 末尾摘要。
++
++断言的重点不是「摘要写得好」，而是**它输出的历史必须能被内核护栏接受**：
++  - `check_rewrite` 通过（只删整单元 + 末尾追加一条全新 system）
++  - `keep_last_units` 位置对齐（最近 K 个原样、且真的是最近那 K 个）
++  - 压缩后 `verify_pairing` 为 None
++  - 摘要失败 / 空内容 → 退化为「只删不追加」，仍然合法
++"""
++import unittest
++from pathlib import Path
++import tempfile
++
++from cici import Budget, Compressor, Kernel, MockLLM, Recorder, Task, answer, call, load_state
++from cici.compress import summary_header
++from cici.core.invariants import check_rewrite, units_of, verify_pairing
++
++
++def history(units=20, big=False):
++    msgs = [{"role": "system", "content": "你是 CTF agent"},
++            {"role": "user", "content": "找出 flag"}]
++    for i in range(units):
++        cid = f"c{i}"
++        msgs.append({"role": "assistant", "content": None,
++                     "tool_calls": [{"id": cid, "type": "function",
++                                     "function": {"name": "exec", "arguments": "{}"}}]})
++        body = f"结果 {i}" + ("x" * 5000 if big else "")
++        msgs.append({"role": "tool", "tool_call_id": cid, "name": "exec", "content": body})
++    return msgs
++
++
++def summary_llm(text="已确认 /flag 可读，前缀是 flag{a", times=50, usage=True):
++    """摘要模型脚本：多次压缩会反复调用，脚本要够长。"""
++    script = [{"role": "assistant", "content": text} for _ in range(times)]
++    return MockLLM(script, usage={"prompt_tokens": 900, "completion_tokens": 100}
++                   if usage else None)
++
++
++class TestShape(unittest.TestCase):
++    def test_short_history_is_noop(self):
++        comp = Compressor(summary_llm(), trigger_units=12)
++        msgs = history(3)
++        self.assertIs(comp(msgs), msgs)
++
++    def test_trigger_keeps_head_and_tail(self):
++        comp = Compressor(summary_llm(), keep_last_units=3, trigger_units=8)
++        old = history(20)
++        new = comp(old)
++        old_units, new_units = units_of(old), units_of(new)
++        self.assertEqual(new_units[:2], old_units[:2])              # 头部原样
++        self.assertEqual(len(new_units), 2 + 3 + 1)                 # 头 + 尾 + 摘要
++        self.assertEqual(new_units[2:5], old_units[-3:])            # 保留的正是最近 3 个
++        summary = str(new_units[-1][0].get("content"))
++        self.assertTrue(summary.startswith("[前情摘要 1] "))
++        self.assertIn("flag{a", summary)
++
++    def test_passes_rewrite_guard(self):
++        comp = Compressor(summary_llm(), keep_last_units=3, trigger_units=8)
++        old = history(20)
++        new = comp(old)
++        ok, how = check_rewrite(old, new, keep_last_units=3)
++        self.assertTrue(ok, how)
++        self.assertEqual(how, "prune+append")
++        self.assertIsNone(verify_pairing(new))
++
++    def test_no_tail_configured(self):
++        comp = Compressor(summary_llm(), keep_last_units=0, trigger_units=4)
++        old = history(10)
++        new = comp(old)
++        ok, how = check_rewrite(old, new, keep_last_units=0)
++        self.assertTrue(ok, how)
++
++
++class TestDegrade(unittest.TestCase):
++    def test_summary_failure_is_prune_only(self):
++        class Boom:
++            model = "boom"
++
++            def chat(self, messages, tools):
++                from cici.core.llm import LLMError
++                raise LLMError("HTTP 500")
++
++        comp = Compressor(Boom(), keep_last_units=2, trigger_units=6)
++        old = history(12)
++        new = comp(old)
++        ok, how = check_rewrite(old, new, keep_last_units=2)
++        self.assertTrue(ok, how)
++        self.assertEqual(how, "prune")                    # 没追加摘要
++        self.assertIsNone(verify_pairing(new))
++
++    def test_empty_summary_is_prune_only(self):
++        comp = Compressor(summary_llm(text="   "), keep_last_units=2, trigger_units=6)
++        old = history(12)
++        new = comp(old)
++        ok, how = check_rewrite(old, new, keep_last_units=2)
++        self.assertTrue(ok, how)
++        self.assertEqual(how, "prune")
++
++    def test_usage_reported(self):
++        seen = []
++        comp = Compressor(summary_llm(), keep_last_units=2, trigger_units=6,
++                          on_usage=lambda src, u: seen.append((src, u)))
++        comp(history(12))
++        self.assertEqual(seen[0][0], "compress")
++        self.assertEqual(seen[0][1]["prompt_tokens"], 900)
++
++    def test_summary_is_truncated(self):
++        comp = Compressor(summary_llm(text="长" * 10000), keep_last_units=2,
++                          trigger_units=6, max_summary_chars=200)
++        new = comp(history(12))
++        summary = new[-1]["content"]
++        self.assertLessEqual(len(summary), len(summary_header(1)) + 200)
++
++
++class TestKernelIntegration(unittest.TestCase):
++    def test_long_run_compacts_and_records(self):
++        """真内核跑 30 步：压缩触发、上下文收敛、摘要留在历史里、记录可重建。"""
++        with tempfile.TemporaryDirectory() as d:
++            path = Path(d) / "r.jsonl"
++            script = [call("exec", {"n": i}) for i in range(30)] + [answer("flag{done}")]
++            comp = Compressor(summary_llm(), keep_last_units=3, trigger_units=8)
++            with Recorder(path) as rec:
++                k = Kernel(MockLLM(script), lambda n, a: f"输出 {a.get('n')}",
++                           recorder=rec, retry_base=0)
++                comp.attach(k)
++                r = k.run(Task(instruction="找 flag", budget=Budget(steps=35, price_in=1.0, price_out=4.0),
++                               success=lambda tail: any("flag{" in str(m.get("content"))
++                                                        for m in tail)))
++            self.assertEqual(r.reason, "success")
++            self.assertLess(len(r.messages), 40)          # 没有一路涨到 60+ 条
++            self.assertTrue(any(m.get("role") == "system" and "前情摘要" in str(m.get("content"))
++                                for m in r.messages), "摘要没进历史")
++            self.assertGreater(r.cost, 0)                  # 摘要的钱进了预算
++            self.assertEqual(load_state(path)["messages"], r.messages)
++
++    def test_repeated_calls_stay_legal(self):
++        """第二次压缩时新摘要必须与上一版不同（头部带轮次），否则会被判成复制旧单元。"""
++        comp = Compressor(summary_llm(), keep_last_units=2, trigger_units=4)
++        old = history(20)
++        new = comp(old)
++        again = comp(new)
++        ok, how = check_rewrite(new, again, keep_last_units=2)
++        self.assertTrue(ok, how)
++        self.assertIsNone(verify_pairing(again))
++        self.assertTrue(str(again[-1].get("content")).startswith("[前情摘要 2] "))
++
++    def test_big_tool_output_does_not_blow_prompt(self):
++        comp = Compressor(summary_llm(), keep_last_units=2, trigger_units=6)
++        old = history(10, big=True)
++        new = comp(old)
++        self.assertIsNone(verify_pairing(new))
++        self.assertLessEqual(sum(len(str(m.get("content"))) for m in new), 100000)
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff -ruN '--exclude=__pycache__' Cici-core-v1.0.2/TOOLS.md Cici-core-v1.1.0/TOOLS.md
+--- Cici-core-v1.0.2/TOOLS.md	2026-12-09 21:14:54.543345700 +0800
++++ Cici-core-v1.1.0/TOOLS.md	2026-12-09 21:14:39.000000000 +0800
+@@ -1,6 +1,6 @@
+ # Cici 工具层设计
+ 
+-> 版本：1.0.2（2026-12-09），**已实现**（`cici/tools/`，50 条独立测试）
++> 版本：1.1.0（2026-12-09），**已实现**（`cici/tools/`，50 条独立测试）
+ > 关联：`KERNEL.md`（内核契约）、`PLAN.md`（产品方案）
+ > 目标：四个工具足够 CTF，输出格式保证国模能读懂且不会撑爆上下文。
+ 

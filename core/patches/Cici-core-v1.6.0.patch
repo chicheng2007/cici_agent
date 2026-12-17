@@ -1,0 +1,663 @@
+diff -ruN '--exclude=__pycache__' Cici-core-v1.5.0/CHANGELOG.md Cici-core-v1.6.0/CHANGELOG.md
+--- Cici-core-v1.5.0/CHANGELOG.md	2026-12-09 22:24:25.174754400 +0800
++++ Cici-core-v1.6.0/CHANGELOG.md	2026-12-09 22:24:20.000000000 +0800
+@@ -2,6 +2,39 @@
+ 
+ 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本约定见 `VERSIONING.md`。
+ 
++## [1.6.0] - 2026-12-09
++
++流式输出 + 模型注册表（`Cici内核v1.6.0审核.md`）。269 用例全绿。
++
++### 新增
++
++- **`Kernel(..., stream=True)`**：适配器实现 `chat_stream(messages, tools)` 时逐 token 消费，
++  聚合回与 `chat()` 相同形状的消息，同时逐段发 `assistant_delta` 事件。
++  没实现 `chat_stream` 或 `stream=False`（默认）时行为与 1.5.0 完全一致。
++- **`OpenAILLM.chat_stream`**：SSE 解析。增量协议（自己的形状，不是 OpenAI 原样）：
++  `{"delta": ...}` / `{"tool_calls": [{index, id, function:{name, arguments}}]}` /
++  `{"usage": ...}` / `{"finish_reason": ...}`。跳过 `event:` 行、非 JSON 行、半截行；
++  网络异常一律转 `LLMError`（可重试）。
++- **`MockLLM.chat_stream`**：把脚本消息按 4 字符切片，测试用。
++- **`ProviderRegistry`**（`cici/providers/registry.py`）：`register` / `get(name=None)` /
++  `names` / `default`；顶层导出 `from cici import ProviderRegistry`。
++
++### 设计
++
++- 增量协议与聚合都留在**适配器 / 内核**两端，中间那层（`ports.LLM`）只多了一段注释说明
++  "可选实现 `chat_stream`"，`chat` 仍是唯一必选方法——旧适配器不用改。
++- 流式失败：中途抛 `LLMError` 会被 `_chat_with_retry` 捕获并按既有规则重试（已发出的 delta
++  不撤回，前端靠 `retry` 事件知道要清屏）。
++- `tool_calls` 的增量按 `index` 聚合（`id` / `name` / `arguments` 分片拼回），
++  聚合后走与整段完全相同的 `sanitize` / 配对 / 记录路径。
++
++### 测试
++
++258 → 269（`tests/test_stream.py` 11 条）：delta 拼接 == 完整内容、默认不流式、
++工具调用分片聚合、流式错误重试、`ProviderRegistry` 三态、`OpenAILLM.chat_stream` 解析 SSE /
++跳垃圾行 / 拼 tool_calls / 半截流不崩。
++
++
+ ## [1.5.0] - 2026-12-09
+ 
+ 存储接口化 + SQLite 实现（`Cici内核v1.5.0审核.md`）：`SessionStore` 协议 + 两种实现，
+diff -ruN '--exclude=__pycache__' Cici-core-v1.5.0/cici/engine/events.py Cici-core-v1.6.0/cici/engine/events.py
+--- Cici-core-v1.5.0/cici/engine/events.py	2026-12-09 22:24:24.850363600 +0800
++++ Cici-core-v1.6.0/cici/engine/events.py	2026-12-09 22:24:20.000000000 +0800
+@@ -6,6 +6,7 @@
+ KINDS = (
+     "step_start",      # 一步开始
+     "assistant",       # 模型回话（含/不含工具调用）
++    "assistant_delta", # 流式增量（Kernel(stream=True) 且适配器实现了 chat_stream）
+     "tool_start",      # 工具开始执行
+     "tool_end",        # 工具结束（带 repeat_count 时表示在原地打转）
+     "retry",           # 模型调用失败，准备重试
+diff -ruN '--exclude=__pycache__' Cici-core-v1.5.0/cici/engine/kernel.py Cici-core-v1.6.0/cici/engine/kernel.py
+--- Cici-core-v1.5.0/cici/engine/kernel.py	2026-12-09 22:24:24.867464700 +0800
++++ Cici-core-v1.6.0/cici/engine/kernel.py	2026-12-09 22:24:20.000000000 +0800
+@@ -69,6 +69,7 @@
+         stagnation_window: int = 0,   # <=1 等价关闭（repeat_count 恒 0），建议 >=3
+         strict_resume: bool = False,
+         keep_last_units: int = 0,
++        stream: bool = False,
+         recorder_factory: Callable[[Path], Recorder] | None = None,
+     ) -> None:
+         self.llm = llm
+@@ -85,6 +86,8 @@
+         self.stagnation_window = stagnation_window
+         self.strict_resume = strict_resume
+         self.keep_last_units = keep_last_units
++        #: 适配器实现了 `chat_stream` 且这里为 True 时，逐 token 发 `assistant_delta`
++        self.stream = bool(stream)
+         # 存储端口：默认写 JSONL，想换实现（SQLite / 远端）时替换一个工厂即可。
+         # 只在 resume 里调用一次，不在热路径上，不做抽象层。
+         # 用 partial 而不是 lambda：lambda 捕获 self 会造出 Kernel ↔ 闭包引用环，
+@@ -514,13 +517,20 @@
+         只看步首那次时间检查是不够的：一次 180s 超时 × 4 次重试 = 12 分钟，
+         budget.seconds 早就过了，内核却还在重试。
+         """
++        if self.stream and callable(getattr(self.llm, "chat_stream", None)):
++            def call() -> dict:
++                return self._collect_stream(msgs, step)
++        else:
++            def call() -> dict:
++                return self.llm.chat(msgs, self.tools)
++
+         last: LLMError | None = None
+         attempts = max(1, self.max_retries)   # 0 表示「不重试」，但仍要试一次
+         for attempt in range(attempts):
+             if deadline is not None and time.monotonic() > deadline:
+                 raise last or LLMError("budget.seconds 已耗尽，放弃重试")
+             try:
+-                return self.llm.chat(msgs, self.tools)
++                return call()
+             except LLMError as e:
+                 last = e
+                 if not getattr(e, "retryable", True) or attempt == attempts - 1:
+@@ -569,6 +579,55 @@
+             return (chars / 4) * (budget.price_in + budget.price_out) / 1_000_000
+         return 0.0
+ 
++    def _collect_stream(self, msgs: list[dict], step: int) -> dict:
++        """把增量聚合成一条 assistant 消息，同时逐段发 `assistant_delta`。
++
++        聚合成与 `chat()` 相同的形状（`content` / `tool_calls` / `_usage` / `_finish_reason`），
++        后面的 `sanitize` / 分派 / 记录都不用区分流式与否。
++        """
++        text: list[str] = []
++        calls: dict[int, dict] = {}
++        usage: dict = {}
++        finish = None
++        for chunk in self.llm.chat_stream(msgs, self.tools):
++            if not isinstance(chunk, dict):
++                continue
++            u = chunk.get("usage")
++            if isinstance(u, dict) and u:
++                usage = u
++            fr = chunk.get("finish_reason")
++            if fr:
++                finish = fr
++            delta = chunk.get("delta")
++            if isinstance(delta, str) and delta:
++                text.append(delta)
++                self._emit("assistant_delta", step, delta=delta)
++            for tc in chunk.get("tool_calls") or []:
++                if not isinstance(tc, dict):
++                    continue
++                idx = tc.get("index", 0)
++                if not isinstance(idx, int):
++                    idx = 0
++                cur = calls.setdefault(idx, {"id": "", "type": "function",
++                                             "function": {"name": "", "arguments": ""}})
++                cid = tc.get("id")
++                if isinstance(cid, str) and cid:
++                    cur["id"] = cid
++                fn = tc.get("function")
++                if isinstance(fn, dict):
++                    name = fn.get("name")
++                    if isinstance(name, str) and name:
++                        cur["function"]["name"] += name
++                    args = fn.get("arguments")
++                    if isinstance(args, str) and args:
++                        cur["function"]["arguments"] += args
++        msg: dict = {"role": "assistant", "content": "".join(text) or None}
++        if calls:
++            msg["tool_calls"] = [calls[i] for i in sorted(calls)]
++        msg["_usage"] = usage
++        msg["_finish_reason"] = finish
++        return msg
++
+     def _check_success(self, task: Task, run_tail: list[dict], step: int) -> bool:
+         if not task.success:
+             return False
+diff -ruN '--exclude=__pycache__' Cici-core-v1.5.0/cici/engine/ports.py Cici-core-v1.6.0/cici/engine/ports.py
+--- Cici-core-v1.5.0/cici/engine/ports.py	2026-12-09 22:24:24.861470700 +0800
++++ Cici-core-v1.6.0/cici/engine/ports.py	2026-12-09 22:24:20.000000000 +0800
+@@ -23,5 +23,12 @@
+ class LLM(Protocol):
+     def chat(self, messages: list[dict], tools: list[dict]) -> dict: ...
+ 
++    # 可选：实现了 `chat_stream(messages, tools)` 的适配器可以逐 token 吐增量。
++    # 内核用 `getattr` 检测，只在 `Kernel(stream=True)` 时走流式；没实现就整段返回。
++    # 增量协议（我们自己的形状，不是 OpenAI 原样）：
++    #   {"delta": "文本增量"}
++    #   {"tool_calls": [{"index": 0, "id"?, "function": {"name"?, "arguments"?}}]}
++    #   {"usage": {...}} / {"finish_reason": "..."}    # 末端可选
++
+ 
+ __all__ = ["LLM", "LLMError"]
+diff -ruN '--exclude=__pycache__' Cici-core-v1.5.0/cici/__init__.py Cici-core-v1.6.0/cici/__init__.py
+--- Cici-core-v1.5.0/cici/__init__.py	2026-12-09 22:24:24.908161200 +0800
++++ Cici-core-v1.6.0/cici/__init__.py	2026-12-09 22:24:20.000000000 +0800
+@@ -13,6 +13,7 @@
+ 顶层只做便利导出：`from cici import Kernel, Task, Budget` 照常可用。
+ """
+ from .engine.compress import Compressor
++from .providers import ProviderRegistry
+ from .runtime import Runtime, Session
+ from .core import (
+     FORMAT_VERSION,
+@@ -41,11 +42,11 @@
+ )
+ 
+ __all__ = [
+-    "Kernel", "Task", "Budget", "Result", "Event", "Compressor", "Runtime", "Session",
++    "Kernel", "Task", "Budget", "Result", "Event", "Compressor", "Runtime", "Session", "ProviderRegistry",
+     "OpenAILLM", "MockLLM", "LLMError", "call", "answer",
+     "Recorder", "load_messages", "load_state", "read_events",
+     "FORMAT_VERSION", "FormatError",
+     "tool_calls_of", "extract_usage", "USAGE_FIELD_HINTS",
+     "heal_orphan_tool_calls", "verify_pairing", "units_of", "check_rewrite",
+ ]
+-__version__ = "1.5.0"
++__version__ = "1.6.0"
+diff -ruN '--exclude=__pycache__' Cici-core-v1.5.0/cici/providers/__init__.py Cici-core-v1.6.0/cici/providers/__init__.py
+--- Cici-core-v1.5.0/cici/providers/__init__.py	2026-12-09 22:24:24.909408000 +0800
++++ Cici-core-v1.6.0/cici/providers/__init__.py	2026-12-09 22:24:20.000000000 +0800
+@@ -1 +1,11 @@
+-"""cici.providers"""
++"""模型适配器：OpenAI 兼容客户端 + Mock + 注册表。
++
++    from cici.providers import OpenAILLM, ProviderRegistry
++"""
++from .llm import LLM, LLMError, MockLLM, OpenAILLM, answer, call
++from .registry import ProviderRegistry
++
++__all__ = [
++    "OpenAILLM", "MockLLM", "LLM", "LLMError", "call", "answer",
++    "ProviderRegistry",
++]
+diff -ruN '--exclude=__pycache__' Cici-core-v1.5.0/cici/providers/llm.py Cici-core-v1.6.0/cici/providers/llm.py
+--- Cici-core-v1.5.0/cici/providers/llm.py	2026-12-09 22:24:24.914785400 +0800
++++ Cici-core-v1.6.0/cici/providers/llm.py	2026-12-09 22:24:20.000000000 +0800
+@@ -99,6 +99,97 @@
+         return msg
+ 
+ 
++    # ---------- 流式（可选能力，引擎用 getattr 检测）
++    def chat_stream(self, messages: list[dict], tools: list[dict]):
++        """SSE 流式增量。协议见 `engine/ports.py`。
++
++        只做「把 SSE 行翻译成增量」这一件事；聚合与事件由内核负责。
++        """
++        payload: dict[str, Any] = {"model": self.model, "messages": messages, "stream": True,
++                                   "stream_options": {"include_usage": True}}
++        if self.temperature is not None:
++            payload["temperature"] = self.temperature
++        if tools:
++            payload["tools"] = tools
++            payload["tool_choice"] = "auto"
++        payload.update(self.extra_body)
++        req = urllib.request.Request(
++            f"{self.base_url}/chat/completions",
++            data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
++            headers={"Content-Type": "application/json",
++                     "Authorization": f"Bearer {self.api_key}"},
++            method="POST",
++        )
++        try:
++            resp = urllib.request.urlopen(req, timeout=self.timeout)
++        except urllib.error.HTTPError as e:
++            try:
++                body = e.read().decode("utf-8", "replace")[:800]
++            finally:
++                try:
++                    e.close()
++                except Exception:
++                    pass
++            retryable = e.code in (408, 409, 425, 429) or e.code >= 500
++            raise LLMError(f"HTTP {e.code}: {body}", retryable=retryable) from e
++        except Exception as e:
++            raise LLMError(f"{type(e).__name__}: {e}") from e
++
++        try:
++            for raw in resp:
++                line = raw.decode("utf-8", "replace").strip()
++                if not line or not line.startswith("data:"):
++                    continue                     # 空行 / 注释 / event: 行
++                data = line[5:].strip()
++                if data == "[DONE]":
++                    return
++                try:
++                    chunk = json.loads(data)
++                except json.JSONDecodeError:
++                    continue                     # 半截行：跳过，下一次循环会接上
++                if not isinstance(chunk, dict):
++                    continue
++                usage = chunk.get("usage")
++                if isinstance(usage, dict) and usage:
++                    yield {"usage": usage}
++                choices = chunk.get("choices")
++                if not isinstance(choices, list) or not choices:
++                    continue
++                choice = choices[0]
++                if not isinstance(choice, dict):
++                    continue
++                finish = choice.get("finish_reason")
++                if finish:
++                    yield {"finish_reason": finish}
++                delta = choice.get("delta")
++                if not isinstance(delta, dict):
++                    continue
++                content = delta.get("content")
++                if isinstance(content, str) and content:
++                    yield {"delta": content}
++                tcs = delta.get("tool_calls")
++                if isinstance(tcs, list) and tcs:
++                    calls = []
++                    for tc in tcs:
++                        if not isinstance(tc, dict):
++                            continue
++                        fn = tc.get("function")
++                        fn = fn if isinstance(fn, dict) else {}
++                        calls.append({"index": tc.get("index", 0), "id": tc.get("id"),
++                                      "function": {"name": fn.get("name"),
++                                                   "arguments": fn.get("arguments")}})
++                    if calls:
++                        yield {"tool_calls": calls}
++        except Exception as e:
++            # 流中断（连接重置 / IncompleteRead / 超时）：内核要能重试
++            raise LLMError(f"stream interrupted: {type(e).__name__}: {e}") from e
++        finally:
++            try:
++                resp.close()
++            except Exception:
++                pass
++
++
+ class MockLLM:
+     """按脚本返回预设消息，用于离线跑通内核与测试。"""
+ 
+@@ -120,6 +211,29 @@
+         return msg
+ 
+ 
++    # ---------- 流式（测试用）：把脚本消息切成增量
++    def chat_stream(self, messages: list[dict], tools: list[dict]):
++        msg = self.chat(messages, tools)
++        content = msg.get("content")
++        if isinstance(content, str):
++            for i in range(0, len(content), 4):
++                yield {"delta": content[i:i + 4]}
++        for j, c in enumerate(msg.get("tool_calls") or []):
++            if not isinstance(c, dict):
++                continue
++            fn = c.get("function")
++            fn = fn if isinstance(fn, dict) else {}
++            yield {"tool_calls": [{"index": j, "id": c.get("id"),
++                                   "function": {"name": fn.get("name"),
++                                                "arguments": fn.get("arguments")}}]}
++        usage = msg.get("_usage")
++        if usage:
++            yield {"usage": usage}
++        finish = msg.get("_finish_reason")
++        if finish:
++            yield {"finish_reason": finish}
++
++
+ def call(name: str, arguments: dict | str, id: str = "") -> dict:
+     """测试/演示用：造一条带 tool_call 的 assistant 消息。"""
+     return {
+diff -ruN '--exclude=__pycache__' Cici-core-v1.5.0/cici/providers/registry.py Cici-core-v1.6.0/cici/providers/registry.py
+--- Cici-core-v1.5.0/cici/providers/registry.py	1970-01-01 08:00:00.000000000 +0800
++++ Cici-core-v1.6.0/cici/providers/registry.py	2026-12-09 22:24:20.000000000 +0800
+@@ -0,0 +1,51 @@
++"""模型注册表：按名字取适配器。
++
++    reg = ProviderRegistry(default="deepseek")
++    reg.register("deepseek", OpenAILLM(base_url="https://api.deepseek.com", ...))
++    reg.register("glm", OpenAILLM(base_url="https://open.bigmodel.cn/api/paas/v4", ...))
++    rt = Runtime(reg.get("glm"), ...)
++
++不做的事：不做路由/降级/限流——那是上层策略，注册表只负责「名字 → 适配器」。
++"""
++from __future__ import annotations
++
++
++class ProviderRegistry:
++    def __init__(self, default: str | None = None) -> None:
++        self._providers: dict[str, object] = {}
++        self.default = default
++
++    def register(self, name: str, llm, *, replace: bool = False) -> "ProviderRegistry":
++        if not name:
++            raise ValueError("provider 必须有名字")
++        if name in self._providers and not replace:
++            raise ValueError(f"provider 已存在：{name}（要覆盖用 replace=True）")
++        self._providers[name] = llm
++        if self.default is None:
++            self.default = name
++        return self
++
++    def get(self, name: str | None = None):
++        key = name or self.default
++        if key is None:
++            raise KeyError("没有默认 provider")
++        try:
++            return self._providers[key]
++        except KeyError:
++            raise KeyError(f"未注册的 provider：{key}（已注册：{sorted(self._providers)}）") from None
++
++    @property
++    def names(self) -> tuple[str, ...]:
++        return tuple(self._providers)
++
++    def __contains__(self, name: object) -> bool:
++        return name in self._providers
++
++    def __len__(self) -> int:
++        return len(self._providers)
++
++    def __repr__(self) -> str:
++        return f"<ProviderRegistry {sorted(self._providers)} default={self.default!r}>"
++
++
++__all__ = ["ProviderRegistry"]
+diff -ruN '--exclude=__pycache__' Cici-core-v1.5.0/KERNEL.md Cici-core-v1.6.0/KERNEL.md
+--- Cici-core-v1.5.0/KERNEL.md	2026-12-09 22:24:25.176539800 +0800
++++ Cici-core-v1.6.0/KERNEL.md	2026-12-09 22:24:20.000000000 +0800
+@@ -1,6 +1,6 @@
+ # Cici 内核文档
+ 
+-> 版本：1.5.0（2026-12-09）
++> 版本：1.6.0（2026-12-09）
+ > 模块（按层，单向依赖，无环）：`cici.engine`（循环 / 数据类 / 不变量 / 解析 / 用量 / 分派 / 事件 /
+ > 端口 / 压缩策略）→ `cici.storage`；`cici.providers` → `cici.engine.ports`；
+ > `cici.runtime`（Session / Runtime）→ `tools` / `engine`；**每层只依赖相邻的下一层**；
+@@ -177,6 +177,7 @@
+ |---|---|---|
+ | `step_start` | （resume 时 `resumed_from`, `messages`） | 每步开始 |
+ | `assistant` | `content`, `tool_calls`, `synthetic` | 模型回话后 |
++| `assistant_delta` | `delta` | 流式增量（`Kernel(stream=True)` 且适配器实现了 `chat_stream`） |
+ | `tool_start` | `name`, `arguments` | 工具执行前 |
+ | `tool_end` | `name`, `chars`, `error`, `repeat_count` | 工具执行后（`repeat_count>0` = 原地打转；`stagnation_window<=1` 时恒 0，即关闭） |
+ | `retry` | `attempt`, `delay`, `error` | 模型调用失败将重试 |
+diff -ruN '--exclude=__pycache__' Cici-core-v1.5.0/README.md Cici-core-v1.6.0/README.md
+--- Cici-core-v1.5.0/README.md	2026-12-09 22:24:25.009668300 +0800
++++ Cici-core-v1.6.0/README.md	2026-12-09 22:24:20.000000000 +0800
+@@ -1,7 +1,7 @@
+ # Cici
+ 
+ > 模块化的 agent 引擎：一个循环、一份消息历史、一次模型调用。
+-> 不绑定供应商、不绑定工具、不绑定 UI。当前版本 **1.5.0**，接口已冻结。
++> 不绑定供应商、不绑定工具、不绑定 UI。当前版本 **1.6.0**，接口已冻结。
+ 
+ Cici 只做四件事：**维护历史、调模型、分派工具、判断停**。
+ 它不认识 CTF，不认识 flag，不认识具体工具——那些都在外面。
+@@ -248,7 +248,8 @@
+ 
+ | 想换什么 | 注入什么 |
+ |---|---|
+-| 模型 | `llm`：实现 `chat(messages, tools) -> dict`（一个方法），或直接用 `OpenAILLM` |
++| 模型 | `llm`：实现 `chat(messages, tools) -> dict`；想要流式再加一个 `chat_stream` |
++| 流式 | `Kernel(..., stream=True)`：有 `chat_stream` 就逐 token 发 `assistant_delta` |
+ | 工具 | `tools=[schema]` + `dispatch(name, args) -> str`；用 `cici.tools.build()` / `make_registry()` / 自己写 |
+ | 压缩策略 | `kernel.set_before_call(fn)`，或 `Compressor(...).attach(kernel)` |
+ | 存储 | `recorder_factory=Callable[[Path], Recorder]`（默认 JSONL） |
+@@ -335,7 +336,8 @@
+ 
+ - **`exec` 是宿主权限**：能读整个文件系统、能联网，不是沙箱。假定你信任这台机器、
+   只跑自己选的题；不要当多租户服务。
+-- **没有流式**：`OpenAILLM` 整段返回，拿不到逐 token 增量。
++- **流式是可选的**：`Kernel(stream=True)` + 适配器实现 `chat_stream` 才有 `assistant_delta`；
++  `OpenAILLM` 默认 `chat` 仍是整段返回。
+ - **没有 runtime**：多会话、并发调度、审批、取消这些要么你自己包，要么等 `cici.runtime`。
+   当前 `request_stop()` 只能软停（当前步收尾、历史已落盘、可 `resume`）。
+ 
+diff -ruN '--exclude=__pycache__' Cici-core-v1.5.0/tests/test_stream.py Cici-core-v1.6.0/tests/test_stream.py
+--- Cici-core-v1.5.0/tests/test_stream.py	1970-01-01 08:00:00.000000000 +0800
++++ Cici-core-v1.6.0/tests/test_stream.py	2026-12-09 22:24:20.000000000 +0800
+@@ -0,0 +1,202 @@
++"""流式与模型注册表（1.6.0）。
++
++流式的契约很小：适配器 `chat_stream(messages, tools)` 吐增量，
++`Kernel(stream=True)` 聚合成与 `chat()` 相同形状的消息，同时逐段发 `assistant_delta`。
++"""
++import json
++import threading
++import unittest
++from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
++
++from cici import Budget, Kernel, MockLLM, Task, answer, call
++from cici.engine.ports import LLMError
++from cici.providers import OpenAILLM, ProviderRegistry
++
++
++def make(script, **kw):
++    events = []
++    k = Kernel(MockLLM(script), lambda n, a: f"ok:{a.get('text')}",
++               tools=[{"type": "function", "function": {"name": "echo", "parameters": {}}}],
++               on_event=events.append, retry_base=0, **kw)
++    return k, events
++
++
++class TestKernelStream(unittest.TestCase):
++    def test_deltas_and_final_message(self):
++        k, events = make([answer("你好世界，这是流式")], stream=True)
++        r = k.run(Task(instruction="x", budget=Budget(steps=2)))
++        self.assertEqual(r.reason, "answer")
++        deltas = [e.data["delta"] for e in events if e.kind == "assistant_delta"]
++        self.assertGreater(len(deltas), 1)
++        self.assertEqual("".join(deltas), "你好世界，这是流式")
++        self.assertEqual(r.messages[-1]["content"], "你好世界，这是流式")
++
++    def test_stream_off_by_default(self):
++        k, events = make([answer("整段")])
++        k.run(Task(instruction="x", budget=Budget(steps=2)))
++        self.assertFalse([e for e in events if e.kind == "assistant_delta"])
++
++    def test_tool_calls_are_aggregated(self):
++        k, events = make([call("echo", {"text": "hi"}), answer("完")], stream=True)
++        r = k.run(Task(instruction="x", budget=Budget(steps=3)))
++        self.assertEqual(r.reason, "answer")
++        tool_msgs = [m for m in r.messages if m.get("role") == "tool"]
++        self.assertEqual(tool_msgs[0]["content"], "ok:hi")     # 参数聚合正确
++        self.assertTrue([e for e in events if e.kind == "assistant_delta"])
++
++    def test_stream_error_retries(self):
++        class Flaky(MockLLM):
++            def __init__(self):
++                super().__init__([answer("第二次才好")])
++                self.fails = 1
++
++            def chat_stream(self, messages, tools):
++                if self.fails > 0:
++                    self.fails -= 1
++                    raise LLMError("stream interrupted: ConnectionResetError")
++                yield from super().chat_stream(messages, tools)
++
++        events = []
++        k = Kernel(Flaky(), lambda n, a: "ok", on_event=events.append, retry_base=0,
++                   max_retries=3, stream=True)
++        r = k.run(Task(instruction="x", budget=Budget(steps=2)))
++        self.assertEqual(r.reason, "answer")
++        self.assertEqual(r.answer, "第二次才好")
++        self.assertTrue([e for e in events if e.kind == "retry"])
++
++
++class TestProviderRegistry(unittest.TestCase):
++    def test_register_and_get(self):
++        reg = ProviderRegistry()
++        a, b = MockLLM([]), MockLLM([])
++        reg.register("a", a)
++        reg.register("b", b)
++        self.assertEqual(reg.default, "a")
++        self.assertIs(reg.get(), a)
++        self.assertIs(reg.get("b"), b)
++        self.assertIn("a", reg)
++        self.assertEqual(len(reg), 2)
++
++    def test_duplicate_requires_replace(self):
++        reg = ProviderRegistry(default="a")
++        reg.register("a", MockLLM([]))
++        with self.assertRaises(ValueError):
++            reg.register("a", MockLLM([]))
++        reg.register("a", MockLLM([]), replace=True)
++
++    def test_unknown(self):
++        reg = ProviderRegistry()
++        with self.assertRaises(KeyError):
++            reg.get("nope")
++        reg.register("a", MockLLM([]))
++        with self.assertRaises(KeyError):
++            reg.get("nope")
++
++
++class _SSE(BaseHTTPRequestHandler):
++    protocol_version = "HTTP/1.1"
++    chunks: list[bytes] = []
++    broken = False
++
++    def log_message(self, *a):
++        pass
++
++    def do_POST(self):
++        n = int(self.headers.get("Content-Length") or 0)
++        self.rfile.read(n)
++        self.send_response(200)
++        self.send_header("Content-Type", "text/event-stream")
++        if self.broken:
++            # 声明 500 字节只发一点：读的时候 IncompleteRead → LLMError
++            self.send_header("Content-Length", "500")
++        self.end_headers()
++        for c in self.chunks:
++            self.wfile.write(c)
++            self.wfile.flush()
++        if self.broken:
++            try:
++                self.connection.shutdown(2)
++            except OSError:
++                pass
++        self.close_connection = True
++
++
++def serve(chunks, broken=False):
++    handler = type("H", (_SSE,), {"chunks": chunks, "broken": broken})
++    srv = ThreadingHTTPServer(("127.0.0.1", 0), handler)
++    threading.Thread(target=srv.serve_forever, daemon=True).start()
++    llm = OpenAILLM(base_url=f"http://127.0.0.1:{srv.server_address[1]}",
++                    api_key="k", model="m", timeout=2)
++    return llm, srv
++
++
++class TestOpenAIStream(unittest.TestCase):
++    def test_parses_sse(self):
++        chunks = [
++            b'data: {"choices":[{"delta":{"content":"\xe4\xbd\xa0"}}]}\n\n',
++            b'data: {"choices":[{"delta":{"content":"\xe5\xa5\xbd"}}]}\n\n',
++            b'data: {"choices":[{"delta":{},"finish_reason":"stop"}],'
++            b'"usage":{"prompt_tokens":5,"completion_tokens":2}}\n\n',
++            b"data: [DONE]\n\n",
++        ]
++        llm, srv = serve(chunks)
++        try:
++            got = list(llm.chat_stream([{"role": "user", "content": "x"}], []))
++        finally:
++            srv.shutdown()
++            srv.server_close()
++        self.assertEqual([c.get("delta") for c in got if "delta" in c], ["你", "好"])
++        self.assertTrue(any(c.get("finish_reason") == "stop" for c in got))
++        self.assertTrue(any(c.get("usage", {}).get("prompt_tokens") == 5 for c in got))
++
++    def test_skips_junk_lines(self):
++        chunks = [
++            b"event: ping\n\n",
++            b"data: not-json\n\n",
++            b'data: {"choices":[{"delta":{"content":"x"}}]}\n\n',
++            b"data: [DONE]\n\n",
++        ]
++        llm, srv = serve(chunks)
++        try:
++            got = list(llm.chat_stream([{"role": "user", "content": "x"}], []))
++        finally:
++            srv.shutdown()
++            srv.server_close()
++        self.assertEqual([c.get("delta") for c in got if "delta" in c], ["x"])
++
++    def test_tool_call_deltas(self):
++        chunks = [
++            b'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1",'
++            b'"function":{"name":"echo","arguments":"{\\"a\\":"}}]}}]}\n\n',
++            b'data: {"choices":[{"delta":{"tool_calls":[{"index":0,'
++            b'"function":{"arguments":"1}"}}]}}]}\n\n',
++            b"data: [DONE]\n\n",
++        ]
++        llm, srv = serve(chunks)
++        try:
++            got = list(llm.chat_stream([{"role": "user", "content": "x"}], []))
++        finally:
++            srv.shutdown()
++            srv.server_close()
++        names = [t["function"].get("name") for c in got for t in c.get("tool_calls", [])
++                 if t["function"].get("name")]
++        args = "".join(t["function"].get("arguments") or ""
++                       for c in got for t in c.get("tool_calls", []))
++        self.assertEqual(names, ["echo"])
++        self.assertEqual(args, '{"a":1}')
++
++    def test_broken_stream_does_not_crash(self):
++        """半截流：按行迭代遇 EOF 只是提前结束，不抛；
++        真 RST 由 chat_stream 的 except 分支兜底（内核侧那条用 MockLLM 的 LLMError 测了）。"""
++        chunks = [b'data: {"choices":[{"delta":{"content":"x"}}]}\n\n']
++        llm, srv = serve(chunks, broken=True)
++        try:
++            got = list(llm.chat_stream([{"role": "user", "content": "x"}], []))
++        finally:
++            srv.shutdown()
++            srv.server_close()
++        self.assertTrue(any(c.get("delta") == "x" for c in got))
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff -ruN '--exclude=__pycache__' Cici-core-v1.5.0/TOOLS.md Cici-core-v1.6.0/TOOLS.md
+--- Cici-core-v1.5.0/TOOLS.md	2026-12-09 22:24:25.178346100 +0800
++++ Cici-core-v1.6.0/TOOLS.md	2026-12-09 22:24:20.000000000 +0800
+@@ -1,6 +1,6 @@
+ # Cici 工具层设计
+ 
+-> 版本：1.5.0（2026-12-09），**已实现**（`cici/tools/`，63 条独立测试）
++> 版本：1.6.0（2026-12-09），**已实现**（`cici/tools/`，63 条独立测试）
+ > 关联：`KERNEL.md`（内核契约）、`PLAN.md`（产品方案）
+ > 目标：四个工具足够 CTF，输出格式保证国模能读懂且不会撑爆上下文。
+ 

@@ -1,0 +1,337 @@
+# Cici 工具层设计
+
+> 版本：0.5.0（2026-12-08），**已实现**（`cici/tools/`，21 条独立测试）
+> 关联：`KERNEL.md`（内核契约）、`PLAN.md`（产品方案）
+> 目标：四个工具足够 CTF，输出格式保证国模能读懂且不会撑爆上下文。
+
+---
+
+## 1. 原则
+
+1. **少而稳**：四个工具，国模在工具数 >6 时开始选错。
+2. **输出即接口**：工具返回的字符串直接进模型上下文，格式优先于实现。
+3. **默认安全**：路径锁定、环境变量脱敏、输出上限，全部由工具层兜底，不指望模型自律。
+4. **不做白名单**：CTF 需要任意命令，只记录不拦截。
+5. **不依赖内核**：工具层只提供 `(specs, dispatch)`，内核一行不改。
+
+---
+
+## 2. 工具集
+
+| 工具 | 用途 | 关键参数 |
+|---|---|---|
+| `exec` | 执行 shell 命令 | `command`, `timeout` |
+| `read_file` | 带行号读文件，可分段 | `path`, `start_line`, `limit` |
+| `write_file` | 写/追加文件，自动建目录 | `path`, `content`, `mode` |
+| `list_dir` | 列目录，区分文件/目录与大小 | `path` |
+
+**不提供**：`grep`、`glob`、`http`、`session`（PTY）。
+理由：`exec` 能覆盖，减少工具选择成本；PTY 留到 pwn 阶段作为独立能力引入。
+
+### 2.1 Schema
+
+```json
+{
+  "type": "function",
+  "function": {
+    "name": "exec",
+    "description": "在工作区执行 shell 命令。适合跑 nmap/sqlmap/binwalk/strings/grep 等。不要用它读大文件原文，用 read_file。",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "command": {"type": "string", "description": "要执行的命令"},
+        "timeout": {"type": "integer", "description": "超时秒数，默认 120，上限 600"}
+      },
+      "required": ["command"]
+    }
+  }
+}
+```
+
+```json
+{
+  "type": "function",
+  "function": {
+    "name": "read_file",
+    "description": "带行号读取工作区内的文本文件。大文件用 start_line/limit 分段读。",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "path": {"type": "string", "description": "相对工作区根目录的路径"},
+        "start_line": {"type": "integer", "description": "起始行，1 起，默认 1"},
+        "limit": {"type": "integer", "description": "最多读多少行，默认 200，上限 2000"}
+      },
+      "required": ["path"]
+    }
+  }
+}
+```
+
+```json
+{
+  "type": "function",
+  "function": {
+    "name": "write_file",
+    "description": "写入工作区内的文件，自动创建父目录。mode=w 覆盖，mode=a 追加。",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "path": {"type": "string"},
+        "content": {"type": "string"},
+        "mode": {"type": "string", "enum": ["w", "a"], "description": "默认 w"}
+      },
+      "required": ["path", "content"]
+    }
+  }
+}
+```
+
+```json
+{
+  "type": "function",
+  "function": {
+    "name": "list_dir",
+    "description": "列出目录内容，标记文件/目录与大小。",
+    "parameters": {
+      "type": "object",
+      "properties": {"path": {"type": "string", "description": "默认 ."}},
+      "required": []
+    }
+  }
+}
+```
+
+工具描述用**中文**（国模中文指令匹配更好），参数名用英文。
+
+---
+
+## 3. 返回值格式
+
+### 3.1 正常返回
+
+```
+$ exec: find . -type f | head
+exit=0 | 12 ms | 共 1,842 字节
+----------------
+./app.py
+./notes.txt
+----------------
+```
+
+三个要素：
+
+1. **首行回显工具与关键参数** —— 模型能确认自己提交了什么
+2. **状态行**：`exit=` + 耗时 + 总字节数 —— 不看 exit 码，模型会把失败当成功
+3. **分隔线**：内容里出现类似格式时不会误判为元信息
+
+### 3.2 截断
+
+```
+$ exec: binwalk firmware.bin
+exit=0 | 1.2 s | 共 4,203,881 字节
+----------------
+[前 6000 字节]
+
+...[已截断 4,193,881 字节，全量见 artifacts/0007-exec.txt]...
+
+[后 2000 字节]
+----------------
+```
+
+- **头 6KB + 尾 2KB**：错误与结论通常在尾部（traceback、编译报错、最终结果），只留头会丢关键信息
+- 全量落 `runs/<run_id>/artifacts/<seq>-<tool>.txt`
+- 截断提示里给相对路径，模型可以用 `read_file` 或 `exec tail` 再取
+
+### 3.3 无输出
+
+```
+$ exec: rm -f tmp.txt
+exit=0 | 3 ms | 无输出
+```
+
+### 3.4 失败
+
+```
+$ exec: python3 exploit.py
+exit=1 | 210 ms | 共 312 字节
+----------------
+Traceback (most recent call last):
+  File "exploit.py", line 3, in <module>
+NameError: name 'p64' is not defined
+----------------
+```
+
+**不抛异常**：失败也是正常返回，错误文本对模型是有效信号（内核 §5.6 的同一条原则）。
+
+---
+
+## 4. 输出处理（`output.py`，所有工具共用）
+
+### 4.1 单次读取上限
+
+| 项 | 值 | 说明 |
+|---|---|---|
+| 内存内读取上限 | 2 MB | 超过即 kill 进程并标记截断 |
+| 返回给模型的 | 头 6KB + 尾 2KB | 中间用截断提示替代 |
+| 全量落盘 | 无上限 | 直接写文件，不经内存 |
+
+实现要点：用 `Popen` **逐块读**，累计超过 2MB 立即 `kill()` 并停止读取 —— 不能先 `communicate()` 再切，否则 `yes` / `cat /dev/urandom` 能把进程打爆。
+
+### 4.2 二进制检测
+
+非 UTF-8 或含 NUL 字节 → 前 2KB 转 hexdump：
+
+```
+$ exec: nc target 1337
+exit=0 | 8 ms | 共 512 字节（二进制）
+----------------
+00000000  7f 45 4c 46 02 01 01 00  00 00 00 00 00 00 00 00  |.ELF............|
+00000010  03 00 3e 00 01 00 00 00  40 10 00 00 00 00 00 00  |..>.....@.......|
+----------------
+```
+
+### 4.3 编码
+
+统一 UTF-8 解码，`errors="replace"`，避免因个别字节丢掉整段输出。
+
+---
+
+## 5. 安全边界
+
+### 5.0 威胁模型（先说清楚，免得误以为有沙箱）
+
+**`exec` 以工作区为 cwd、宿主进程权限执行**：没 chroot、没 namespace、没权限降级、没网络隔离。
+它能读整个文件系统、能联网、能 `rm -rf $HOME`。
+
+所以 **Cici 假定你信任这台机器、并且只跑自己选的题目**；它不是多租户服务。
+`read_file` / `write_file` 的路径限制只防模型手滑与误读密钥，不防恶意代码。
+要公网运行，请在外面套 `nsjail` / `firejail` / 容器。
+
+| 项 | 决定 | 理由 |
+|---|---|---|
+| cwd | 锁定 `Task.workspace` | 工具不接受 `cd`，越界即为路径错误 |
+| 路径 | 只允许工作区内；`..` 与绝对路径越界拒绝 | 防 `read_file("/etc/shadow")` |
+| 命令 | **不做白名单**，全量记录 | CTF 需要任意命令；拦截会挡掉正常解法 |
+| 环境变量 | **白名单**：只传 `PATH` / `HOME` / `LANG` / `TMPDIR` / `PYTHON*` / `*_PROXY` 等 | 黑名单永远追不上新供应商的变量名（`AWS_ACCESS_KEY_ID` / `DATABASE_URL`）；调试时设 `CICI_ENV_PASSTHROUGH=1` |
+| 密钥文件 | 按**路径段**拒绝（大小写不敏感）：`.env`、`.ssh`、`.aws`、`.kube`、`.gnupg`、`id_rsa*`、`*.pem`、`credentials` 等；**不**默认拦 `secrets`（题目常用），需要时 `build(deny=DEFAULT_DENY + ("secrets",))` | `clean_env` 只管子进程环境，管不到磁盘上的 `.env`；目录名可见属 metadata 边界，不算泄漏 |
+| 保留变量 | `http_proxy` / `https_proxy` / `PATH` / `HOME` / `LANG` | 代理是打点刚需 |
+| 超时 | 默认 120s，上限 600s | 爆破类需要，但要防挂死 |
+| 落盘位置 | `runs/<run_id>/artifacts/` | 与 JSONL 同处，不污染题目目录 |
+
+### 5.1 环境变量白名单实现
+
+```python
+ENV_ALLOW_PREFIX = ("PATH", "HOME", "LANG", "LC_ALL", "TERM", "USER", "USERNAME",
+                    "SHELL", "TMP", "TMPDIR", "TEMP", "XDG_", "PYTHON", "EDITOR", "PAGER",
+                    "NODE_", "GOPATH", "GOROOT", "VIRTUAL_ENV", "CONDA",
+                    "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY")
+
+
+def clean_env(env, *, passthrough=None):
+    if passthrough if passthrough is not None else env.get("CICI_ENV_PASSTHROUGH") == "1":
+        return {k: v for k, v in env.items() if not k.upper().startswith("CICI_")}
+    return {k: v for k, v in env.items()
+            if not k.upper().startswith("CICI_")
+            and not any(m in k.upper() for m in ("API_KEY", "TOKEN", "SECRET", "PASSWORD"))
+            and any(k.upper().startswith(p) for p in ENV_ALLOW_PREFIX)}
+```
+
+---
+
+## 6. 目录与衔接
+
+```
+cici/tools/
+├── __init__.py    build(workspace, artifacts_dir) -> (specs, dispatch)
+├── shell.py       exec
+├── files.py       read_file / write_file / list_dir
+└── output.py      截断 / 落盘 / 二进制检测 / 环境清理
+```
+
+```python
+from cici.tools import build
+specs, dispatch = build(workspace=Path("challenge/"), artifacts_dir=Path("runs/r1/artifacts"))
+kernel = Kernel(llm=llm, dispatch=dispatch, tools=specs, ...)
+```
+
+内核不需要任何改动：`dispatch(name, args) -> str` 是唯一接口。
+
+工具层内部维护一个自增序号，用于 artifacts 文件名（`0001-exec.txt`），与内核的 `step` 解耦。
+
+---
+
+## 7. 工具层配套的 system prompt（草稿）
+
+```
+你是 Cici，一个在本地工作区解题的 agent。工作区就是你的当前目录，所有路径都相对于它。
+
+可用工具：
+- exec：执行 shell 命令。跑 nmap / sqlmap / binwalk / strings / grep / python 都行。
+- read_file：带行号读文本文件，大文件用 start_line/limit 分段。
+- write_file：写文件（覆盖或追加），自动建目录。
+- list_dir：看目录结构。
+
+工作方式：
+1. 一次只做一件事：先看，再动手。不要一次写一大段脚本。
+2. 命令输出被截断时，提示里会给出 artifacts 下的完整路径，需要细节再去读。
+3. 失败信息会原样返回给你，根据它修正，不要重复同样的命令。
+4. 拿到 flag 后直接回答，格式通常是 flag{...}。
+```
+
+**要点**：明确"一次一件事"（国模长脚本出错率高）、告诉它截断后去哪拿全量、告诉它失败要修正而不是重试。
+
+---
+
+## 8. 测试策略
+
+不联网、不依赖题目：用临时目录 + `echo` / `printf` / `seq`。
+
+| 用例 | 构造 |
+|---|---|
+| 成功 | `exec("echo hi")` → `exit=0`，内容含 `hi` |
+| 失败 | `exec("exit 3")` → `exit=3`，不抛异常 |
+| 截断 | `exec("seq 1 100000")` → 含"已截断"，artifacts 有全量 |
+| 二进制 | `exec("printf '\\x00\\x01\\xff'")` → 含 hexdump |
+| 超时 | `exec("sleep 5", timeout=1)` → 标记超时，进程被杀 |
+| 路径越界 | `read_file("../etc/passwd")` → 拒绝 |
+| 环境脱敏 | `exec("env")` → 不含 `CICI_` / `*_API_KEY` |
+| 追加写 | `write_file(mode="a")` 两次 → 内容拼接 |
+| 目录 | `list_dir(".")` → 区分 DIR / FILE |
+
+---
+
+## 9. 待定项（需确认）
+
+| # | 项 | 建议默认 | 备选 |
+|---|---|---|---|
+| 1 | 单次输出上限 | 2 MB 内存 / 头 6KB + 尾 2KB | 5 MB；或只保头 |
+| 2 | 环境变量清理范围 | `CICI_*` + `*_API_KEY` + `*_TOKEN` + `*_SECRET` | 全清只留 PATH |
+| 3 | 工具描述语言 | 中文 | 英文 |
+| 4 | `write_file` 追加模式 | 支持 `mode=w\|a` | 只覆盖 |
+| 5 | `exec` 是否允许 `&` 后台 | 允许但超时即杀 | 禁止 |
+
+---
+
+## 10. 实现状态
+
+| 文件 | 内容 |
+|---|---|
+| `cici/tools/__init__.py` | `build(workspace, artifacts_dir) -> (specs, dispatch)`，中文 schema |
+| `cici/tools/output.py` | 截断（头 6KB + 尾 2KB）、二进制 hexdump、环境脱敏、渲染格式 |
+| `cici/tools/shell.py` | `exec`：逐块读、2MB 上限 kill、超时 kill、artifacts 落盘 |
+| `cici/tools/files.py` | `read_file` / `write_file` / `list_dir`，路径越界拒绝 |
+
+测试：`tests/tools/test_tools.py`（21 条，不经内核，直接调 dispatch）。
+演示：`python3 scripts/demo_tools.py`。
+
+---
+
+## 11. 验收标准（M1）
+
+用这四个工具解一道 zip 套娃题，要求：
+
+- 全程不用人工干预
+- 步数 ≤ 30
+- 成本 ≤ 2 元
+- 产出 `runs/<id>/{transcript.jsonl, artifacts/, writeup.md}`
+- JSONL 可 `resume` 续跑

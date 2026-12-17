@@ -1,0 +1,320 @@
+/* 设置面板（从 app.css 拆出，行 663-970） */
+
+/* ---------- 设置面板 ---------- */
+
+dialog.settings {
+  width: min(680px, 94vw);
+  max-height: 92vh;
+  padding: 0;
+  border: 1px solid var(--cici-border);
+  border-radius: 16px;
+  background: var(--cici-bg);
+  color: var(--cici-text);
+  display: flex;
+  flex-direction: column;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.28);
+}
+
+dialog.settings::backdrop {
+  background: rgba(10, 12, 16, 0.45);
+  backdrop-filter: blur(2px);
+}
+
+/* 头部 */
+.settings-head {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--cici-gap-3);
+  padding: var(--cici-gap-4) var(--cici-gap-4) var(--cici-gap-3);
+}
+
+.settings-titles { flex: 1; }
+
+.settings-head h2 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 650;
+  letter-spacing: 0.2px;
+}
+
+.settings-sub {
+  margin: 2px 0 0;
+  font-size: var(--cici-fs-xs);
+  color: var(--cici-text-faint);
+}
+
+.settings-close {
+  padding: 4px;
+  border: none;
+  background: transparent;
+  color: var(--cici-text-faint);
+  border-radius: var(--cici-radius-sm);
+}
+.settings-close:hover { color: var(--cici-text); background: var(--cici-surface-hover); }
+/* showModal 会自动聚焦第一个可聚焦元素，别给它画默认焦点环 */
+.settings-close:focus { outline: none; }
+.settings-close:focus-visible { outline: 2px solid var(--cici-accent); outline-offset: 1px; }
+
+/* 内容区 */
+.settings-body {
+  flex: 1;
+  overflow: auto;
+  padding: 0 var(--cici-gap-4) var(--cici-gap-4);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+/* 分区卡片 */
+.set-card {
+  background: var(--cici-surface);
+  border: 1px solid var(--cici-border);
+  border-radius: var(--cici-radius-md);
+  padding: 10px var(--cici-gap-4) var(--cici-gap-3);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.set-title {
+  margin: 0;
+  font-size: var(--cici-fs-xs);
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  color: var(--cici-text-faint);
+  text-transform: uppercase;
+}
+
+/* 行 */
+.set-row {
+  display: flex;
+  align-items: center;
+  gap: var(--cici-gap-3);
+  min-height: 30px;
+}
+
+.set-row .set-label {
+  flex: 0 0 92px;
+  font-size: var(--cici-fs-sm);
+  color: var(--cici-text-dim);
+}
+
+.set-row input[type="text"],
+.set-row input:not([type]),
+.set-row select {
+  flex: 1;
+  min-width: 0;
+  height: 30px;
+  padding: 0 var(--cici-gap-3);
+  background: var(--cici-bg);
+  border: 1px solid var(--cici-border);
+  border-radius: var(--cici-radius-sm);
+  transition: border-color 120ms, box-shadow 120ms;
+}
+
+.set-row input:focus,
+.set-row select:focus {
+  outline: none;
+  border-color: var(--cici-accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--cici-accent) 18%, transparent);
+}
+
+/* 引擎：整块可点的卡片式单选 */
+.engine-choices {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cici-gap-2);
+}
+
+.engine-choice {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--cici-gap-3);
+  padding: var(--cici-gap-2) var(--cici-gap-3);
+  border: 1px solid var(--cici-border);
+  border-radius: var(--cici-radius-sm);
+  background: var(--cici-bg);
+  cursor: pointer;
+  transition: border-color 120ms, background 120ms;
+}
+
+.engine-choice:hover { border-color: var(--cici-border-strong); }
+
+.engine-choice.picked {
+  border-color: var(--cici-accent);
+  background: color-mix(in srgb, var(--cici-accent) 8%, var(--cici-bg));
+}
+
+/* 自绘单选圆点 */
+.engine-choice input[type="radio"] {
+  appearance: none;
+  width: 15px;
+  height: 15px;
+  margin: 3px 0 0;
+  border: 1.5px solid var(--cici-border-strong);
+  border-radius: 50%;
+  position: relative;
+  flex: 0 0 auto;
+  cursor: pointer;
+}
+
+.engine-choice input[type="radio"]:checked {
+  border-color: var(--cici-accent);
+}
+
+.engine-choice input[type="radio"]:checked::after {
+  content: "";
+  position: absolute;
+  inset: 2.5px;
+  border-radius: 50%;
+  background: var(--cici-accent);
+}
+
+.engine-text { display: flex; flex-direction: column; gap: 1px; }
+
+.engine-name { font-size: var(--cici-fs-sm); font-weight: 550; }
+
+.engine-desc {
+  font-size: var(--cici-fs-xs);
+  color: var(--cici-text-faint);
+  line-height: 1.45;
+}
+
+/* 自绘复选框 */
+.set-row input[type="checkbox"] {
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  border: 1.5px solid var(--cici-border-strong);
+  border-radius: 4px;
+  position: relative;
+  cursor: pointer;
+  transition: border-color 120ms, background 120ms;
+}
+
+.set-row input[type="checkbox"]:checked {
+  background: var(--cici-accent);
+  border-color: var(--cici-accent);
+}
+
+.set-row input[type="checkbox"]:checked::after {
+  content: "";
+  position: absolute;
+  left: 4px;
+  top: 1px;
+  width: 5px;
+  height: 9px;
+  border: solid var(--cici-bg);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+
+.set-hint {
+  margin: 0;
+  font-size: var(--cici-fs-xs);
+  color: var(--cici-text-faint);
+  line-height: 1.5;
+}
+
+/* 底部 */
+.settings-foot {
+  display: flex;
+  gap: var(--cici-gap-2);
+  padding: var(--cici-gap-3) var(--cici-gap-4);
+  border-top: 1px solid var(--cici-border);
+  background: var(--cici-surface);
+  border-radius: 0 0 16px 16px;
+}
+
+.settings-foot button {
+  min-width: 76px;
+  height: 32px;
+}
+
+.settings-foot button.primary {
+  background: var(--cici-accent);
+  border-color: var(--cici-accent);
+  color: var(--cici-bg);
+  font-weight: 550;
+}
+
+/* 打开后 dlg.focus() 会画默认焦点环，去掉 */
+dialog.settings:focus { outline: none; }
+
+/* 复选框行：标签占满剩余宽度、不换行 */
+.set-row.set-check .set-label {
+  flex: 1 1 auto;
+  color: var(--cici-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.set-row.set-check { gap: var(--cici-gap-2); }
+
+/* API key 输入：密码框 + 显示切换 */
+.key-wrap {
+  flex: 1;
+  display: flex;
+  gap: var(--cici-gap-1);
+  min-width: 0;
+}
+
+.key-wrap input {
+  flex: 1;
+  min-width: 0;
+  height: 30px;
+  padding: 0 var(--cici-gap-3);
+  background: var(--cici-bg);
+  border: 1px solid var(--cici-border);
+  border-radius: var(--cici-radius-sm);
+  font-family: var(--cici-mono);
+  font-size: var(--cici-fs-xs);
+}
+
+.key-wrap input:focus {
+  outline: none;
+  border-color: var(--cici-accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--cici-accent) 18%, transparent);
+}
+
+.key-eye {
+  flex: 0 0 auto;
+  height: 30px;
+  padding: 0 var(--cici-gap-2);
+  font-size: var(--cici-fs-xs);
+  color: var(--cici-text-dim);
+}
+
+/* 设置里的「高级」折叠区 */
+.set-adv {
+  border-top: 1px dashed var(--cici-border);
+  padding-top: var(--cici-gap-2);
+  margin-top: var(--cici-gap-1);
+}
+
+.set-adv summary {
+  font-size: var(--cici-fs-xs);
+  color: var(--cici-text-faint);
+  cursor: pointer;
+  user-select: none;
+  list-style: none;
+}
+
+.set-adv summary::-webkit-details-marker { display: none; }
+.set-adv summary::before { content: "▸ "; }
+.set-adv[open] summary::before { content: "▾ "; }
+.set-adv summary:hover { color: var(--cici-text); }
+.set-adv[open] { display: flex; flex-direction: column; gap: var(--cici-gap-2); }
+
+.set-browse {
+  flex: 0 0 auto;
+  height: 28px;
+  padding: 0 var(--cici-gap-3);
+  border-radius: var(--cici-radius-pill);
+  background: var(--cici-surface);
+  font-size: var(--cici-fs-xs);
+  color: var(--cici-text-dim);
+}
+.set-browse:hover { background: var(--cici-surface-hover); color: var(--cici-text); }

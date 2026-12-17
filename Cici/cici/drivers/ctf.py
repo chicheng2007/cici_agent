@@ -1,0 +1,245 @@
+"""CTF driver：把「判据 / prompt / writeup」从 runner 里抽出来。
+
+内核不知道 flag，driver 负责：
+1. 判据：默认精确匹配（`--expect`），正则只作探索模式的兜底
+2. system prompt：告诉模型工作区在哪、一次做一件事
+3. writeup：把 JSONL 变成人可读的解题记录
+"""
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+from typing import Callable
+
+from cici.core import Result
+from cici.core.record import read_events
+
+#: 兜底用的宽松判据。**不要**当默认——workspace 里任何文件都可能含这种串
+#: （题目 README 的示例、干扰 flag），工具一读就假阳性。
+FLAG_RE = re.compile(r"flag\{[0-9A-Za-z_!?@#$%^&*+\-]{4,}\}")
+
+
+def _extract(tail: list[dict], expect: str | None) -> str | None:
+    """唯一的「从历史里找 flag」逻辑。判据和 writeup 共用它，避免两套正则跑偏。
+
+    有 expect 就精确匹配；没有才用严格正则兜底（占位符写法不匹配）。
+    """
+    for m in reversed(tail):
+        c = m.get("content")
+        if not isinstance(c, str):
+            continue
+        if expect:
+            if expect in c:
+                return expect
+        else:
+            hit = FLAG_RE.search(c)
+            if hit:
+                return hit.group(0)
+    return None
+
+
+def make_check(expect: str | None = None, expect_sha256: str | None = None):
+    """返回 success 判据。
+
+    `expect` 给了就做**精确子串匹配**——这是默认、也是唯一可靠的做法：
+    判据看到的是 run_tail，**包含所有工具读入的文件内容**，
+    题面/附件里出现的任何 flag 格式串都会命中宽松匹配。
+
+    `expect_sha256` 是另一条路：题目文件里只存哈希（模型 cat 配置也拿不到明文），
+    判据把提取出的 flag 算 sha256 再比。两者可同时给（任一命中即可）。
+    """
+    import hashlib
+
+    def check(tail: list[dict]) -> bool:
+        if expect_sha256:
+            text = " ".join(str(m.get("content") or "") for m in tail)
+            for m in FLAG_RE.finditer(text):
+                if hashlib.sha256(m.group(0).encode()).hexdigest() == expect_sha256:
+                    return True
+            return expect is not None and _extract(tail, expect) is not None
+        return _extract(tail, expect) is not None
+
+    return check
+
+
+SYSTEM_PROMPT = """你是 Cici，一个在本地工作区解题的 agent。
+
+工作区：{workspace}
+你的每条命令都已经在工作区里执行（cwd 就是它），**不要 cd 到别处**，也不要去猜 /workspace 之类的路径。
+工具里的相对路径都相对工作区。
+
+可用工具：
+{tools}
+
+工作方式：
+1. 一次只做一件事：先看，再动手。
+2. 命令输出被截断时，提示里会给出 artifacts 下的完整路径，需要细节再去读。
+3. 失败信息会原样返回给你，根据它修正，不要重复同样的命令。
+4. 拿到真 flag 后直接回答，它以 flag 开头、后面跟着一对大括号。
+"""
+
+
+def _tool_lines(specs: list[dict] | None) -> str:
+    """从工具定义生成清单——别写死，否则挂了新工具模型看不见。"""
+    if not specs:
+        return "- exec / read_file / write_file / list_dir（外加按需挂载的工具）"
+    lines: list[str] = []
+    for spec in specs:
+        fn = spec.get("function") or {}
+        name = str(fn.get("name") or "").strip()
+        if not name:
+            continue
+        desc = str(fn.get("description") or "").strip()
+        # 只取第一句，控制在 ~70 字，太长会把 prompt 撑爆
+        head = desc.split("。")[0][:70] if desc else ""
+        lines.append(f"- {name}：{head}" if head else f"- {name}")
+    return chr(10).join(lines)
+
+
+def system_prompt(workspace: Path, hint: str | None = None,
+                  hint_scopes: list[str] | None = None,
+                  has_skills: bool = False,
+                  mcp_tools: list[str] | None = None,
+                  tools: list[dict] | None = None) -> str:
+    text = SYSTEM_PROMPT.format(workspace=workspace, tools=_tool_lines(tools))
+    if hint:
+        text += "\n" + hint.strip() + "\n"
+    if hint_scopes:
+        text += (
+            "\n如果卡在某个具体步骤，可以调用 get_hint(scope) 查提示。"
+            f"可用的 scope：{', '.join(hint_scopes)}。"
+            "提示是分步线索、不是答案，用了会被记录。\n"
+        )
+    if has_skills:
+        text += (
+            "\n有一些现成的解题套路（技能）。开工前先 list_skills 看一眼，"
+            "有 when 描述匹配当前任务的，就用 use_skill(name) 取它的步骤照做。"
+            "不匹配就别取——技能里写着具体工具名和顺序，乱用反而绕远。\n"
+        )
+    if mcp_tools:
+        shown = ", ".join(mcp_tools[:8])
+        more = f" 等 {len(mcp_tools)} 个" if len(mcp_tools) > 8 else ""
+        text += (
+            f"\n另外接了一些外部工具（名字以 mcp__ 开头）：{shown}{more}。"
+            "它们背后是专门的服务，能直接用就直接用，比自己拼 shell 命令可靠。\n"
+        )
+    return text
+
+
+def _clip(text: str, n: int = 200) -> str:
+    text = (text or "").strip()
+    return text if len(text) <= n else text[:n] + "…"
+
+
+def find_flag(result: Result, expect: str | None = None) -> str | None:
+    """从最终答复或历史里捞 flag 原文。与 make_check 共用 _extract，保证判定与展示一致。"""
+    found = _extract(result.messages, expect)
+    if found:
+        return found
+    if result.answer:
+        if expect and expect in result.answer:
+            return expect
+        hit = FLAG_RE.search(result.answer)
+        if hit:
+            return hit.group(0)
+        return result.answer.strip()
+    return result.last_text
+
+
+def make_escape(hint_text: str, *, after_steps: int = 14, stuck_after: int = 3,
+                cost_ratio: float = 0.6) -> Callable[[dict], str | None]:
+    """脱困钩子：命中三条信号之一就注入一次提示（只注入一次）。
+
+    - 连续 3 步命令相似（模型在换着写法试同一件事）
+    - 步数超过阈值
+    - 花掉 60% 预算还没起色
+    """
+    injected = False
+
+    def hook(state: dict) -> str | None:
+        nonlocal injected
+        if injected:
+            return None
+        hit = (
+            state.get("stuck", 0) >= stuck_after
+            or state.get("step", 0) >= after_steps
+            or (state.get("budget_cost") and state.get("cost", 0) > state["budget_cost"] * cost_ratio
+                and state.get("step", 0) > 8)
+        )
+        if not hit:
+            return None
+        injected = True
+        return f"【提示】{hint_text}"
+
+    return hook
+
+
+def write_writeup(
+    run_dir: Path,
+    result: Result,
+    *,
+    challenge: str,
+    model: str,
+    expect: str | None = None,
+) -> Path:
+    """把 transcript.jsonl 变成一份可读的解题记录。"""
+    rows = read_events(run_dir / "transcript.jsonl")
+    calls: list[dict] = []
+    for row in rows:
+        if row.get("kind") != "message":
+            continue
+        d = row.get("data") or {}
+        if d.get("role") == "assistant":
+            for c in d.get("tool_calls") or []:
+                calls.append({
+                    "step": row.get("step"),
+                    "tool": (c.get("function") or {}).get("name"),
+                    "args": (c.get("function") or {}).get("arguments"),
+                    "out": None,
+                })
+        elif d.get("role") == "tool" and calls:
+            calls[-1]["out"] = d.get("content")
+
+    lines = [
+        f"# {challenge}",
+        "",
+        "| 项 | 值 |",
+        "|---|---|",
+        f"| 模型 | `{model}` |",
+        f"| 结果 | `{result.reason}` |",
+        f"| 步数 | {result.steps} |",
+        f"| 用时 | {result.metrics.get('elapsed_s', '?')} s |",
+        f"| 成本（折算） | {result.cost:.4f} 元 |",
+        f"| 缓存命中率 | {result.cache_hit_rate} |",
+        f"| 思考 token | {result.reasoning_tokens} |",
+        "",
+        "## flag",
+        "",
+        "```",
+        find_flag(result, expect) or "(未在输出中找到)",
+        "```",
+        "",
+        "## 过程",
+        "",
+    ]
+    for c in calls:
+        lines.append(f"### 第 {c['step']} 步 · `{c['tool']}`")
+        lines.append("")
+        lines.append("```text")
+        lines.append(_clip(str(c.get("args") or ""), 400))
+        lines.append("```")
+        if c.get("out"):
+            lines.append("")
+            lines.append("```text")
+            lines.append(_clip(str(c["out"]), 600))
+            lines.append("```")
+        lines.append("")
+
+    if result.metrics:
+        lines += ["## 指标", "", "```json",
+                  json.dumps(result.metrics, ensure_ascii=False, indent=2), "```", ""]
+
+    p = run_dir / "writeup.md"
+    p.write_text("\n".join(lines), encoding="utf-8")
+    return p

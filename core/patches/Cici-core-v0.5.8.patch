@@ -1,0 +1,434 @@
+diff -ruN '--exclude=__pycache__' Cici-core-v0.5.7/CHANGELOG.md Cici-core-v0.5.8/CHANGELOG.md
+--- Cici-core-v0.5.7/CHANGELOG.md	2026-12-09 20:16:10.502238400 +0800
++++ Cici-core-v0.5.8/CHANGELOG.md	2026-12-09 20:15:57.000000000 +0800
+@@ -2,6 +2,43 @@
+ 
+ 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本约定见 `VERSIONING.md`。
+ 
++## [0.5.8] - 2026-12-09
++
++把前四轮报告里挂着的「已知问题」清掉（`Cici内核v0.5.7审核.md`）。189 个测试（内核 139、工具 50）。
++
++### 修复（P2）
++
++- **M1 `Recorder` 无文件锁时 `seq` 撞号**：两个实例续写同一 JSONL，各自从文件里扫到同一个水位，
++  于是写出两条 `seq=1`——`_rebuild` 的 `seq > ckpt_seq` 过滤会因此丢消息。
++  现在每次写前比对文件大小：被别的实例追加过，就从文件尾部重取权威 `seq`（只看尾部 1 MB，
++  超大行被窗口切开时全量兜底）。代价是每次写多一次 `stat`。
++- **M2 `resume` 后判据看不见上一段 run 的 flag**：`run_tail` 的语义是「本次 run 新增」，
++  中断续跑后「上一次已经拿到的证据」不进判据（`reason=answer`）。
++  新增 `Task.judge_history`（默认 `False`，行为与 0.5.7 一致）：开启后 `run_tail` 以整段历史为种子。
++  注意开启后判据会看到 `system` / 首条 `user`，system prompt 里不能写 `flag` 字样。
++- **M3 缺 usage 的成本估算只用历史均值**：上下文单调变长，均值永远追不上，`meter_blind_ratio`
++  的止损因此偏晚。改为与**上一步实际成本**取大（上一步是更好的下界）。
++- **M4 设了 cost 预算但价格为 0 时静默失效**：`charge()` 恒 0、`meter_blind_ratio` 永不触发，
++  用户以为 `--budget 2` 在管事。run 开头发一条 `budget` 事件（`step=0` + `note`）明说。
++
++### 修复（nit）
++
++- **M5 `_iter_lines` 手写跳过**改为 `itertools.islice`（仍要顺序扫过前 N 行——文件迭代器没有
++  按行号 seek 的接口，但 C 层跳过比 Python 循环快）。
++
++### 文档
++
++- `KERNEL.md`：版本 0.4.3 → 0.5.8，补 24 条修复摘要、两个视图的对象解绑、`judge_history`、
++  `llm_truncated` 事件、`Recorder` 并发与 `run_id` 过滤。
++- `TOOLS.md`：版本 0.5.0 → 0.5.8，测试数 21 → 50。
++
++### 测试
++
++内核 131 → 139（`tests/core/test_round5.py` 8 条）：两个 writer 交替写 seq 连续、
++外部追加后重新对齐、`judge_history` 开关两种行为、首次 run 默认视图不变、
++缺 usage 估算取下界、零价格告警（有价格时不告警）。
++
++
+ ## [0.5.7] - 2026-12-09
+ 
+ 内核 v0.5.6 HTTP 层 / 集成 fuzz（`Cici内核v0.5.6审核.md`）。HTTP fuzz 200 次 0 逃逸、
+diff -ruN '--exclude=__pycache__' Cici-core-v0.5.7/cici/core/kernel.py Cici-core-v0.5.8/cici/core/kernel.py
+--- Cici-core-v0.5.7/cici/core/kernel.py	2026-12-09 20:16:10.316436400 +0800
++++ Cici-core-v0.5.8/cici/core/kernel.py	2026-12-09 20:15:57.000000000 +0800
+@@ -82,6 +82,9 @@
+     success: Callable[[list[dict]], bool] | None = None
+     budget: Budget = field(default_factory=Budget)
+     resume_from: Path | None = None
++    # 续跑时判据要不要连旧历史一起看。默认关（行为与 0.5.7 一致）；
++    # 打开后 success 会看到 system / 首条 user，因此 system prompt 里不能写 flag 字样。
++    judge_history: bool = False
+ 
+ 
+ @dataclass
+@@ -356,6 +359,7 @@
+         self._recent: deque[str] = deque(maxlen=max(1, stagnation_window or 0))
+         self._meter_blind = 0
+         self._pending_usage: list[tuple[str, dict]] = []
++        self._last_step_cost = 0.0
+ 
+     # ---------- 外部控制
+     def request_stop(self) -> None:
+@@ -395,19 +399,28 @@
+         budget = task.budget
+         # 上一次 run 的软停标志由 _finish 清除；这里只清「打转」观测窗口
+         self._recent.clear()
++        self._last_step_cost = 0.0
++        # 没设价格时「钱」维度根本没法量，但用户以为 --budget 2 在管事。警告一次。
++        if budget.cost and not (budget.price_in or budget.price_out):
++            self._emit("budget", 0, limit="cost", note="price_in/price_out 均为 0：cost 预算不会生效")
++            self._record("budget", 0, {"limit": "cost",
++                                       "note": "price_in/price_out are zero; cost budget is inert"})
+         try:
+             msgs = self._initial_messages(task)
+         except FormatError as e:
+             self._emit("fatal", 0, error=str(e))
+             return Result(reason="fatal", answer=None, messages=[], error=str(e))
+ 
+-        run_tail: list[dict] = []      # 判据视图：本次 run 新增，压缩无权动
+         healed = heal_orphan_tool_calls(msgs)
+         for m in healed:
+             self._record("message", 0, m)
+-            # 深拷贝：run_tail 必须与 msgs 解绑。策略原地改 msgs 里的 dict 时，
+-            # msgs 会被快照回滚，run_tail 若共享同一对象就跟着被改 → 判据视图被污染。
+-            run_tail.append(copy.deepcopy(m))
++        # 判据视图：默认只装本次 run 新增的消息（压缩无权动）。
++        # judge_history=True 时以整段历史为种子（续跑场景：上一次已经拿到的 flag 不在
++        # 「本次新增」里，默认语义下判据看不见它）。仍是深拷贝，与 msgs 解绑。
++        if task.judge_history:
++            run_tail = [copy.deepcopy(m) for m in msgs]
++        else:
++            run_tail = [copy.deepcopy(m) for m in healed]
+         if healed:
+             self._emit("healed", 0, count=len(healed))
+             self._record("healed", 0, {"count": len(healed)})
+@@ -501,7 +514,9 @@
+                     self._record("metering_gap", step, {"anomalies": usage["anomalies"]})
+                 for k in usage_total:
+                     usage_total[k] += usage.get(k, 0) or 0
+-                cost += budget.charge(usage)
++                charged = budget.charge(usage)
++                cost += charged
++                self._last_step_cost = charged
+ 
+             # salt 里带递增号：一旦 provider 不给 id，纯 call_0 会在同一对话里到处重名
+             # （tool_call_id 必须唯一，否则配对与 resume 都是碰运气）。
+@@ -778,9 +793,13 @@
+ 
+     def _estimate_step_cost(self, budget: Budget, cost_so_far: float, step: int,
+                             msgs: list[dict] | None = None) -> float:
+-        """缺 usage 时的保守估算：历史均值 → 预算均分 → 字符数粗估。"""
++        """缺 usage 时的保守估算：历史均值 / 上一步成本取大 → 预算均分 → 字符数粗估。
++
++        只用均值会系统性低估：上下文单调变长，真实成本在涨，均值永远追不上。
++        上一步的实际成本是更好的下界。
++        """
+         if step > 1 and cost_so_far > 0:
+-            return cost_so_far / (step - 1)
++            return max(cost_so_far / (step - 1), self._last_step_cost)
+         if budget.cost and budget.steps:
+             return budget.cost / max(budget.steps, 1)
+         if msgs and (budget.price_in or budget.price_out):
+diff -ruN '--exclude=__pycache__' Cici-core-v0.5.7/cici/core/record.py Cici-core-v0.5.8/cici/core/record.py
+--- Cici-core-v0.5.7/cici/core/record.py	2026-12-09 20:16:10.316436400 +0800
++++ Cici-core-v0.5.8/cici/core/record.py	2026-12-09 20:15:57.000000000 +0800
+@@ -57,9 +57,51 @@
+             (int(x.get("epoch") or 0) for x in existing), default=int(meta.get("epoch") or 0))
+         self.seq = max((int(r.get("seq") or 0) for r in existing), default=0) + 1
+         self._fh = self.path.open("a", encoding="utf-8")
++        self._size = self.path.stat().st_size
+ 
+     # ---------- 写
++    def _last_seq(self) -> int:
++        """取文件里最后一条能解析的行的 seq（只看尾部，不整读）。"""
++        try:
++            with self.path.open("rb") as fh:
++                fh.seek(0, 2)
++                size = fh.tell()
++                if size == 0:
++                    return 0
++                fh.seek(max(0, size - 1_048_576))
++                tail = fh.read()
++        except OSError:
++            return 0
++        for raw in reversed(tail.split(b"\n")):
++            raw = raw.strip()
++            if not raw:
++                continue
++            try:
++                row = json.loads(raw.decode("utf-8", "replace"))
++            except Exception:
++                continue
++            if isinstance(row, dict) and isinstance(row.get("seq"), int):
++                return row["seq"]
++        # 尾部 1MB 里没有完整行（超大行被窗口切开）→ 全量兑底
++        return max((int(r.get("seq") or 0) for r in read_events(self.path)), default=0)
++
++    def _sync_from_file(self) -> None:
++        """文件被另一个 Recorder 写过了 → 重新对齐 seq 水位。
++
++        不加文件锁也能保证 seq 不撞：每次写前比一下文件大小，
++        变了就从尾部取权威水位。代价是每次写多一次 stat（微秒级）。
++        """
++        try:
++            size = self.path.stat().st_size
++        except OSError:
++            return
++        if size == self._size:
++            return
++        self.seq = max(self.seq, self._last_seq() + 1)
++        self._size = size
++
+     def append(self, kind: str, step: int, data: Any) -> None:
++        self._sync_from_file()
+         row = {
+             "v": self.fmt,
+             "run_id": self.run_id,
+@@ -74,8 +116,10 @@
+         self.seq += 1
+         # default=str：策略/工具往消息里塞了 datetime / Path 这类对象时，
+         # 不能把整个 run 带走（不变量 4：任何时刻 messages 可序列化）。
+-        self._fh.write(json.dumps(row, ensure_ascii=False, default=str) + "\n")
++        line = json.dumps(row, ensure_ascii=False, default=str) + "\n"
++        self._fh.write(line)
+         self._fh.flush()
++        self._size += len(line.encode("utf-8"))
+ 
+     def checkpoint(self, msgs: list[dict], step: int) -> int:
+         """压缩后写完整历史快照，并开新 epoch。返回新 epoch。"""
+diff -ruN '--exclude=__pycache__' Cici-core-v0.5.7/cici/__init__.py Cici-core-v0.5.8/cici/__init__.py
+--- Cici-core-v0.5.7/cici/__init__.py	2026-12-09 20:16:10.347945500 +0800
++++ Cici-core-v0.5.8/cici/__init__.py	2026-12-09 20:15:57.000000000 +0800
+@@ -42,4 +42,4 @@
+     "tool_calls_of", "extract_usage", "USAGE_FIELD_HINTS",
+     "heal_orphan_tool_calls", "verify_pairing", "units_of", "check_rewrite",
+ ]
+-__version__ = "0.5.7"
++__version__ = "0.5.8"
+diff -ruN '--exclude=__pycache__' Cici-core-v0.5.7/cici/tools/files.py Cici-core-v0.5.8/cici/tools/files.py
+--- Cici-core-v0.5.7/cici/tools/files.py	2026-12-09 20:16:10.363631100 +0800
++++ Cici-core-v0.5.8/cici/tools/files.py	2026-12-09 20:15:57.000000000 +0800
+@@ -7,6 +7,7 @@
+ from __future__ import annotations
+ 
+ import fnmatch
++import itertools
+ from pathlib import Path
+ from typing import Callable
+ 
+@@ -61,16 +62,13 @@
+ 
+ 
+ def _iter_lines(p: Path, start: int, limit: int) -> list[str]:
+-    """只读需要的行，不把整文件塞进内存。"""
+-    out: list[str] = []
++    """只读需要的行，不把整文件塞进内存。
++
++    跳过的行仍需扫一遍（文件迭代器没有 seek 到行号的接口），
++    但 islice 在 C 层跑，比手写 enumerate + continue 快。
++    """
+     with p.open("r", encoding="utf-8", errors="replace") as fh:
+-        for i, line in enumerate(fh):
+-            if i < start:
+-                continue
+-            if len(out) >= limit:
+-                break
+-            out.append(line.rstrip("\n"))
+-    return out
++        return [line.rstrip("\n") for line in itertools.islice(fh, start, start + limit)]
+ 
+ 
+ def read_file(
+diff -ruN '--exclude=__pycache__' Cici-core-v0.5.7/KERNEL.md Cici-core-v0.5.8/KERNEL.md
+--- Cici-core-v0.5.7/KERNEL.md	2026-12-09 20:16:10.300534500 +0800
++++ Cici-core-v0.5.8/KERNEL.md	2026-12-09 20:15:57.000000000 +0800
+@@ -1,8 +1,15 @@
+ # Cici 内核文档
+ 
+-> 版本：0.4.3（2026-12-08）
++> 版本：0.5.8（2026-12-09）
+ > 对应代码：`cici/core/kernel.py`、`cici/core/llm.py`、`cici/core/events.py`、`cici/core/record.py`
+-> 测试：`tests/`（4 个文件，89 用例，`python3 -m unittest discover -s tests`）
++> 测试：`tests/`（139 内核用例 + 50 工具用例，`python3 -m unittest discover -s tests`）
++> fuzz：`scripts/fuzz_cici.py`、`fuzz_cici_deep.py`、`fuzz_http.py`、`fuzz_integration.py`、`fuzz_tools.py`
++
++**0.5.8 相对 0.4.3**：四轮审核 + fuzz（`Cici内核v0.5.3/0.5.4/0.5.5/0.5.6审核.md`）的 24 条修复。
++重点：判据视图与模型视图**对象解绑**（压缩器原地改也污染不到判据）、HTTP 层异常一律转 `LLMError`、
++`exec` 杀进程组、压缩护栏拦「重排/复制旧单元」、`Recorder` 无锁也不撞 `seq`、
++日志坏字节/拼接行不再毁历史、`finish_reason=length` 留痕（`llm_truncated`）、
++续跑判据可选用整段历史（`Task.judge_history`）。
+ 
+ **0.4.3 相对 0.4.2**：代码审核（`Cici内核v0.4.2代码审核.md`）的 F1–F4。三条都是上一轮 fix 只覆盖主路径：
+ 合成 id 跨进程撞名、`<tool_call>` / `Action:` 两条语法把 envelope 当参数、同一段多孤儿顺序颠倒。
+@@ -45,6 +52,13 @@
+ run_tail  判据视图：本次 run 每条新消息都 append，压缩无权动它
+ ```
+ 
++两个视图在**对象层面**也必须解绑：`run_tail` 存深拷贝。否则 `before_call` 原地改
++`msgs` 里的 dict 时，`msgs` 会被快照回滚、`run_tail` 却留着改动 —— 判据被污染且无法回滚。
++
++`Task.judge_history=True` 时 `run_tail` 以整段历史为种子（续跑场景：上一段 run 已经拿到的
++flag 不在「本次新增」里）。默认关，行为与 0.4.x 一致；开启后判据会看到 `system`/首条 `user`，
++所以 system prompt 里不能写 `flag` 字样。
++
+ 不分离的后果：一次 `prune` 让 `msgs` 左移，`msgs[since:]` 位置索引错位，
+ **早期已经拿到的 flag 会被压缩吃掉**，判据再也看不见 —— 等于把赢的题错报成没赢。
+ 
+@@ -161,12 +175,13 @@
+ | `tool_start` | `name`, `arguments` | 工具执行前 |
+ | `tool_end` | `name`, `chars`, `error`, `repeat_count` | 工具执行后（`repeat_count>0` = 原地打转；`stagnation_window<=1` 时恒 0，即关闭） |
+ | `retry` | `attempt`, `delay`, `error` | 模型调用失败将重试 |
+-| `budget` | `limit`(`seconds`/`tokens`/`cost`), `used` | 预算超限 |
++| `budget` | `limit`(`seconds`/`tokens`/`cost`), `used` / `note` | 预算超限；`step=0` 且带 `note` = 配置警告（如价格为 0 时 cost 预算不生效） |
+ | `metering_gap` | `streak`, `estimated_cost` 或 `reason` | 缺 usage / 字段错配 |
+ | `success_error` | `error` | 判据抛异常 |
+ | `healed` | `count` | 补齐孤儿 tool_call |
+ | `compacted` | `ok`, `how`, `before`, `after`, `epoch`, `error` | 压缩处理结果 |
+ | `external_usage` | `source`, `cost`, `cache_hit_tokens`, `reasoning_tokens` | 策略回报的内部用量 |
++| `llm_truncated` | `model` | 模型输出被 provider 截断（`finish_reason=length`）；只留证据，不自动重试 |
+ | `resume_mismatch` | `problems`, `strict` | 续跑校验不一致 |
+ | `done` | `reason`, `answer`, `cost` | 结束 |
+ | `fatal` | `error` | 不可恢复 |
+@@ -387,7 +402,10 @@
+ | `step` | 本次 run 的循环局部计数 |
+ 
+ `kind`：`message`、`checkpoint`、`retry`、`fatal`、`metering_gap`、`success_error`、
+-`healed`、`compacted`、`external_usage`、`resume_mismatch`、`done`。
++`healed`、`compacted`、`external_usage`、`resume_mismatch`、`done`、`llm_truncated`。
++
++并发：`Recorder` 不加文件锁，但每次写前比对文件大小，被别的实例追加过就从尾部重取 `seq` 水位，
++两个实例交替写同一文件也不会撞号。重建按**权威 `run_id`** 过滤，拼接进来的其它 run 的行会被忽略。
+ 
+ `checkpoint.data.msgs` 是完整历史快照；`message` 行是增量。
+ 
+diff -ruN '--exclude=__pycache__' Cici-core-v0.5.7/tests/core/test_round5.py Cici-core-v0.5.8/tests/core/test_round5.py
+--- Cici-core-v0.5.7/tests/core/test_round5.py	1970-01-01 08:00:00.000000000 +0800
++++ Cici-core-v0.5.8/tests/core/test_round5.py	2026-12-09 20:15:57.000000000 +0800
+@@ -0,0 +1,119 @@
++"""v0.5.8：把前四轮报告里挂着的「已知问题」逐条修掉。
++
++- `Recorder` 两个实例续写同一文件（无文件锁）→ seq 不再撞
++- `resume` 后判据看不见上一段 run 的 flag → `Task.judge_history` 显式开启
++- 缺 usage 的成本估算只用历史均值 → 与上一步实际成本取大
++- 设了 cost 预算但没设价格 → 内核要明说「这预算不生效」
++"""
++import json
++import tempfile
++import unittest
++from pathlib import Path
++
++from cici import Budget, Kernel, MockLLM, Recorder, Task, answer, call, load_state
++from cici.core.record import Recorder as R
++
++
++def make(script, **kw):
++    events = []
++
++    def dispatch(name, args):
++        return args.get("text", "") if name == "echo" else f"ok:{name}"
++
++    k = Kernel(llm=MockLLM(script), dispatch=dispatch, on_event=events.append,
++               tools=[{"type": "function", "function": {"name": "echo", "parameters": {}}}],
++               retry_base=0, **kw)
++    return k, events
++
++
++class TestRecorderConcurrency(unittest.TestCase):
++    def test_two_writers_same_run_keep_seq_unique(self):
++        """A：两个 Recorder 交替写同一文件，seq 必须唯一且连续。"""
++        with tempfile.TemporaryDirectory() as d:
++            path = Path(d) / "r.jsonl"
++            a = R(path, model="m", run_id="R")
++            b = R(path, model="m", run_id="R")
++            for i in range(10):
++                (a if i % 2 else b).append("message", i,
++                                           {"role": "assistant", "content": f"m{i}"})
++            a.close()
++            b.close()
++            rows = [json.loads(l) for l in path.read_text(encoding="utf-8").splitlines() if l.strip()]
++            seqs = [r["seq"] for r in rows]
++            self.assertEqual(seqs, list(range(1, 11)))
++            self.assertEqual(len(load_state(path)["messages"]), 10)
++
++    def test_external_append_is_resynced(self):
++        """A2：文件被外部追加过（size 变化），下一次写要接在后面。"""
++        with tempfile.TemporaryDirectory() as d:
++            path = Path(d) / "r.jsonl"
++            a = R(path, model="m", run_id="R")
++            a.append("message", 0, {"role": "user", "content": "一"})
++            with path.open("a", encoding="utf-8") as fh:      # 模拟另一个进程
++                fh.write(json.dumps({"v": 1, "run_id": "R", "model": "m", "epoch": 0,
++                                     "seq": 2, "step": 0, "t": 0, "kind": "message",
++                                     "data": {"role": "user", "content": "二"}}) + "\n")
++            a.append("message", 0, {"role": "user", "content": "三"})
++            a.close()
++            seqs = [json.loads(l)["seq"] for l in path.read_text(encoding="utf-8").splitlines() if l.strip()]
++            self.assertEqual(seqs, [1, 2, 3])
++
++
++class TestJudgeHistory(unittest.TestCase):
++    def _run_then_resume(self, judge_history):
++        with tempfile.TemporaryDirectory() as d:
++            path = Path(d) / "r.jsonl"
++            with Recorder(path) as rec:
++                k1 = Kernel(MockLLM([call("look", {}), answer("先到这")]),
++                            lambda n, a: "flag{from_run_1}", recorder=rec, retry_base=0)
++                k1.run(Task(instruction="找 flag", budget=Budget(steps=1)))
++            k2, _ = make([answer("已经拿到了")])
++            r = k2.resume(path, task=Task(instruction="找 flag", budget=Budget(steps=3),
++                                          success=lambda tail: any(
++                                              "flag{" in str(m.get("content")) for m in tail),
++                                          judge_history=judge_history))
++            k2.close()
++            return r
++
++    def test_default_does_not_see_old_history(self):
++        """B：默认语义不变——续跑只看本次新增。"""
++        self.assertEqual(self._run_then_resume(False).reason, "answer")
++
++    def test_enabled_sees_old_history(self):
++        """B2：显式开启后，上一段 run 里的 flag 能进判据。"""
++        self.assertEqual(self._run_then_resume(True).reason, "success")
++
++    def test_first_run_with_flag_off_is_unchanged(self):
++        k, _ = make([answer("done")])
++        seen = []
++        r = k.run(Task(instruction="x", budget=Budget(steps=2),
++                       success=lambda tail: (seen.append(list(tail)), False)[1]))
++        self.assertEqual(r.reason, "answer")
++        # 首次 run 默认只装本次新增：没有 system / 题面
++        self.assertEqual([m.get("role") for m in seen[0]], ["assistant"])
++
++
++class TestCostEstimate(unittest.TestCase):
++    def test_uses_last_step_as_floor(self):
++        """C：缺 usage 的估算不能低于上一步的实际成本。"""
++        k, _ = make([answer("x")])
++        k._last_step_cost = 0.8
++        est = k._estimate_step_cost(Budget(), cost_so_far=1.0, step=3)
++        self.assertEqual(est, 0.8)             # 均值 0.5，上一步 0.8 → 取 0.8
++
++    def test_zero_price_cost_budget_warns(self):
++        """D：设了 cost 预算但价格为 0 → 明说「不生效」，而不是静默当没超。"""
++        k, events = make([answer("x")])
++        k.run(Task(instruction="x", budget=Budget(steps=2, cost=1.0)))
++        warns = [e for e in events if e.kind == "budget" and e.step == 0]
++        self.assertTrue(warns)
++        self.assertIn("不会生效", str(warns[0].data.get("note")))
++
++    def test_price_set_no_warning(self):
++        k, events = make([answer("x")])
++        k.run(Task(instruction="x", budget=Budget(steps=2, cost=1.0, price_in=1.0, price_out=4.0)))
++        self.assertFalse([e for e in events if e.kind == "budget" and e.step == 0])
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff -ruN '--exclude=__pycache__' Cici-core-v0.5.7/TOOLS.md Cici-core-v0.5.8/TOOLS.md
+--- Cici-core-v0.5.7/TOOLS.md	2026-12-09 20:16:10.300534500 +0800
++++ Cici-core-v0.5.8/TOOLS.md	2026-12-09 20:15:57.000000000 +0800
+@@ -1,6 +1,6 @@
+ # Cici 工具层设计
+ 
+-> 版本：0.5.0（2026-12-08），**已实现**（`cici/tools/`，21 条独立测试）
++> 版本：0.5.8（2026-12-09），**已实现**（`cici/tools/`，50 条独立测试）
+ > 关联：`KERNEL.md`（内核契约）、`PLAN.md`（产品方案）
+ > 目标：四个工具足够 CTF，输出格式保证国模能读懂且不会撑爆上下文。
+ 
