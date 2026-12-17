@@ -1,35 +1,83 @@
 # Cici
 
-本地运行的 Agent（Python）。**全部项目文件在 [`ccagent/`](ccagent/README.md) 子目录下**，仓库根只保留 `.git`、`.gitignore` 和本入口。
+> 本目录即仓库根（2026-12-17 起 `.git` 也在此），下文所有路径以本目录为基准。
 
-| 是什么 | 在哪 | 版本 |
+本地运行的 Agent。按项目分目录，全 Python：
+
+| 目录 | 是什么 | 版本 |
 |---|---|---|
-| Cici-core：Python 内核 | `ccagent/core/` | v1.7.1 |
-| CTF 版 Cici：完整解题 agent | `ccagent/ctf/` | v0.10.0 |
-| 取证版工程包（美亚杯 / 数证杯） | `ccagent/forensics-kit/` | — |
-| ctf 的测试工具（627 用例） | `ccagent/tests/` | — |
-| 工程文档（KERNEL / TOOLS / CHANGELOG / 观察 / 报告） | `ccagent/docs/` | — |
+| **`core/`** | **Cici-core：Python 内核**（engine / providers / storage / tools / runtime，277 用例；`history/` 20 个历史版本、`patches/` 20 个补丁、`docs/` 设计说明与 19 份审核） | **v1.7.1** |
+| `ctf/` | **CTF 版 Cici**：完整解题 agent —— `cici/`（内核 + 工具 + 驱动 + CLI）+ 11 道题目 + 技能 + MCP 接线 | **v0.10.0** |
+| `forensics-kit/` | **取证版 Cici 用的工程包**（美亚杯 / 数证杯电子取证赛道）：MCP 工具层（6 profile / 31 工具）+ 四角色提示词 + 答案格式校验器 | — |
+| `tests/` | **ctf 的测试工具**：262 unittest + 373 pytest + fuzz + 出题/验收脚本 + bench 基线 | — |
+| `docs/` | **工程文档**：CTF 版 Cici 的 KERNEL / TOOLS / CLI / CHANGELOG / 观察 / 报告 / 审核 | — |
 
-版本索引（每个版本一句话说明）：[`ccagent/CHANGELOG.md`](ccagent/CHANGELOG.md)。
+```
+.
+├── core/            内核开发（源码 / 历史版本 / 补丁 / 文档）
+├── ctf/             CTF 版 Cici（完整 agent，可直接跑）
+├── forensics-kit/   取证版 Cici 的工具层 + 提示词层
+├── tests/           ctf 的测试工具
+├── docs/            工程文档
+└── CHANGELOG.md     两条版本线的全版本索引
+```
 
-## 快速上手
+---
+
+## core/ —— 内核（最重要）
 
 ```bash
-cd ccagent/ctf
+cd core/Cici-core-v1.7.1
+python3 -m unittest discover -s tests     # 277 用例
+python3 -m cici.demo                      # 事件流演示
+```
+
+详细：[`core/README.md`](core/README.md)、[`core/Cici-core-v1.7.1/KERNEL.md`](core/Cici-core-v1.7.1/KERNEL.md)。
+
+## ctf/ —— CTF 版 Cici
+
+```bash
+cd ctf
 pip install -r requirements.txt
 cp .env.example .env                      # 填 CICI_API_KEY
-python -m cici run challenges/misc5 --hint A
+python3 -m cici run challenges/misc5 --hint A
+python3 -m cici chat --workdir /tmp/work  # 交互式
 ```
 
-跑测试：
+命令：`run / chat / bridge / batch / compare / report / resume / bench / probe`。
+详细：[`ctf/README.md`](ctf/README.md)。
+
+## forensics-kit/ —— 取证版 Cici 的工程包
 
 ```bash
-cd ccagent/ctf
-python -m unittest discover -s ../tests/ctf/unit   # 627 用例
-python -m pytest ../tests/ctf/legacy -q            # 373 用例（pytest）
+cd forensics-kit
+python3 scripts/selftest.py               # 自检（不需要装取证工具）
+python3 scripts/validate_submit.py data/submit.jsonl
 ```
 
-## 结构重组说明（2026-12-17）
+工具层（`tools/forensics_mcp.py`，MCP server，6 profile / 31 工具）+ 提示词层（`prompts/` 四个角色）
++ 校验层（`scripts/validate_submit.py`）。接入方式见 [`forensics-kit/README.md`](forensics-kit/README.md)。
 
-原有 `core/`、`ctf/`、`docs/`、`forensics-kit/`、`tests/` 已整体迁入 `ccagent/`。
-目录间的相对层级不变（`ctf` 与 `tests` 仍是兄弟），脚本里按 `parents[3]` 定位的路径无需改动。
+## tests/ —— ctf 的测试工具
+
+```bash
+pip install pytest
+cd ctf
+python3 -m unittest discover -s ../tests/ctf/unit    # 262 用例
+python3 -m pytest ../tests/ctf/legacy -q            # 373 用例
+```
+
+含 fuzz（`tests/ctf/fuzz/`）、出题/验收/版本脚本（`tests/ctf/scripts/`）、bench 基线（`tests/ctf/profile/`）。
+详细：[`tests/README.md`](tests/README.md)。
+
+## docs/ —— 工程文档
+
+CTF 版 Cici 的 `KERNEL.md` / `TOOLS.md` / `CLI.md` / `VERSIONING.md` / `CHANGELOG.md` / `PLAN.md` / `REPORT.md`
+以及 `observations/`、`reports/`、`reviews/`、`observation-guides/`。见 [`docs/README.md`](docs/README.md)。
+
+---
+
+## 构建产物不入库
+
+`__pycache__/`、`dist/`、`build/`、`runs/`、安装包、`.env` 等在 `.gitignore` 里，
+需要时本地重新生成（PyInstaller 等）。
