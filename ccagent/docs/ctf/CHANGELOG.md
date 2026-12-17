@@ -2,6 +2,61 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本约定见 `VERSIONING.md`。
 
+## [0.10.0] - 2026-12-17
+
+**MCP 接线回归 + Windows 全绿 + 仓库结构重组。**
+unittest 262 → 627 通过（含并入的 pytest 373 项），8 skipped（PTY 仅 POSIX）。
+
+### MCP 接线回 runner
+
+0.9.1 为「先专注把交付跑通」把 runner / chat / bridge 的 hub 初始化摘掉了；
+交付跑通后接回来：`mcp_servers.yaml` 声明 MCP server，runner 启动时初始化 hub，
+工具经 `mcp_tool.py` 暴露给模型。测试 14 个 MCP 用例重新在真实链路上跑。
+
+### 修：Windows 上 exec 引号被双重转义搞坏（生产 bug）
+
+`Popen(["cmd", "/c", command])` 的 list 形式走 `list2cmdline`，把命令里的 `"` 转义成
+`\"`，而 cmd 不认这个转义 —— 引号原样漏进子进程参数。后果：Windows 上**所有带引号的
+命令**都散架（`python -c "..."` 直接 SyntaxError、带空格路径、`grep "foo"` 全挂）。
+修法：整条字符串 `cmd /s /c "{command}"`，`/s` 只剥最外层一对引号、中间原样透传。
+实测：二进制 hexdump、管道、`&&` 链、嵌套引号、环境变量全部正常。
+
+### 测试套件 Windows 适配
+
+- `test_pty.py`：PTY 依赖 `select` / `tty`（POSIX-only），Windows 上整类 skip；
+  `test_pty_disabled_by_default`（无 PTY 时不挂工具）拆到独立类保留跨平台覆盖
+- `test_tools.py`：`python3` → `sys.executable`（Windows 上 python3 是 Store 存根）；
+  artifact 路径断言兼容 `/` 与 `\` 两种分隔符
+- `test_kernel.py`：`test_resume_rejects_other_challenge` 补 `close()` —— resume 自动建的
+  Recorder 按契约留到 `Kernel.close()` 释放，但该测试没关句柄，Windows 上 run.jsonl
+  被占用到 GC、临时目录删不掉（POSIX 的 unlink 语义一直掩盖着它）
+
+### 移除 exe 打包
+
+删 `engine_entry.py` / `cici-engine.spec` / `build_engine.ps1` 及 exe 验收脚本。
+PyInstaller 单文件在 Windows 上被杀软误报、启动慢，交付走 `cici bridge`（JSONL over stdio）。
+
+### 删 Rust 部分
+
+删 `engines/`、`desktop/`（Tauri），仓库只保留 Python（core / ctf / forensics-kit）。
+桌面端由 bridge 协议对接，不再自己维护一个 Tauri 壳。
+
+### 测试工具归位 + 文档路径
+
+测试工具统一归 `tests/ctf/`（unit / legacy / fuzz / scripts / profile），工程文档归
+`docs/ctf/`；bench 基线、probe 输出、check_version 的文档路径同步指向新位置。
+
+### 仓库结构重组
+
+全部项目文件迁入 `ccagent/` 子目录（core / ctf / docs / forensics-kit / tests），
+仓库根只留 `.git` / `.gitignore` 与入口 README。脚本内 `parents[N]` 相对路径因
+tests 与 ctf 同级整体迁移，无需改动。
+
+### 缺口清单
+
+新增 `docs/ctf/GAPS.md`：把还没做的（实弹打靶、MCP 面板、答案格式校验接入等）
+列成清单，`docs/README.md` 索引补条目。
+
 ## [0.9.1] - 2026-12-09
 
 为桌面端交付做的打包适配。测试仍 262。

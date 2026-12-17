@@ -27,3 +27,10 @@ build/
 # 系统
 .DS_Store
 Thumbs.db
+
+# 本机杂项（不入库）
+appdata/
+.rustup/
+.gitconfig
+.pytest_cache/
+.cici-artifacts/
