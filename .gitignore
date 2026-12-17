@@ -6,17 +6,6 @@ __pycache__/
 .venv/
 venv/
 
-# Node / Tauri
-node_modules/
-dist/
-.vite/
-src-tauri/target/
-src-tauri/gen/
-releases/
-
-# Rust
-target/
-
 # 运行时产物
 runs/
 .cici-artifacts/
@@ -25,9 +14,9 @@ in.jsonl
 *.log
 
 # 打包产物
+dist/
 build/
 *.exe
-*.msi
 *.zip
 
 # 密钥

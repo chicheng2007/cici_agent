@@ -27,7 +27,7 @@ python3 -m cici chat --workdir /tmp/work
 |---|---|
 | `run` | 跑一个 challenge（A/B/C 三档 hint、`--model`、`--repeats`、`--no-escape`、`--stagnation`） |
 | `chat` | 交互式对话（模型答完停下，等你说下一句；`/exit` 结束） |
-| `bridge` | JSONL over stdio —— 桌面窗口（`../desktop/`）用的桥 |
+| `bridge` | JSONL over stdio —— 给桌面端用的桥 |
 | `batch` | 扫目录跑所有 challenge |
 | `compare` | 对比若干 run 的指标 |
 | `report` | 从 transcript 重建 writeup |
@@ -75,19 +75,18 @@ ctf/
 
 ---
 
-## 打包成单文件 exe（桌面窗口用）
+## 打包成单文件 exe
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File build_engine.ps1     # → dist\cici-engine.exe
 ```
 
 等价于 `pyinstaller --onefile --name cici-engine --add-data "skills;skills" --hidden-import yaml engine_entry.py`
-（见 `cici-engine.spec`）。打出来的 `cici-engine.exe` 放进 `../desktop/engine/` 即可被桌面窗口加载。
+（见 `cici-engine.spec`）。
 
 ---
 
 ## 相关项目
 
-- `../desktop/` —— 桌面窗口（Tauri + TS），通过 `cici bridge` 和本 agent 对话
 - `../core/` —— Python 内核（v1.7.1）完整版：源码 + 历史版本 + 补丁 + 文档
-- `../engines/` —— Rust 版引擎（Cici-core-rust + Cici-cli）
+- `../forensics-kit/` —— 取证版 Cici 的工程包（MCP 工具层 + 提示词层）
