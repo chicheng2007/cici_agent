@@ -2,6 +2,32 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本约定见 `VERSIONING.md`。
 
+## [0.12.0] - 2026-12-18
+
+**新增 `elf_evidence` 工具：ELF 二进制静态证据采集（vendored pwnkit evidence 层）。**
+unittest/pytest 全量 639 → 646 通过（+7），8 skipped 不变。
+
+### 新增：`elf_evidence`（拿到题目二进制先跑这个）
+
+- `ctf/cici/tools/evidence.py`：薄封装——入参 `path` 走 `files.resolve`（工作区边界 +
+  拒绝名单），出参结构化 JSON；超过 48KB 落盘 artifact、只回摘要，不撑爆上下文。
+- `ctf/cici/tools/pwnkit_ev/`：vendored pwnkit evidence 层（`elfread.py` ELF 解析 +
+  `probe.py` 探测编排），纯标准库实现，**只读文件、不执行任何被分析代码**。
+- 能力：保护检测（PIE/NX/canary/RELRO/CET）、syscall/seccomp-BPF 静态解码、可疑字符串
+  扫描、PLT/GOT 全表、libc 版本与堆特性推断（`libc=true` 或识别为 so 时自动补一轮）、
+  ret2win 类函数分类。
+- 输出契约：facts（verified/derived 两档已证实事实）+ unknowns（测不出来的点及补测
+  方法）+ hypotheses（按权重排序、entry/target/risk 三轴），与 pwnkit 上游一致。
+- 接线：注册进 `tools/__init__.py` 基础工具集（build 即有，无需 MCP）。
+
+### 修复（开发过程中发现，随本版本发布）
+
+1. **`output.is_binary` UTF-8 边界误判**：按 4096 字节采样时，截断的多字节字符尾部
+   会被当非法 UTF-8 → 正常中文文本输出被误报成二进制 hexdump。改用增量解码器
+   （`codecs.getincrementaldecoder("utf-8")`），边界处未完结的序列留到下一块再判。
+2. **`evidence.py` target 路径泄漏**：probe 把传入绝对路径原样当 target 回显，会泄漏
+   主机目录结构。统一覆写为用户给的相对名（与 artifact 提示的相对路径约定一致）。
+
 ## [0.11.0] - 2026-12-17
 
 **新增 `py` 工具：常驻 Python 解释器。** unittest 274 通过（262 → 274）。

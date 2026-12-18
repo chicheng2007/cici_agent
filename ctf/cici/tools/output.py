@@ -4,6 +4,7 @@
 """
 from __future__ import annotations
 
+import codecs
 from pathlib import Path
 from typing import Callable
 
@@ -62,8 +63,12 @@ def is_binary(data: bytes) -> bool:
     sample = data[:4096]
     if b"\x00" in sample:
         return True
+    # 增量解码：尾部若正好截断一个多字节 UTF-8 字符，缓冲它而不是抛错。
+    # 直接 sample.decode() 会把「合法文本恰好在采样边界被切断」误判成二进制，
+    # 导致纯 JSON/中文输出整个变 hexdump（elf_evidence 的 payload 就踩过这个坑）。
+    dec = codecs.getincrementaldecoder("utf-8")()
     try:
-        sample.decode("utf-8")
+        dec.decode(sample)  # final=False：不完整尾序列只缓冲、不报错
     except UnicodeDecodeError:
         return True
     return False

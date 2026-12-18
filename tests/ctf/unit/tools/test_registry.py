@@ -99,7 +99,7 @@ class TestBuildAssembly(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             specs, dispatch = build(td)
             names = [s["function"]["name"] for s in specs]
-        self.assertEqual(names, ["exec", "read_file", "write_file", "list_dir", "py"])
+        self.assertEqual(names, ["exec", "read_file", "write_file", "list_dir", "py", "elf_evidence"])
         self.assertTrue(callable(getattr(dispatch, "cleanup", None)))
 
     def test_hints_only_when_given(self):

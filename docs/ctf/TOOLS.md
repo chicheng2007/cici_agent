@@ -24,9 +24,14 @@
 | `read_file` | 带行号读文件，可分段 | `path`, `start_line`, `limit` |
 | `write_file` | 写/追加文件，自动建目录 | `path`, `content`, `mode` |
 | `list_dir` | 列目录，区分文件/目录与大小 | `path` |
+| `py` | 常驻 Python 解释器，变量/import 跨调用保留（v0.11.0） | `code`, `timeout` |
+| `elf_evidence` | ELF 静态证据采集：保护检测/seccomp 解码/PLT-GOT/libc 推断（v0.12.0） | `path`, `libc` |
 
-**不提供**：`grep`、`glob`、`http`、`session`（PTY）。
-理由：`exec` 能覆盖，减少工具选择成本；PTY 留到 pwn 阶段作为独立能力引入。
+另有按需接线的能力：4 个 PTY 会话工具（`pty=True`）、MCP 工具（`mcp=hub`）、
+`get_hint` / `list_skills` / `use_skill`（技能与提示系统）。
+
+**不提供**：`grep`、`glob`、`http`。
+理由：`exec` 能覆盖，减少工具选择成本；`http` 留到 web 阶段作为独立能力引入。
 
 ### 2.1 Schema
 
@@ -179,7 +184,9 @@ NameError: name 'p64' is not defined
 
 ### 4.2 二进制检测
 
-非 UTF-8 或含 NUL 字节 → 前 2KB 转 hexdump：
+非 UTF-8 或含 NUL 字节 → 前 2KB 转 hexdump。
+采样按 4096 字节分块时用增量解码器（`codecs.getincrementaldecoder("utf-8")`）：
+块边界处截断的多字节字符留到下一块再判，不会把正常中文文本误报成二进制（v0.12.0 修）：
 
 ```
 $ exec: nc target 1337
@@ -320,8 +327,13 @@ kernel = Kernel(llm=llm, dispatch=dispatch, tools=specs, ...)
 | `cici/tools/output.py` | 截断（头 6KB + 尾 2KB）、二进制 hexdump、环境脱敏、渲染格式 |
 | `cici/tools/shell.py` | `exec`：逐块读、2MB 上限 kill、超时 kill、artifacts 落盘 |
 | `cici/tools/files.py` | `read_file` / `write_file` / `list_dir`，路径越界拒绝 |
+| `cici/tools/registry.py` | 注册表 + `BuildContext`（workspace/deny/dump），`exec` 在此注册 |
+| `cici/tools/py_session.py` | `py`：子进程常驻解释器，跨调用保状态，超时 kill 自动重启（v0.11.0） |
+| `cici/tools/evidence.py` | `elf_evidence`：薄封装，入参走 `files.resolve`，超 48KB 落盘 artifact 只回摘要（v0.12.0） |
+| `cici/tools/pwnkit_ev/` | vendored pwnkit evidence 层：`elfread.py` ELF 解析 + `probe.py` 探测编排，纯标准库、只读不执行（v0.12.0） |
 
-测试：`tests/tools/test_tools.py`（21 条，不经内核，直接调 dispatch）。
+测试：全量在 `tests/ctf/`（unittest/pytest 双跑，646 passed / 8 skipped，PTY 仅 POSIX）；
+工具层单测在 `tests/ctf/unit/tools/`，不经内核、直接调 dispatch。
 演示：`python3 scripts/demo_tools.py`。
 
 ---

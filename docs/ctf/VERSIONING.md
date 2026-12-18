@@ -5,7 +5,6 @@
 `MAJOR.MINOR.PATCH`，当前处于 `0.x` 阶段：
 
 | 递增 | 触发条件 |
-|  | 打包适配： +  + 修两处裸 ROOT |
 |---|---|
 | `MINOR` | 新增能力：新工具、CLI、模式分档；或**破坏内核接口**（构造函数 / `dispatch` 契约 / 事件字段 / JSONL 格式） |
 | `PATCH` | 修 bug、调 prompt、补文档、内部重构（不影响对外契约）。**bugfix 一律走 PATCH，不升 MINOR** |
@@ -93,6 +92,8 @@
 | `0.9.0` | **技能系统**（`skills/*.md` + list_skills/use_skill）+ **工具层重构为注册表**（129 → **236** 测试） |
 | `0.9.1` | 打包适配：`CICI_ROOT` + `skills_dir()` + 修两处裸 `ROOT`；MCP 接线暂时移除 |
 | `0.10.0` | MCP 接线回 runner；修 Windows exec 引号双重转义；测试 Windows 适配（627 通过）；删 exe 打包与 Rust；仓库迁入 `ccagent/` |
+| `0.11.0` | `py` 常驻解释器工具（跨调用保状态）；修哨兵 bytes 比对 / 读线程早退 / 驱动丢行三个 bug |
+| `0.12.0` | `elf_evidence` ELF 静态证据采集（vendored pwnkit evidence 层）；修 is_binary UTF-8 边界误判、evidence target 路径泄漏 |
 
 **未来工作不预分配版本号。** 下一版叫什么、是 MINOR 还是 PATCH，等做完、看它到底动了什么再定。
 预先写 `0.x.0` 会让文档出现一堆实际不存在的版本，对着它核对只会误导。

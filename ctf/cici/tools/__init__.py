@@ -31,7 +31,7 @@ import re
 from pathlib import Path
 from typing import Any, Callable
 
-from . import files, py_session, shell
+from . import evidence, files, py_session, shell
 from .registry import BuildContext, Registry
 
 
@@ -94,6 +94,7 @@ def build(
     shell.register(reg, ctx)
     files.register(reg, ctx)
     py_session.register(reg, ctx)
+    evidence.register(reg, ctx)
 
     # ---- 可选工具 ----
     if pty:
