@@ -28,3 +28,6 @@ build/
 # 系统
 .DS_Store
 Thumbs.db
+
+# 实验副本（不入库）
+ctf_lite/
