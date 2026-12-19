@@ -67,12 +67,18 @@ def mask_key(v: str) -> str:
 
 
 def platform_for_model(model: str, env: dict) -> str:
-    """CICI_MODEL → 平台 id（配了 CICI_BASE_URL 视为自定义；未知 → ''）。"""
+    """CICI_MODEL → 平台 id（CICI_BASE_URL 视为自定义；有官方 key 优先官方，跟 ctf provider_of 同规则）。"""
     m = str(model or "").strip()
     if env.get("CICI_BASE_URL"):
         return "custom"
     if not m:
         return ""
+    if m.startswith("glm-") and env.get("GLM_API_KEY"):
+        return "glm"
+    if (m.startswith("kimi-") or m.startswith("moonshot")) and env.get("KIMI_API_KEY"):
+        return "kimi"
+    if m.startswith("minimax") and env.get("MINIMAX_API_KEY"):
+        return "minimax"
     for p in LOGIN_PLATFORMS:
         if m in p["models"]:
             return p["id"]

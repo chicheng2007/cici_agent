@@ -24,3 +24,14 @@ def test_help_text_generated_from_commands():
     for name, _args, _desc in COMMANDS:
         assert f"/{name}" in HELP_TEXT
     assert "[blue]" in HELP_TEXT
+
+
+def test_platform_for_model_official_keys_win():
+    from agentui.app import platform_for_model
+    assert platform_for_model("glm-5.4", {"GLM_API_KEY": "x"}) == "glm"
+    assert platform_for_model("glm-5.4", {}) == "bailian"
+    assert platform_for_model("kimi-k3.1-pro", {"KIMI_API_KEY": "x"}) == "kimi"
+    assert platform_for_model("kimi-k3.1-pro", {}) == "bailian"
+    assert platform_for_model("MiniMax-M4", {"MINIMAX_API_KEY": "x"}) == "minimax"
+    assert platform_for_model("x", {"CICI_BASE_URL": "https://x/v1"}) == "custom"
+    assert platform_for_model("", {}) == ""
