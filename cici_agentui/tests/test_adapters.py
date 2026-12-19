@@ -1,0 +1,179 @@
+"""适配器单测：demo 回显 + 通用子进程协议适配。"""
+from __future__ import annotations
+
+import sys
+import threading
+import time
+
+from agentui import protocol
+from agentui.adapters import CiciBridgeBackend, DemoBackend, SubprocessJsonlBackend
+from agentui.adapters.cici_bridge import translate_line
+
+ECHO_SRC = """
+import json, sys
+for line in sys.stdin:
+    line = line.strip()
+    if not line:
+        continue
+    try:
+        msg = json.loads(line)
+    except Exception:
+        continue
+    t = msg.get("type")
+    if t == "user":
+        print(json.dumps({"kind": "assistant", "data": {"text": "pong:" + str(msg.get("text", ""))}}), flush=True)
+        print(json.dumps({"kind": "done", "data": {"reason": "done"}}), flush=True)
+    elif t == "cancel":
+        print(json.dumps({"kind": "done", "data": {"reason": "cancelled"}}), flush=True)
+    elif t == "shutdown":
+        break
+"""
+
+
+def _wait(events, pred, timeout=5.0):
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        for evt in events:
+            if pred(evt):
+                return evt
+        time.sleep(0.02)
+    raise AssertionError(f"timeout waiting for event, got: {events}")
+
+
+def test_demo_backend_streams_and_completes():
+    backend = DemoBackend(delay=0.001)
+    events = []
+    backend.start(events.append)
+    backend.send("hello")
+    done = _wait(events, lambda e: e["kind"] == protocol.DONE and e["data"].get("reason") == "done")
+    chunks = "".join(e["data"]["text"] for e in events if e["kind"] == protocol.ASSISTANT)
+    assert "回显" in chunks and "hello" in chunks
+    assert any(e["kind"] == protocol.TOOL for e in events)
+    backend.shutdown()
+
+
+def test_subprocess_backend_roundtrip(tmp_path):
+    script = tmp_path / "echo_backend.py"
+    script.write_text(ECHO_SRC, encoding="utf-8")
+    backend = SubprocessJsonlBackend([sys.executable, str(script)])
+    events = []
+    backend.start(events.append)
+    backend.send("ping")
+    _wait(events, lambda e: e["kind"] == protocol.DONE and e["data"].get("reason") == "done")
+    assert any(e["kind"] == protocol.ASSISTANT and e["data"]["text"] == "pong:ping" for e in events)
+
+    backend.cancel()
+    _wait(events, lambda e: e["kind"] == protocol.DONE and e["data"].get("reason") == "cancelled")
+
+    backend.shutdown()
+    time.sleep(0.2)
+    assert backend._proc is None or backend._proc.poll() is not None
+
+
+def test_subprocess_backend_send_after_exit_is_error(tmp_path):
+    script = tmp_path / "tiny.py"
+    script.write_text("import sys; sys.exit(0)\n", encoding="utf-8")
+    backend = SubprocessJsonlBackend([sys.executable, str(script)])
+    events = []
+    backend.start(events.append)
+    _wait(events, lambda e: e["kind"] == protocol.DONE and e["data"].get("reason") == "process-exit")
+    backend.send("late")
+    assert any(e["kind"] == protocol.ERROR for e in events)
+    backend.shutdown()  # 不应抛异常
+
+
+# ---------- cici bridge 适配器 ----------
+
+def test_cici_translate_assistant_content_to_text():
+    evt = translate_line('{"kind":"assistant","step":1,"data":{"content":"hello","tool_calls":[]}}')
+    assert evt == {"kind": "assistant", "data": {"text": "hello"}}
+    assert translate_line('{"kind":"assistant","step":1,"data":{"content":null}}') is None
+
+
+def test_cici_translate_tool_start_arguments_to_brief():
+    evt = translate_line(
+        '{"kind":"tool_start","step":1,"data":{"name":"exec","arguments":{"command":"ls -la"}}}'
+    )
+    assert evt["kind"] == "tool"
+    assert evt["data"]["name"] == "exec"
+    assert "ls -la" in evt["data"]["brief"]
+
+
+def test_cici_translate_fatal_error_to_text():
+    evt = translate_line('{"kind":"fatal","step":0,"data":{"error":"缺 key"}}')
+    assert evt == {"kind": "error", "data": {"text": "缺 key"}}
+
+
+def test_cici_translate_awaiting_input_is_ask_without_duplicate_text():
+    evt = translate_line('{"kind":"awaiting_input","step":1,"data":{"text":"hello"}}')
+    assert evt == {"kind": "ask", "data": {"text": ""}}
+
+
+def test_cici_translate_drops_summary_and_echo():
+    assert translate_line('{"kind":"finished","data":{"reason":"answer"}}') is None
+    assert translate_line('{"kind":"user_input","step":2,"data":{"text":"hi"}}') is None
+    done = translate_line('{"kind":"done","step":1,"data":{"reason":"done"}}')
+    assert done["kind"] == "done"
+
+    ready = translate_line(
+        '{"kind":"ready","run":"r","workspace":"/w","model":"deepseek-flash"}'
+    )
+    assert ready["data"]["label"] == "cici · deepseek-flash"
+
+
+CICI_BRIDGE_SRC = """
+import json, sys
+for line in sys.stdin:
+    line = line.strip()
+    if not line:
+        continue
+    msg = json.loads(line)
+    t = msg.get("type")
+    if t == "user":
+        print(json.dumps({"kind": "tool_start", "step": 1,
+                          "data": {"name": "exec", "arguments": {"command": "ls"}}}), flush=True)
+        print(json.dumps({"kind": "assistant", "step": 1,
+                          "data": {"content": "step1"}}), flush=True)
+        print(json.dumps({"kind": "assistant", "step": 2,
+                          "data": {"content": "answer"}}), flush=True)
+        print(json.dumps({"kind": "awaiting_input", "step": 2,
+                          "data": {"text": "answer"}}), flush=True)
+    elif t == "exit":
+        print(json.dumps({"kind": "done", "step": 2,
+                          "data": {"reason": "answer"}}), flush=True)
+        print(json.dumps({"kind": "finished", "data": {"reason": "answer"}}), flush=True)
+        break
+    else:
+        print(json.dumps({"kind": "fatal", "step": 0,
+                          "data": {"error": "unknown:" + str(t)}}), flush=True)
+        break
+"""
+
+
+def test_cici_bridge_backend_roundtrip(tmp_path):
+    script = tmp_path / "fake_bridge.py"
+    script.write_text(CICI_BRIDGE_SRC, encoding="utf-8")
+    backend = CiciBridgeBackend([sys.executable, str(script)])
+    assert backend.label == "cici"
+    events = []
+    backend.start(events.append)
+    backend.send("hi")
+    _wait(events, lambda e: e["kind"] == protocol.ASK)
+
+    assert any(e["kind"] == protocol.TOOL and "ls" in e["data"]["brief"] for e in events)
+    # 同一回合的两条完整 assistant 用空行分隔（内核发的不是增量）
+    assistant_text = "".join(e["data"]["text"] for e in events if e["kind"] == protocol.ASSISTANT)
+    assert assistant_text == "step1\n\nanswer"
+    assert not any(e["kind"] == protocol.ERROR for e in events)
+
+    # bridge 没有 cancel：适配器如实提示，而不是假装中断
+    backend.cancel()
+    _wait(events, lambda e: e["kind"] == protocol.STATUS and "不支持中断" in e["data"]["text"])
+
+    backend.shutdown()
+    time.sleep(0.2)
+    assert backend._proc is None or backend._proc.poll() is not None
+    # shutdown 发的是 {"type":"exit"}（不是通用 shutdown），且 finished 汇总被丢弃
+    assert not any(e["kind"] == protocol.ERROR for e in events)
+    assert sum(1 for e in events
+               if e["kind"] == protocol.DONE and e["data"].get("reason") == "answer") == 1

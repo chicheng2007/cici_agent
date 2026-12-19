@@ -1,0 +1,56 @@
+"""protocol 规范化与编解码单测（纯函数，无 UI 依赖）。"""
+from __future__ import annotations
+
+import json
+
+from agentui import protocol
+
+
+def test_normalize_basic():
+    evt = protocol.normalize_line('{"kind": "assistant", "data": {"text": "hi"}}')
+    assert evt == {"kind": "assistant", "data": {"text": "hi"}}
+
+
+def test_alias_kind_keys():
+    assert protocol.normalize_line('{"type": "message", "text": "hi"}')["kind"] == "assistant"
+    assert protocol.normalize_line('{"event": "delta", "text": "x"}')["kind"] == "assistant"
+    assert protocol.normalize_line('{"type": "tool_call", "name": "ls"}')["kind"] == "tool"
+    assert protocol.normalize_line('{"type": "finished"}')["kind"] == "done"
+    assert protocol.normalize_line('{"type": "fatal", "text": "boom"}')["kind"] == "error"
+
+
+def test_sibling_payload():
+    evt = protocol.normalize_line('{"kind": "tool", "name": "ls", "brief": "-la"}')
+    assert evt["kind"] == "tool"
+    assert evt["data"]["name"] == "ls"
+
+
+def test_unknown_kind_downgrades_to_log():
+    evt = protocol.normalize_line('{"kind": "warp_speed", "data": {}}')
+    assert evt["kind"] == "log"
+
+
+def test_bad_json_downgrades_to_log():
+    evt = protocol.normalize_line("not json at all")
+    assert evt["kind"] == "log"
+    assert "not json" in evt["data"]["text"]
+
+
+def test_non_dict_downgrades_to_log():
+    assert protocol.normalize_line("[1, 2, 3]")["kind"] == "log"
+
+
+def test_blank_line_is_none():
+    assert protocol.normalize_line("   ") is None
+    assert protocol.normalize_line("") is None
+
+
+def test_encode_roundtrip():
+    assert json.loads(protocol.encode_user("你好")) == {"type": "user", "text": "你好"}
+    assert json.loads(protocol.encode_cancel()) == {"type": "cancel"}
+    assert json.loads(protocol.encode_shutdown()) == {"type": "shutdown"}
+
+
+def test_protocol_document():
+    doc = protocol.protocol_document()
+    assert "ready" in doc and "assistant" in doc and "cancel" in doc

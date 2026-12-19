@@ -1,0 +1,230 @@
+"""pilot 冒烟：App 挂载、收发、ask/error 状态、历史、命令、取消。"""
+from __future__ import annotations
+
+import asyncio
+import threading
+
+from textual.widgets import Markdown, Static
+
+from agentui import protocol
+from agentui.adapters import DemoBackend
+from agentui.app import AgentUI
+from agentui.backend import Backend
+from agentui.widgets import HistoryInput
+
+
+class BlockingBackend(Backend):
+    """send 后保持忙线，直到 cancel() 才回 DONE(cancelled)。用于确定性测 esc 中断。"""
+
+    label = "blocking"
+
+    def __init__(self) -> None:
+        self._on_event = None
+        self._cancel = threading.Event()
+        self.started = threading.Event()
+        self.sent: list[str] = []
+
+    def start(self, on_event) -> None:
+        self._on_event = on_event
+
+    def send(self, text: str) -> None:
+        self.sent.append(text)
+        self._cancel.clear()
+        self.started.set()
+        threading.Thread(target=self._wait_cancel, daemon=True).start()
+
+    def _wait_cancel(self) -> None:
+        self._cancel.wait(timeout=10)
+        self._emit({"kind": protocol.DONE, "data": {"reason": "cancelled"}})
+
+    def cancel(self) -> None:
+        self._cancel.set()
+
+    def shutdown(self) -> None:
+        self._cancel.set()
+
+    def _emit(self, evt: dict) -> None:
+        cb = self._on_event
+        if cb is not None:
+            cb(evt)
+
+
+class ScriptedBackend(Backend):
+    """按脚本立即发事件的假后端：验证 ask 解锁、error 清理、连续两回合。"""
+
+    label = "scripted"
+
+    def __init__(self) -> None:
+        self._on_event = None
+        self.sent: list[str] = []
+
+    def start(self, on_event) -> None:
+        self._on_event = on_event
+
+    def send(self, text: str) -> None:
+        self.sent.append(text)
+        if text == "ask":
+            self._emit({"kind": protocol.ASSISTANT, "data": {"text": "先说一句"}})
+            self._emit({"kind": protocol.ASK, "data": {"text": ""}})
+        elif text == "boom":
+            self._emit({"kind": protocol.ERROR, "data": {"text": "炸了"}})
+        else:
+            self._emit({"kind": protocol.ASSISTANT, "data": {"text": "收到:" + text}})
+            self._emit({"kind": protocol.DONE, "data": {"reason": "done"}})
+
+    def cancel(self) -> None:
+        pass
+
+    def shutdown(self) -> None:
+        pass
+
+    def _emit(self, evt: dict) -> None:
+        cb = self._on_event
+        if cb is not None:
+            cb(evt)
+
+
+async def _until(pred, pilot, timeout=6.0):
+    import time
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        await asyncio.sleep(0.02)
+        await pilot.pause()
+        if pred():
+            return True
+    return False
+
+
+def _run(coro):
+    asyncio.run(coro)
+
+
+def _markdown_sources(app: AgentUI) -> list[str]:
+    return [str(getattr(m, "source", "") or "") for m in app.query(Markdown)]
+
+
+def test_smoke_chat_help_clear():
+    app = AgentUI(backend=DemoBackend(delay=0.001))
+
+    async def run():
+        async with app.run_test(size=(100, 30)) as pilot:
+            await pilot.pause()
+            assert app.query_one("#welcome", Static) is not None
+            entry = app.query_one("#entry", HistoryInput)
+
+            # 发送一条消息，等流式结束
+            entry.value = "hello"
+            await pilot.press("enter")
+            assert await _until(lambda: not app._busy, pilot)
+            assert any("回显" in s for s in _markdown_sources(app))
+
+            # /help
+            entry.value = "/help"
+            await pilot.press("enter")
+            await pilot.pause()
+            assert app.query_one(".sys-help", Static) is not None
+
+            # /clear 后重新出现 welcome
+            entry.value = "/clear"
+            await pilot.press("enter")
+            await pilot.pause()
+            assert app.query_one("#welcome", Static) is not None
+
+    _run(run())
+
+
+def test_smoke_esc_cancels_busy_turn():
+    backend = BlockingBackend()
+    app = AgentUI(backend=backend)
+
+    async def run():
+        async with app.run_test(size=(100, 30)) as pilot:
+            await pilot.pause()
+            entry = app.query_one("#entry", HistoryInput)
+            entry.value = "long task"
+            await pilot.press("enter")
+            assert backend.started.wait(timeout=2)
+            assert app._busy is True
+            assert entry.disabled is True
+
+            await pilot.press("escape")
+            await pilot.pause()
+            await pilot.press("escape")  # 双击确认
+            assert await _until(lambda: not app._busy, pilot, timeout=5)
+            assert app._thinking is None
+            assert entry.disabled is False
+            # DONE(reason=cancelled) 的回合结束行确实渲染了
+            texts = [str(s.content) for s in app.query(Static)]
+            assert any("cancelled" in t for t in texts)
+
+    _run(run())
+
+
+def test_ask_unlocks_input_and_next_turn_works():
+    backend = ScriptedBackend()
+    app = AgentUI(backend=backend)
+
+    async def run():
+        async with app.run_test(size=(100, 30)) as pilot:
+            await pilot.pause()
+            entry = app.query_one("#entry", HistoryInput)
+
+            entry.value = "ask"
+            await pilot.press("enter")
+            assert await _until(lambda: app._awaiting and not app._busy, pilot)
+            assert app._thinking is None
+            assert entry.disabled is False
+
+            # 关键回归：收到 ask 后第二句必须能发出去
+            entry.value = "next"
+            await pilot.press("enter")
+            assert await _until(lambda: backend.sent == ["ask", "next"], pilot)
+            assert await _until(lambda: not app._busy, pilot)
+            assert app._awaiting is False
+            assert entry.disabled is False
+            assert any("收到:next" in s for s in _markdown_sources(app))
+
+    _run(run())
+
+
+def test_error_clears_busy_thinking_and_unlocks():
+    backend = ScriptedBackend()
+    app = AgentUI(backend=backend)
+
+    async def run():
+        async with app.run_test(size=(100, 30)) as pilot:
+            await pilot.pause()
+            entry = app.query_one("#entry", HistoryInput)
+            entry.value = "boom"
+            await pilot.press("enter")
+            assert await _until(lambda: backend.sent == ["boom"] and not app._busy, pilot)
+            assert app._thinking is None
+            assert app._awaiting is False
+            assert entry.disabled is False
+            texts = [str(s.content) for s in app.query(Static)]
+            assert any("炸了" in t for t in texts)
+            assert not any("思考中" in t for t in texts)
+
+    _run(run())
+
+
+def test_history_up_down():
+    app = AgentUI(backend=ScriptedBackend())
+
+    async def run():
+        async with app.run_test(size=(100, 30)) as pilot:
+            await pilot.pause()
+            entry = app.query_one("#entry", HistoryInput)
+            entry.push("first")
+            entry.push("second")
+            entry.focus()
+            await pilot.press("up")
+            assert entry.value == "second"
+            await pilot.press("up")
+            assert entry.value == "first"
+            await pilot.press("down")
+            assert entry.value == "second"
+            await pilot.press("down")
+            assert entry.value == ""
+
+    _run(run())

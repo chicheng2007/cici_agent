@@ -1,0 +1,31 @@
+"""Backend 抽象接口 —— TUI 核心只依赖这里。"""
+from __future__ import annotations
+
+from abc import ABC, abstractmethod
+from typing import Callable
+
+# 规范化事件回调（protocol.normalize_line 的输出）。
+# 可能在后台线程被调用；UI 层负责切回主线程（见 app.BackendMsg）。
+EventHandler = Callable[[dict], None]
+
+
+class Backend(ABC):
+    """通用后端接口。实现只负责把后端输出翻译成规范化事件。"""
+
+    label: str = "backend"
+
+    @abstractmethod
+    def start(self, on_event: EventHandler) -> None:
+        """启动后端并注册事件回调。启动失败可抛异常。"""
+
+    @abstractmethod
+    def send(self, text: str) -> None:
+        """发送一条用户消息。"""
+
+    @abstractmethod
+    def cancel(self) -> None:
+        """请求取消当前回合（尽力而为，不强制杀进程）。"""
+
+    @abstractmethod
+    def shutdown(self) -> None:
+        """干净关闭后端，不应长时间阻塞。"""

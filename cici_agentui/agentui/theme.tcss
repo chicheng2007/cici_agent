@@ -1,0 +1,117 @@
+/* AgentUI 主题 —— 淡蓝 (#7dd3fc / #8ecdf5) × 淡紫 (#c4b5fd / #a78bfa)，深色底 */
+Screen {
+    background: #14141f;
+    color: #d7e6f5;
+}
+
+#topbar {
+    height: 1;
+    background: #1a1a2e;
+    border-bottom: solid #2a2a44;
+    padding: 0 1;
+}
+.brand {
+    color: #8ecdf5;
+    text-style: bold;
+    width: 1fr;
+}
+.ver { color: #6b7290; width: auto; }
+.status { color: #a78bfa; width: auto; padding: 0 1; }
+
+#transcript {
+    height: 1fr;
+    padding: 1 2 0 2;
+    scrollbar-color: #2a2a44;
+}
+
+/* 用户消息：淡蓝 */
+.user-msg {
+    background: #1c2740;
+    border-left: thick #7dd3fc;
+    padding: 0 1;
+    margin: 0 0 1 0;
+    color: #d7e6f5;
+}
+
+/* 助手消息：淡紫 */
+.asst-msg {
+    background: #221e3a;
+    border-left: thick #c4b5fd;
+    padding: 0 1;
+    margin: 0 0 1 0;
+    color: #ddd6fe;
+}
+.asst-msg Markdown {
+    color: #ddd6fe;
+}
+.asst-msg Markdown H1, .asst-msg Markdown H2, .asst-msg Markdown H3 {
+    color: #c4b5fd;
+    text-style: bold;
+}
+.asst-msg Markdown Link { color: #8ecdf5; }
+
+/* 工具调用行：灰蓝，弱化处理 */
+.tool-msg {
+    color: #7f8db0;
+    background: #191927;
+    padding: 0 1;
+    margin: 0 0 1 0;
+}
+
+.thinking { color: #8ecdf5; text-style: italic; margin: 0 0 1 0; }
+
+.sys-dim   { color: #6b7290; margin: 0 0 1 0; }
+.sys-ok    { color: #7dd3fc; margin: 0 0 1 0; }
+.sys-err   { color: #e88a8a; margin: 0 0 1 0; }
+.sys-await { color: #c4b5fd; text-style: bold; margin: 0 0 1 0; }
+.sys-help  {
+    color: #d7e6f5;
+    background: #191927;
+    border-left: thick #a78bfa;
+    padding: 0 1;
+    margin: 0 0 1 0;
+}
+
+#welcome {
+    margin: 0 0 1 0;
+    padding: 0 1;
+    background: #191927;
+    border-left: thick #8ecdf5;
+    color: #8ea6c8;
+}
+#welcome .title {
+    color: #8ecdf5;
+    text-style: bold;
+}
+
+#composer {
+    height: 1;
+    layout: horizontal;
+    border-top: solid #2a2a44;
+    background: #1a1a2e;
+    padding: 0 1;
+}
+#glyph {
+    width: 2;
+    height: 1;
+    content-align: center middle;
+    color: #c4b5fd;
+    text-style: bold;
+}
+#entry {
+    height: 1;
+    border: none;
+    background: #1a1a2e;
+    color: #d7e6f5;
+    padding: 0;
+    margin: 0;
+}
+#entry:focus { border: none; }
+
+#footer {
+    height: 1;
+    background: #1a1a2e;
+    border-top: solid #2a2a44;
+    color: #6b7290;
+    padding: 0 1;
+}

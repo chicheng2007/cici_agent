@@ -1,0 +1,97 @@
+# cici_agentui/ — AgentUI：通用终端聊天前端
+
+淡蓝 × 淡紫、Claude Code 风格的 TUI。**通用**：不绑定任何特定后端；
+**模块化**：协议 / 接口 / 适配器 / 组件 / 应用分层；**不抢活**：核心零后端业务，
+后端输出到事件的翻译全部在适配器层完成。
+
+```
+cici_agentui/
+├── pyproject.toml / requirements.txt
+├── agentui/
+│   ├── protocol.py        # 唯一契约：规范化事件 + JSONL 编解码（纯函数）
+│   ├── backend.py         # Backend 抽象接口（start/send/cancel/shutdown）
+│   ├── adapters/          # 后端翻译层（核心不知道它们的存在）
+│   │   ├── subprocess_jsonl.py  # 通用子进程适配器：任何会说本协议的命令都能接
+│   │   ├── cici_bridge.py       # cici bridge 适配器（--adapter cici）
+│   │   └── demo.py              # 回显演示适配器（仅测试/UI 演示）
+│   ├── widgets.py         # 可复用组件（HistoryInput 等）
+│   ├── theme.tcss         # 淡蓝 #7dd3fc × 淡紫 #c4b5fd 深色主题
+│   ├── app.py             # AgentUI：只做布局、渲染事件、调度命令
+│   └── __main__.py        # CLI 入口
+└── tests/                 # protocol / adapters / pilot 冒烟
+```
+
+## 快速开始
+
+```bash
+cd cici_agentui
+pip install -r requirements.txt
+python -m agentui --demo                 # 演示适配器，开箱即跑
+python -m agentui --backend "my-agent"   # 接入任意 JSONL 后端
+agentui --print-protocol                 # 打印协议文档
+
+# 接入 cici bridge（--cwd 指向仓库的 ctf/ 以便 import cici；--workdir 相对该目录）
+python -m agentui --adapter cici --cwd ../ctf \
+  --backend "python -m cici bridge --workdir ./work --model deepseek-flash"
+```
+
+## 架构原则
+
+1. **核心只认规范化事件**（`protocol.py`）：ready / assistant / tool / status /
+   ask / done / error / log。渲染与调度到此为止。
+2. **后端翻译在适配器**：`SubprocessJsonlBackend` 只管进程生命周期与逐行翻译，
+   不含任何业务语义。接入协议特殊的后端 = 自己写一个 `Backend` 实现，
+   **不要**往核心里加 if/else。
+3. **UI 组件可复用**：`widgets.py` 与 `theme.tcss` 不含后端逻辑。
+
+## 协议（v1）
+
+输出方向（后端 → TUI，stdout，每行一个 JSON）：
+
+| kind | 含义 | data |
+|---|---|---|
+| ready | 就绪 | label?/workspace? |
+| assistant | 助手文本分片（流式追加） | text |
+| tool | 工具调用行 | name, brief |
+| status | 状态行 | text |
+| ask | 询问用户输入 | text |
+| done | 回合结束 | reason |
+| error | 错误 | text |
+| log | 原始日志 | text |
+
+输入方向（TUI → 后端，stdin）：`{"type":"user","text":...}`、
+`{"type":"cancel"}`、`{"type":"shutdown"}`。
+
+兼容：类型键可用 kind/type/event；负载放 data 或平级键；未知 kind 降级为 log。
+
+内置子进程翻译器（`--adapter`）：
+
+- `jsonl`（默认）：直接按上表通用协议解析。
+- `cici`：接 `python -m cici bridge`。负载字段按 cici 协议翻译：
+  `assistant.content → text`、`tool_start.arguments → brief`、`fatal.error → text`；
+  `awaiting_input` 只把界面切到等待输入（不重复展示上一段回复）；
+  `finished` 汇总行与 `user_input` 回显丢弃；关闭时发 `{"type":"exit"}`
+  （bridge 只认它）。bridge 的 stdin 协议没有 cancel，esc 中断会提示不支持。
+
+## 接一个新后端（示例）
+
+协议特殊的后端，写一个 20 行左右的适配器放到你自己的项目里：
+
+```python
+from agentui.backend import Backend
+
+class MyBackend(Backend):
+    label = "my-agent"
+    def start(self, on_event): ...   # 起进程/连服务，把输出翻译成 protocol 事件
+    def send(self, text): ...
+    def cancel(self): ...
+    def shutdown(self): ...
+
+AgentUI(backend=MyBackend()).run()
+```
+
+## 测试
+
+```bash
+python -m pytest tests/ -q
+```

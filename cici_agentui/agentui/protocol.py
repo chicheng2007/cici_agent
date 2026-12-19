@@ -1,0 +1,98 @@
+"""通用事件协议 —— TUI 与后端之间的唯一契约。
+
+核心只渲染"规范化事件"，不知道任何具体后端的业务协议；
+后端输出 → 规范化事件 的翻译由适配器层（adapters/）完成。
+
+输出方向（后端 → TUI，stdout，每行一个 JSON 对象）：
+  ready      后端就绪          data: {"label": str, "workspace": str}（均可选）
+  assistant  助手文本分片      data: {"text": str}   —— 流式追加到当前回复
+  tool       工具调用          data: {"name": str, "brief": str}
+  status     状态/信息行       data: {"text": str}
+  ask        后端询问用户      data: {"text": str}
+  done       本回合结束        data: {"reason": str}
+  error      错误              data: {"text": str}
+  log        原始日志          data: {"text": str}
+
+输入方向（TUI → 后端，stdin，每行一个 JSON 对象）：
+  {"type": "user", "text": "..."}   用户消息
+  {"type": "cancel"}                请求取消当前回合（如何中断由后端决定）
+  {"type": "shutdown"}              干净退出
+
+兼容性：事件类型键可用 kind / type / event 之一；负载放 data 里或与类型键平级。
+无法识别的行一律降级为 log，不丢信息。
+"""
+from __future__ import annotations
+
+import json
+from typing import Optional
+
+PROTOCOL_VERSION = "1"
+
+READY = "ready"
+ASSISTANT = "assistant"
+TOOL = "tool"
+STATUS = "status"
+ASK = "ask"
+DONE = "done"
+ERROR = "error"
+LOG = "log"
+
+KINDS = (READY, ASSISTANT, TOOL, STATUS, ASK, DONE, ERROR, LOG)
+
+# 常见别名只翻译"键名"，不翻译业务语义；未命中则原样透传，仍不认识则降级 log。
+_KIND_ALIASES = {
+    "message": ASSISTANT, "text": ASSISTANT, "delta": ASSISTANT, "chunk": ASSISTANT,
+    "output": ASSISTANT, "token": ASSISTANT,
+    "tool_start": TOOL, "tool_call": TOOL, "tool_use": TOOL, "tool_result": TOOL,
+    "thinking": STATUS, "info": STATUS, "notice": STATUS, "progress": STATUS,
+    "question": ASK, "awaiting_input": ASK, "input_required": ASK,
+    "finished": DONE, "end": DONE, "complete": DONE, "turn_end": DONE,
+    "fatal": ERROR, "exception": ERROR, "fail": ERROR,
+    "debug": LOG, "stderr": LOG, "stdout": LOG, "trace": LOG,
+}
+
+
+def normalize_line(line: str) -> Optional[dict]:
+    """后端输出的一行 → 规范化事件 {"kind": ..., "data": {...}}。
+
+    纯函数，便于单测。空行返回 None；JSON 解析失败或未知 kind 降级为 log。
+    """
+    line = line.strip()
+    if not line:
+        return None
+    try:
+        obj = json.loads(line)
+    except (json.JSONDecodeError, ValueError):
+        return {"kind": LOG, "data": {"text": line[:400]}}
+    if not isinstance(obj, dict):
+        return {"kind": LOG, "data": {"text": str(obj)[:400]}}
+
+    kind = str(obj.get("kind") or obj.get("type") or obj.get("event") or "").strip().lower()
+    kind = _KIND_ALIASES.get(kind, kind)
+    if kind not in KINDS:
+        kind = LOG
+
+    data = obj.get("data")
+    if not isinstance(data, dict):
+        # 容忍负载直接写在兄弟键上
+        data = {k: v for k, v in obj.items() if k not in ("kind", "type", "event", "data")}
+    return {"kind": kind, "data": data}
+
+
+# ---------- 输入方向编码 ----------
+
+def encode_user(text: str) -> str:
+    return json.dumps({"type": "user", "text": text}, ensure_ascii=False) + "\n"
+
+
+def encode_cancel() -> str:
+    return json.dumps({"type": "cancel"}, ensure_ascii=False) + "\n"
+
+
+def encode_shutdown() -> str:
+    return json.dumps({"type": "shutdown"}, ensure_ascii=False) + "\n"
+
+
+def protocol_document() -> str:
+    """Markdown 协议文档（--print-protocol / README 引用）。"""
+    return (__doc__ or "").strip()

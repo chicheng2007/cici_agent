@@ -1,0 +1,61 @@
+"""入口：python -m agentui [--demo | --backend "命令 [参数...]"]"""
+from __future__ import annotations
+
+import argparse
+import shlex
+import sys
+
+from . import __version__, protocol
+from .adapters import CiciBridgeBackend, DemoBackend, SubprocessJsonlBackend
+from .app import AgentUI
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(
+        prog="agentui",
+        description="通用终端聊天前端（淡蓝×淡紫）。核心不含后端业务，后端经适配器接入。",
+    )
+    g = p.add_mutually_exclusive_group()
+    g.add_argument("--demo", action="store_true",
+                   help="内置回显演示适配器（仅测试/UI 演示，非真实 agent）")
+    g.add_argument("--backend", metavar="CMD",
+                   help='连接子进程后端：JSONL over stdio 协议命令，如 --backend "my-agent --flag"')
+    p.add_argument("--adapter", choices=("jsonl", "cici"), default="jsonl",
+                   help="子进程输出翻译器：jsonl=通用协议（默认），cici=cici bridge 协议")
+    p.add_argument("--cwd", default=None, help="后端工作目录（默认当前目录）")
+    p.add_argument("--title", default=None, help="顶栏标题")
+    p.add_argument("--print-protocol", action="store_true", help="打印协议文档后退出")
+    p.add_argument("--version", action="version", version=f"agentui {__version__}")
+    return p
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    if args.print_protocol:
+        print(protocol.protocol_document())
+        return 0
+
+    if args.adapter != "jsonl" and not args.backend:
+        print("[agentui] --adapter 需要配合 --backend 使用", file=sys.stderr)
+        return 2
+
+    if args.backend:
+        if args.adapter == "cici":
+            backend = CiciBridgeBackend(
+                argv=shlex.split(args.backend), cwd=args.cwd,
+            )
+        else:
+            backend = SubprocessJsonlBackend(
+                argv=shlex.split(args.backend), cwd=args.cwd,
+            )
+    else:
+        if not args.demo:
+            print("[agentui] 未指定后端，使用内置演示适配器 --backend 接入真实后端", file=sys.stderr)
+        backend = DemoBackend()
+
+    AgentUI(backend=backend, title=args.title).run()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
