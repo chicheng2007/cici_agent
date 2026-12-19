@@ -43,6 +43,8 @@ class Challenge:
     hint_budget: int = 2
     #: 脱困：步数超阈值 / 无进展时注入的一段提示（空 = 不启用）
     escape_hint: str = ""
+    #: 脱困时一并拼进提示的技能名（只允许小技能 ≤2KB；空 = 不拼）
+    escape_skill: str = ""
     escape_after: int = 14
     #: 停滞判定：连续多少步命令特征相似（0 = 关闭；运行时 --stagnation 可覆盖）
     stagnation_threshold: int = 0
@@ -152,6 +154,7 @@ def load(path: str | Path) -> Challenge:
         hint_library=hint_library,
         hint_budget=int(raw.get("hint_budget", 2) or 2),
         escape_hint=str(raw.get("escape_hint") or ""),
+        escape_skill=str(raw.get("escape_skill") or "").strip(),
         escape_after=int(raw.get("escape_after", 14) or 14),
         stagnation_threshold=int(raw.get("stagnation_threshold", 0) or 0),
         stagnation_window=int(raw.get("stagnation_window", 0) or 0),

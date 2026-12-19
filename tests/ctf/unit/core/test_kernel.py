@@ -361,6 +361,35 @@ class TestEscape(unittest.TestCase):
         self.assertEqual(seen[-1]["last_tool"], "exec")
 
 
+class TestAfterDispatch(unittest.TestCase):
+    def test_note_appended_to_tool_message(self):
+        seen = []
+
+        def hook(name, args, result):
+            seen.append((name, args, result))
+            return result + "\nNOTE"
+
+        script = [call("exec", {"command": "a"}), answer("done")]
+        k, _ = make(script, after_dispatch=hook)
+        r = k.run(Task(instruction="x"))
+        tool_msgs = [m for m in r.messages if m.get("role") == "tool"]
+        self.assertTrue(tool_msgs)
+        self.assertIn("NOTE", tool_msgs[-1]["content"])
+        self.assertEqual(seen[-1][0], "exec")
+        self.assertEqual(seen[-1][1], {"command": "a"})
+        self.assertEqual(seen[-1][2], "ok:exec")
+
+    def test_hook_exception_keeps_result(self):
+        def hook(name, args, result):
+            raise RuntimeError("boom")
+
+        script = [call("exec", {"command": "a"}), answer("done")]
+        k, _ = make(script, after_dispatch=hook)
+        r = k.run(Task(instruction="x"))
+        tool_msgs = [m for m in r.messages if m.get("role") == "tool"]
+        self.assertEqual(tool_msgs[-1]["content"], "ok:exec")
+
+
 class TestHardTimeout(unittest.TestCase):
     def test_hard_timeout_raises(self):
         """socket timeout 抓不到慢速流式响应，硬超时要能中断。"""

@@ -2,6 +2,7 @@
 from .ctf import (
     FLAG_RE,
     SYSTEM_PROMPT,
+    annotate_tool_result,
     find_flag,
     make_check,
     make_escape,
@@ -10,4 +11,4 @@ from .ctf import (
 )
 
 __all__ = ["make_check", "make_escape", "system_prompt", "write_writeup",
-           "find_flag", "FLAG_RE", "SYSTEM_PROMPT"]
+           "find_flag", "FLAG_RE", "SYSTEM_PROMPT", "annotate_tool_result"]

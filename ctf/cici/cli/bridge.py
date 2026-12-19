@@ -35,7 +35,7 @@ import time
 from pathlib import Path
 
 from ..core import Budget, Kernel, OpenAILLM, Recorder, Task
-from ..drivers import make_check, system_prompt
+from ..drivers import annotate_tool_result, make_check, system_prompt
 from ..skills import SkillBook, load_skills
 from ..tools import build
 from . import runner
@@ -163,6 +163,7 @@ def bridge(args) -> int:
         llm=llm, dispatch=dispatch, tools=specs,
         system=system_prompt(ws, has_skills=bool(len(skill_book)),
                              tools=specs, wsl=(os.name == "nt")),
+        after_dispatch=annotate_tool_result,
         recorder=rec,
         on_event=lambda e: _emit({"kind": e.kind, "step": e.step,
                                   "data": getattr(e, "data", None)}),

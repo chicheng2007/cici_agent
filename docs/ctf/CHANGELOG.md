@@ -2,6 +2,29 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本约定见 `VERSIONING.md`。
 
+## [0.26.0] - 2026-12-19
+
+**脱困自动带技能正文（`escape_skill`）+ 内核 `after_dispatch` 钩子 + 工具结果卡住特征自动注记。**
+unittest 343 → 354（+11），pytest 373 不变。
+
+### 新增
+
+- `challenge.yaml` 新增 `escape_skill`（`Challenge.escape_skill` / `RunSpec.escape_skill`）：
+  脱困时把指定技能正文一并拼进提示，不用等模型自己调 `skill()`；空 = 不拼。
+  `--no-escape` 同时清空 `escape_hint` / `escape_skill`（`run` 与 `batch` 均支持），`bench` 透传
+- `runner.compose_escape(hint, skill_name, book)`：把 `escape_hint` 与技能正文拼成脱困文本；
+  技能不存在或正文 > **2048 字节**（UTF-8）抛 `RunnerError`（`packed-riscv-re` 565B、
+  `reverse-lite` 487B 可带；`ctf-web` 等 16–21KB 大技能会被拒）；只有 skill 没有 hint 也会建脱困钩子
+- 内核 `Kernel(..., after_dispatch=None)`：每次工具执行后调用 `(name, args, result) -> result`；
+  钩子异常被吞掉、原结果不受影响；`parse_error` 早退分支不注记
+- `drivers.ctf.annotate_tool_result`：工具结果命中「卡住特征」（`Misaligned` / `Capstone returned 0` /
+  `capstone ... Traceback|error` / `import capstone`）时在 tool 结果尾部追加
+  `【系统】capstone 反复失败 —— 别再调对齐参数：用 disasm 工具…`（幂等，写在 tool 消息里模型必读）；
+  `runner` / `chat` / `bridge` / `resume` 的 `Kernel` 均已接线
+- 测试：`escape_skill` 配置解析、`compose_escape` 正常/空 hint/不存在/3KB 超限、`after_dispatch`
+  追加注记与异常不丢结果、`annotate_tool_result` 命中/幂等/正常不变、`--no-escape` 清空 skill、
+  `bench` 透传（+11）
+
 ## [0.25.0] - 2026-12-19
 
 **自适应脱困（行为反馈式升级）：上次提醒后换了工具就静默收工，没换则升级措辞并点名工具。**

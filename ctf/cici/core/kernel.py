@@ -349,6 +349,7 @@ class Kernel:
         stagnation_window: int = 0,   # <=1 等价关闭（repeat_count 恒 0），建议 >=3
         stagnation_threshold: int = 0,  # 命令特征连续相似的步数阈值，0 = 关闭
         escape_after: Callable[[dict], str | None] | None = None,
+        after_dispatch: Callable[[str, dict, str], str] | None = None,
         strict_resume: bool = False,
         keep_last_units: int = 0,
         inbox: "queue.Queue[str | None] | None" = None,
@@ -376,6 +377,9 @@ class Kernel:
         #: 脱困钩子：每步开始时调用，返回文本就注入一条 user 消息。
         #: 入参 {"step", "cost", "stuck", "prompt_tokens", "last_tool"}；只观测+提示，内核不做判断。
         self.escape_after = escape_after
+        #: 工具调用后的观察/注记钩子：(name, args, 结果文本) -> 新结果文本。
+        #: 只拿来追加注记，异常会被吞掉，绝不能弄丢工具结果。
+        self.after_dispatch = after_dispatch
         self._stuck_streak = 0
         self._escape_texts: set[str] = set()
         self.strict_resume = strict_resume
@@ -862,13 +866,21 @@ class Kernel:
         try:
             out = self.dispatch(c["name"], c.get("arguments") or {})
         except Exception as e:
-            return f"工具执行失败: {type(e).__name__}: {e}"
-        if isinstance(out, str):
-            return out
-        try:
-            return json.dumps(out, ensure_ascii=False)
-        except (TypeError, ValueError):
-            return str(out)
+            out_s = f"工具执行失败: {type(e).__name__}: {e}"
+        else:
+            if isinstance(out, str):
+                out_s = out
+            else:
+                try:
+                    out_s = json.dumps(out, ensure_ascii=False)
+                except (TypeError, ValueError):
+                    out_s = str(out)
+        if self.after_dispatch is not None:
+            try:
+                out_s = self.after_dispatch(c["name"], c.get("arguments") or {}, out_s) or out_s
+            except Exception:
+                pass          # 观察钩子绝不能弄掉工具结果
+        return out_s
 
     def _sentinel(self, c: dict) -> dict:
         return {"role": "tool", "tool_call_id": c["id"], "name": c["name"], "content": ORPHAN_TEXT}

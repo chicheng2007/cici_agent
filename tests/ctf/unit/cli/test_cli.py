@@ -490,6 +490,42 @@ class TestCmdRunWiring(unittest.TestCase):
         self.assertEqual(seen[1].stagnation_threshold, 0)
         self.assertEqual(seen[1].stagnation_window, 6)
 
+    def test_cmd_run_no_escape_clears_escape_skill(self):
+        import contextlib
+        import io
+        from cici.cli import main as cli_main
+
+        seen = []
+        orig = runner.run_once
+
+        def fake(spec, on_event=None):
+            seen.append(spec)
+            return {"run": "r", "model": spec.model, "hint_name": spec.hint_name,
+                    "reason": "success", "steps": 1, "elapsed_s": 0.0, "cost": 0.0,
+                    "cache_hit_rate": 0.0, "ok": True}
+
+        runner.run_once = fake
+        try:
+            with tempfile.TemporaryDirectory() as d:
+                p = Path(d) / "t1"
+                p.mkdir()
+                (p / "challenge.yaml").write_text(
+                    "name: t1\nexpect: flag{x}\nescape_hint: 换工具\n"
+                    "escape_skill: small\nhints:\n  A: null\nmodels: [deepseek-flash]\n",
+                    encoding="utf-8")
+                with contextlib.redirect_stdout(io.StringIO()):
+                    rc1 = cli_main(["run", str(p), "--model", "deepseek-flash", "--hint", "A",
+                                    "--tag", "_unittest_esc1"])
+                    rc2 = cli_main(["run", str(p), "--model", "deepseek-flash", "--hint", "A",
+                                    "--no-escape", "--tag", "_unittest_esc2"])
+        finally:
+            runner.run_once = orig
+        self.assertEqual((rc1, rc2), (0, 0))
+        self.assertEqual(seen[0].escape_skill, "small")
+        self.assertEqual(seen[0].escape_hint, "换工具")
+        self.assertEqual(seen[1].escape_skill, "")
+        self.assertEqual(seen[1].escape_hint, "")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -17,7 +17,7 @@ from pathlib import Path
 
 from .. import __version__
 from ..core import Kernel, OpenAILLM, Recorder, Task, Budget
-from ..drivers import make_check, system_prompt, write_writeup
+from ..drivers import annotate_tool_result, make_check, system_prompt, write_writeup
 from ..tools import build
 from . import bridge, chat, config, runner
 
@@ -93,6 +93,7 @@ def cmd_run(args) -> int:
                     stagnation_window=ch.stagnation_window,
                     hints_library=ch.hint_library, hint_budget=ch.hint_budget,
                     escape_hint="" if args.no_escape else ch.escape_hint,
+                    escape_skill="" if args.no_escape else ch.escape_skill,
                     escape_after=ch.escape_after,
                     pty=ch.pty, secret_files=ch.secret_files, tools=ch.tools,
                     steps=steps, cost=cost, seconds=seconds,
@@ -141,7 +142,9 @@ def cmd_batch(args) -> int:
                     model=m, hint=v,
                         hint_name=k, tag=tag,
                         hints_library=ch.hint_library, hint_budget=ch.hint_budget,
-                        escape_hint=ch.escape_hint, escape_after=ch.escape_after,
+                        escape_hint="" if args.no_escape else ch.escape_hint,
+                        escape_skill="" if args.no_escape else ch.escape_skill,
+                        escape_after=ch.escape_after,
                         stagnation_threshold=ch.stagnation_threshold,
                         stagnation_window=ch.stagnation_window,
                         pty=ch.pty, secret_files=ch.secret_files, tools=ch.tools,
@@ -235,6 +238,7 @@ def cmd_resume(args) -> int:
     rec = Recorder(run_dir / "transcript.jsonl", model=model)
     kernel = Kernel(llm=llm, dispatch=dispatch, tools=specs,
                     system=system_prompt(ws, s.get("hint"), wsl=(os.name == "nt")), recorder=rec,
+                    after_dispatch=annotate_tool_result,
                     on_event=None if args.quiet else _print_event)
     result = kernel.resume(
         run_dir / "transcript.jsonl",
@@ -340,6 +344,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--model", action="append")
     p.add_argument("--out", help="汇总 md 路径")
     p.add_argument("--allow-loose", action="store_true")
+    p.add_argument("--no-escape", action="store_true",
+                   help="关闭脱困注入（默认按 challenge.yaml 的 escape_hint / escape_skill）")
     p.add_argument("--quiet", action="store_true")
     p.set_defaults(func=cmd_batch)
 

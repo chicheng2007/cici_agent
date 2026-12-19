@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from ..core import Budget, Kernel, OpenAILLM, Recorder, Task
-from ..drivers import make_check, make_escape, system_prompt, write_writeup
+from ..drivers import annotate_tool_result, make_check, make_escape, system_prompt, write_writeup
 from ..mcp import McpHub, McpServerConfig, load_config
 from ..skills import SkillBook, load_skills
 from ..tools import build
@@ -198,6 +198,7 @@ class RunSpec:
     hints_library: dict[str, str] | None = None
     hint_budget: int = 2
     escape_hint: str = ""
+    escape_skill: str = ""
     escape_after: int = 14
     pty: bool = False
     secret_files: list[str] = field(default_factory=list)
@@ -207,6 +208,19 @@ class RunSpec:
     quiet: bool = False
     #: MCP server 配置列表（为空则不接 MCP）
     mcp_servers: list[McpServerConfig] | None = None
+
+
+def compose_escape(hint: str, skill_name: str, book) -> str:
+    """把 escape_hint 和（可选）技能正文拼成脱困文本。技能不存在 / 太大 → RunnerError。"""
+    if not skill_name:
+        return hint
+    s = book.skills.get(skill_name) if book else None
+    if s is None:
+        raise RunnerError(f"escape_skill={skill_name!r} 不存在（可用：{', '.join(book.skills) if book else '无'}）")
+    body = s.body.strip()
+    if len(body.encode("utf-8")) > 2048:
+        raise RunnerError(f"escape_skill={skill_name!r} 正文 {len(body.encode())}B > 2048B：脱困提示不能带大技能")
+    return (hint + "\n\n" if hint else "") + f"【技能：{s.name}】\n{body}"
 
 
 def run_once(spec: RunSpec, on_event=None) -> dict:
@@ -248,6 +262,7 @@ def run_once(spec: RunSpec, on_event=None) -> dict:
 
     # 技能目录：引擎根下的 skills/（没有就空）
     skill_book = SkillBook(load_skills(skills_dir()))
+    esc = compose_escape(spec.escape_hint, spec.escape_skill, skill_book)
     # 按题型启用：基础四个永远有，其余看 challenge.yaml 的 tools:
     enabled = set(spec.tools)
 
@@ -294,8 +309,8 @@ def run_once(spec: RunSpec, on_event=None) -> dict:
                              (list(spec.hints_library) or None) if "hint" in enabled else None,
                              has_skills=("skills" in enabled and bool(len(skill_book))),
                              tools=specs, wsl=(os.name == "nt")),
-        escape_after=(make_escape(spec.escape_hint, after_steps=spec.escape_after)
-                      if spec.escape_hint else None),
+        escape_after=(make_escape(esc, after_steps=spec.escape_after) if esc else None),
+        after_dispatch=annotate_tool_result,
         stagnation_threshold=spec.stagnation_threshold,
         stagnation_window=spec.stagnation_window,
         recorder=rec, on_event=emit,   # 永远挂：emit 内部再决定要不要转发给调用方

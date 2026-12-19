@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 from cici.core import Result
-from cici.drivers import find_flag, make_check, make_escape, system_prompt, write_writeup
+from cici.drivers import annotate_tool_result, find_flag, make_check, make_escape, system_prompt, write_writeup
 
 
 def msg(role, content):
@@ -26,6 +26,26 @@ class TestSystemPrompt(unittest.TestCase):
         text = system_prompt(Path("/tmp/ws"))
         self.assertIn("disasm", text)
         self.assertIn("不要自己手写 capstone", text)
+
+
+class TestAnnotateToolResult(unittest.TestCase):
+    def test_capstone_signature_appends_note(self):
+        raw = "Traceback (most recent call last):\ncapstone.CsError: Misaligned instruction"
+        out = annotate_tool_result("py", {}, raw)
+        self.assertTrue(out.startswith(raw.rstrip()))
+        self.assertIn("【系统】", out)
+        self.assertIn("disasm", out)
+
+    def test_idempotent(self):
+        raw = "capstone returned 0 instructions"
+        once = annotate_tool_result("py", {}, raw)
+        twice = annotate_tool_result("py", {}, once)
+        self.assertEqual(once, twice)
+        self.assertEqual(once.count("【系统】"), 1)
+
+    def test_normal_and_empty_unchanged(self):
+        self.assertEqual(annotate_tool_result("exec", {}, "hello"), "hello")
+        self.assertEqual(annotate_tool_result("exec", {}, ""), "")
 
 
 class TestMakeEscape(unittest.TestCase):

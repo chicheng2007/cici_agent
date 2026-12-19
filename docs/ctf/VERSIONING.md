@@ -111,6 +111,7 @@
 | `0.23.0` | 新可选工具 `disasm`：自动降级反汇编（capstone → llvm-mc → llvm-objdump → objdump），`arch=auto` 判 ELF e_machine，文件偏移切片 + limit |
 | `0.24.0` | 脱困提示可重复 + 升级（`max_times=3` / `cooldown=8`，文案带第 N 次）；`SYSTEM_PROMPT` 指引反汇编优先用 `disasm` |
 | `0.25.0` | 自适应脱困（行为反馈式）：`escape_after` state 加 `last_tool`；换工具即静默收工，没换则升级措辞并点名工具 |
+| `0.26.0` | `escape_skill` 脱困自动带技能正文（≤2KB 小技能）+ `Kernel(after_dispatch=...)` 钩子 + `annotate_tool_result` 工具结果卡住特征自动注记 |
 
 **未来工作不预分配版本号。** 下一版叫什么、是 MINOR 还是 PATCH，等做完、看它到底动了什么再定。
 预先写 `0.x.0` 会让文档出现一堆实际不存在的版本，对着它核对只会误导。

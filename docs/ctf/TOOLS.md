@@ -87,6 +87,13 @@ WSL 分支会保留 `SYSTEMROOT`（`clean_env` 会剔除它，没它 `wsl.exe` �
 Windows 可用 `exec(wsl=true)`。实测：LLVM 14 的 `llvm-objdump` 没有 `-b binary`，本机 GNU objdump 无
 riscv 目标（`can't use supplied machine riscv:rv64`），所以 raw 字节靠 capstone / llvm-mc。
 
+**工具结果自动注记（v0.26.0）**：`Kernel(after_dispatch=annotate_tool_result)` 在工具结果返回模型前检查
+「卡住特征」（`Misaligned` / `Capstone returned 0` / `capstone ... Traceback|error` / `import capstone`），
+命中就在 tool 结果尾部追加一行 `【系统】capstone 反复失败 —— 别再调对齐参数：用 disasm 工具…`。
+注记写在 tool 消息里（模型必读），幂等不重复追加；钩子异常被吞掉不影响原结果；`parse_error` 不注记。
+`runner` / `chat` / `bridge` / `resume` 已全部接线。脱困侧 `escape_skill`（v0.26.0）可把 ≤2KB 的小技能正文
+（如 `packed-riscv-re` 565B）在脱困时自动拼进提示，无需模型先调 `skill()`。
+
 ```json
 {
   "type": "function",

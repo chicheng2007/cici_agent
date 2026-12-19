@@ -158,6 +158,24 @@ def find_flag(result: Result, expect: str | None = None) -> str | None:
     return result.last_text
 
 
+_TOOL_HINT_RULES = [
+    (re.compile(r"Misaligned|Capstone\s+returned\s+0|capstone.*(?:Traceback|error)|import capstone", re.I),
+     "【系统】capstone 反复失败 —— 别再调对齐参数：用 disasm 工具（自动在 capstone→llvm-mc→llvm-objdump 间降级）"
+     "，或 llvm-mc --disassemble --triple=riscv64。"),
+]
+
+
+def annotate_tool_result(name: str, args: dict, result: str) -> str:
+    """工具结果里出现「卡住特征」→ 尾部追加一行系统注记（写在 tool 结果里，模型必读）。
+    幂等：已经有这条注记就不重复加。"""
+    if not result:
+        return result
+    for rx, note in _TOOL_HINT_RULES:
+        if rx.search(result) and note not in result:
+            return result.rstrip() + "\n" + note
+    return result
+
+
 def make_escape(hint_text: str, *, after_steps: int = 14, stuck_after: int = 3,
                 cost_ratio: float = 0.6, max_times: int = 3, cooldown: int = 8) -> Callable[[dict], str | None]:
     """脱困钩子（自适应版）。
