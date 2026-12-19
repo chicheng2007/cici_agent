@@ -42,6 +42,9 @@ MAX_RECV = 256 * 1024
 #: 会话里最多同时存在这么多个
 MAX_SESSIONS = 4
 
+SNIPPET = "PTY 会话"
+GUIDELINES = ["交互式程序用 session。"]
+
 
 class Session:
     def __init__(self, argv: list[str], cwd: Path, env: dict[str, str] | None = None):

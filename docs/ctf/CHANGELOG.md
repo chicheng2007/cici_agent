@@ -2,6 +2,42 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本约定见 `VERSIONING.md`。
 
+## [0.27.0] - 2026-12-19
+
+**对齐 Pi（全维度）：推理链跨轮回传 + 显式 thinking/effort + SSE 流式 + 上下文压缩 + 工具并行 + 提示零策略。**
+unittest 354 → 390（+36），pytest 373 不变，cici_agentui 55 不变。
+
+### 新增
+
+- `sanitize(keep_reasoning=True)` 回放 assistant 的 `reasoning_content`（DeepSeek 多轮思考链）；
+  `Kernel(replay_reasoning=...)`（默认 False 保持旧行为，runner 传 True）；400 且错误含 `reasoning_content`
+  → 自动关回放、pop 掉历史里的该字段、emit `reasoning_replay_disabled` 后立即重试（不退避、不耗次数）
+- `OpenAILLM(thinking=..., stream=...)`：`thinking:{type:enabled}` + `reasoning_effort`（默认 `high`，
+  `CICI_REASONING_EFFORT` 覆盖；只对 deepseek/glm 发，`runner.thinking_supported` 门控）；默认 **SSE 流式**
+  （`CICI_STREAM=0` 关回非流式、`CICI_STREAM_IDLE_TIMEOUT` 空闲看门、400 自动降级非流式）；`_finish_reason` 带回内核
+- `drivers/compact.py::Compactor`：token 估算触发（reserve 16k / keep 20k）→ 整单元切分 → 结构化摘要
+  （首次 / UPDATE）追加到尾部；`report_external_usage("compact", usage)` 计入成本；失败 / length / 空摘要不落盘
+- 内核：`before_call` noop 快路径（返回同一对象 → 不 deepcopy、不校验、不 emit/record；原地改仍能被识别）；
+  同一步多个 tool_call **并行**执行（`session/pty` 串行；`_dump` 落盘 seq 加锁；soft-stop 仍补哨兵）；
+  `_finish_reason=="length"` 时整批 tool_call 判错不执行（提示模型重发完整参数）
+- 系统提示分段化：`<tools>/<rules>/<model>/<cwd>`，工具自带 `SNIPPET`/`GUIDELINES`（`tools.tool_meta()`，
+  `skill`/`get_hint` 也补了）；`SYSTEM_PROMPT` 的 6 条工作方式 + disasm 指引删除（改由工具 guideline 提供）
+- 14 题 `challenges/*/README.md` 对齐为「目标 / 文件 / 运行 / 判据」四段
+
+### 变更
+
+- `runner` / `chat` / `bridge` / `resume`：默认 `replay_reasoning=True`、`thinking=True`（按 provider 门控），
+  `system_prompt()` 增 `model=` / `provider=`；`runner` 默认接 `Compactor`（`CONTEXT_TOKENS` 按模型给窗口）
+- `_track_stagnation`：既无阈值也无脱困钩子时直接返回（省每工具一次命令签名）
+- 保留：skills / get_hint / escape（default 能力不动）；判据仍只看 `content`（不看 reasoning）
+
+### 测试
+
+- `tests/ctf/unit` 新增 6 个文件（同 `tests/ctf_lite/unit`）：`test_reasoning_replay.py`、`test_prompt_meta.py`、
+  `test_compact.py`、`test_parallel_length.py`、`test_kernel_thin.py`、`test_stream.py` → 共 390
+- `test_ctf.py::test_disasm_guidance` 改由工具 guideline 断言；legacy `test_kernel_loop.py::test_noop`
+  随契约改（noop 快路径不再 emit compacted）
+
 ## [0.26.0] - 2026-12-19
 
 **脱困自动带技能正文（`escape_skill`）+ 内核 `after_dispatch` 钩子 + 工具结果卡住特征自动注记。**

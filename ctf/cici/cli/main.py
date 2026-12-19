@@ -234,11 +234,14 @@ def cmd_resume(args) -> int:
         except Exception:
             tools = []
     specs, dispatch = build(ws, run_dir / "artifacts", tools=tools)
-    llm = OpenAILLM(base_url=runner.base_url_for(provider, env), api_key=key, model=model, timeout=300)
+    llm = OpenAILLM(base_url=runner.base_url_for(provider, env), api_key=key, model=model,
+                    timeout=300, thinking=runner.thinking_supported(provider))
     rec = Recorder(run_dir / "transcript.jsonl", model=model)
     kernel = Kernel(llm=llm, dispatch=dispatch, tools=specs,
-                    system=system_prompt(ws, s.get("hint"), wsl=(os.name == "nt")), recorder=rec,
-                    after_dispatch=annotate_tool_result,
+                    system=system_prompt(ws, s.get("hint"), model=model, provider=provider,
+                                         wsl=(os.name == "nt")),
+                    recorder=rec, after_dispatch=annotate_tool_result,
+                    replay_reasoning=True,
                     on_event=None if args.quiet else _print_event)
     result = kernel.resume(
         run_dir / "transcript.jsonl",

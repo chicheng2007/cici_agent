@@ -23,9 +23,13 @@ class TestSystemPrompt(unittest.TestCase):
         self.assertNotIn("wsl=true", text)
 
     def test_disasm_guidance(self):
-        text = system_prompt(Path("/tmp/ws"))
-        self.assertIn("disasm", text)
-        self.assertIn("不要自己手写 capstone", text)
+        # 反汇编指引改由工具自带的 GUIDELINES 提供（不再写死在 SYSTEM_PROMPT 里）
+        specs = [{"type": "function", "function": {"name": "disasm", "description": "反汇编"}}]
+        text = system_prompt(Path("/tmp/ws"), tools=specs, model="deepseek-flash", provider="deepseek")
+        self.assertIn("- disasm:", text)
+        self.assertIn("手写 capstone", text)
+        # 零策略原则：提示里不再有手写的解题策略句
+        self.assertNotIn("拿到真 flag 后直接回答", text)
 
 
 class TestAnnotateToolResult(unittest.TestCase):

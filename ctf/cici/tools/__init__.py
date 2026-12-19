@@ -36,6 +36,7 @@
 from __future__ import annotations
 
 import re
+import threading
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
@@ -84,6 +85,7 @@ def build(
     art = Path(artifacts_dir).resolve() if artifacts_dir else ws / ".cici-artifacts"
     art.mkdir(parents=True, exist_ok=True)
     state = {"seq": _next_seq(art)}
+    dump_lock = threading.Lock()   # 并行工具会同时落盘：seq 读改写要上锁
 
     enabled = {str(t).strip() for t in (tools or ()) if str(t).strip()}
     if pty:
@@ -91,10 +93,11 @@ def build(
 
     def _dump(label: str, body: bytes) -> str:
         """落盘并返回**相对 workspace 的显示路径**（绝对路径会泄漏主机目录结构）。"""
-        n = state["seq"]
-        state["seq"] += 1
-        p = art / f"{n:04d}-{label}.txt"
-        p.write_bytes(body)
+        with dump_lock:
+            n = state["seq"]
+            state["seq"] += 1
+            p = art / f"{n:04d}-{label}.txt"
+            p.write_bytes(body)
         try:
             return str(p.relative_to(ws))
         except ValueError:
@@ -169,4 +172,52 @@ def build(
 
 TOOL_NAMES = BASE_TOOL_NAMES
 
-__all__ = ["build", "TOOL_NAMES", "BASE_TOOL_NAMES", "OPTIONAL_TOOLS", "files", "shell"]
+
+def tool_meta(names: Iterable[str] | None = None) -> list[dict]:
+    """按工具名返回 [{name, snippet, guidelines}]（读各工具模块的 SNIPPET/GUIDELINES）。
+
+    没传 names 就返回全部内置工具；未知名字返回空 snippet/guidelines（由 prompt 兜底）。
+    """
+    if names is None:
+        names = ["exec", "read_file", "write_file", "list_dir",
+                 "py", "elf_evidence", "disasm", "http", "session", "skill", "get_hint"]
+    elif isinstance(names, str):
+        names = [names]
+    out: list[dict] = []
+    for raw in names:
+        name = str(raw)
+        snippet = ""
+        guidelines: list[str] = []
+        if name in files.TOOL_META:
+            entry = files.TOOL_META[name]
+            snippet = str(entry.get("snippet") or "")
+            guidelines = list(entry.get("guidelines") or [])
+        else:
+            mod = None
+            if name == "exec":
+                mod = shell
+            elif name == "py":
+                mod = py_session
+            elif name == "disasm":
+                mod = disasm
+            elif name == "elf_evidence":
+                mod = evidence
+            elif name == "http":
+                from . import http_tool as mod
+            elif name in ("session", "pty", "pty_session"):
+                from . import pty_session as mod
+            elif name in ("skill", "skills"):
+                from . import skills_tool as mod
+            elif name == "get_hint":
+                from . import hint_tool as mod
+            elif name.startswith("mcp__"):
+                from . import mcp_tool as mod
+            if mod is not None:
+                snippet = str(getattr(mod, "SNIPPET", "") or "")
+                guidelines = list(getattr(mod, "GUIDELINES", []) or [])
+        out.append({"name": name, "snippet": snippet, "guidelines": guidelines})
+    return out
+
+
+__all__ = ["build", "TOOL_NAMES", "BASE_TOOL_NAMES", "OPTIONAL_TOOLS", "tool_meta",
+           "files", "shell"]

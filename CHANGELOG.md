@@ -50,10 +50,11 @@
 | `0.2.0` | 2026-12-08 | 内核评审（Cici内核评审意见与可行方案.md）落地。骨架未动，只修正确性、返回顺序、 |
 | `0.1.0` | 2026-12-08 | - 内核 cici/core/kernel.py：单线程多轮循环，run(Task) / resume(path) / request_stop() 三个入口。 |
 
-## CTF 版 Cici（agent 线，当前 v0.26.0）
+## CTF 版 Cici（agent 线，当前 v0.27.0）
 
 | 版本 | 日期 | 更新说明 |
 |---|---|---|
+| `0.27.0` | 2026-12-19 | 对齐 Pi：推理链回传 + 显式 thinking/effort + SSE 流式 + 上下文压缩 + 工具并行 + length 保护；提示改分段零策略 + 工具 SNIPPET/GUIDELINES；14 题 README 四段化。 |
 | `0.26.0` | 2026-12-19 | `escape_skill` 脱困自动带技能正文（≤2KB）；内核 `after_dispatch` 钩子 + `annotate_tool_result`（capstone 类失败自动注记进 tool 结果）。 |
 | `0.25.0` | 2026-12-19 | 自适应脱困（行为反馈式）：`escape_after` state 加 `last_tool`；换工具即静默收工，没换则升级措辞并点名工具。 |
 | `0.24.0` | 2026-12-19 | 脱困提示可重复 + 升级（`max_times=3` / `cooldown=8`，文案带第 N 次）；`SYSTEM_PROMPT` 指引反汇编优先用 `disasm`。 |

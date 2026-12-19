@@ -316,13 +316,13 @@ class TestMetering:
 # ==================================================== before_call 压缩钩子
 class TestBeforeCall:
     def test_noop(self):
+        # 契约（v0.27.0）：钩子返回同一个对象 = noop 快路径，不再 emit compacted
         events = []
         k = Kernel(MockLLM([answer("x")]), lambda n, a: "",
                    before_call=lambda msgs: msgs,
                    on_event=lambda e: events.append(e))
         _run(k, steps=1)
-        c = [e for e in events if e.kind == "compacted"]
-        assert c and c[0].data["ok"] is True and c[0].data["how"] == "noop"
+        assert not [e for e in events if e.kind == "compacted"]
 
     def test_prune_writes_checkpoint(self, tmp_path):
         events, rec = [], Recorder(tmp_path / "r.jsonl")

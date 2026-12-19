@@ -17,6 +17,9 @@ from . import files
 from .pwnkit_ev import probe
 from .registry import BuildContext, Registry, render_text
 
+SNIPPET = "ELF 静态证据采集"
+GUIDELINES = ["ELF 先跑 elf_evidence。"]
+
 SPEC = {
     "type": "function",
     "function": {

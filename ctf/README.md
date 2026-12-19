@@ -41,6 +41,8 @@ TUI 里也可以直接 `/login` 选平台粘贴 key（写进 `ctf/.env`，`Ctrl+
 - `CICI_BASE_URL` 优先于内置端点（自定义端点用）；它和 `CICI_API_KEY` / `CICI_MODEL` 是一组。
 - `CICI_MODEL`：`chat` / `bridge` 不给 `--model` 时的默认模型（TUI `/login` 的 Ctrl+S 写它）。
 - `CICI_API_KEY` 是「全局覆盖」（优先级最高）—— 只配一家或自定义端点时用；**两家都配时别填它**，会顶掉另一家的 key。
+- `CICI_REASONING_EFFORT`：覆盖发给 DeepSeek/GLM 的 `reasoning_effort`（默认 `high`）。
+- `CICI_STREAM=0`：关回非流式（默认 SSE 流式）；`CICI_STREAM_IDLE_TIMEOUT`：流空闲判死秒数（默认 120）。
 - 真实环境变量优先于 `.env`：`DEEPSEEK_API_KEY=sk-... python3 -m cici run challenges/misc1 --hint A` 也认。
 - 验证：`python3 -m cici probe deepseek`（真发一个小请求）；不花钱先看计划用 `--dry`。
 - 常见报错：

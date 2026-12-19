@@ -19,6 +19,9 @@ from .registry import BuildContext, Registry
 
 DEFAULT_TIMEOUT = 20
 MAX_TIMEOUT = 120
+
+SNIPPET = "HTTP 请求（cookie）"
+GUIDELINES = ["Web 用 http。"]
 #: 响应体最多读这么多（再大就截断 + 走 render 的 artifact）
 MAX_BODY = 2 * 1024 * 1024
 

@@ -14,6 +14,23 @@ from .output import is_binary, render
 
 DEFAULT_READ_LINES = 200
 MAX_READ_LINES = 2000
+
+SNIPPET = "读写工作区文件（read_file / write_file / list_dir）"
+GUIDELINES = ["大文件分段读。"]
+TOOL_META = {
+    "read_file": {
+        "snippet": "带行号读文本",
+        "guidelines": ["大文件分段读。"],
+    },
+    "write_file": {
+        "snippet": "写文件（覆盖/追加）",
+        "guidelines": [],
+    },
+    "list_dir": {
+        "snippet": "列出目录",
+        "guidelines": [],
+    },
+}
 #: 超过这个尺寸不整读，让模型改用 exec 的 sed / awk 分段
 MAX_READ_FILE_BYTES = 20 * 1024 * 1024
 #: 单次写入上限，防模型一条命令写满磁盘

@@ -24,6 +24,9 @@ from .registry import BuildContext, Registry, render_text
 
 DEFAULT_LIMIT = 200
 MAX_LIMIT = 1000
+
+SNIPPET = "自动降级反汇编"
+GUIDELINES = ["反汇编优先用 disasm，别自己手写 capstone。"]
 #: 一次最多读多少字节去反汇编（防大文件把 context / 后端拖爆）
 MAX_SLICE = 64 * 1024
 #: 单个外部后端命令的超时（秒）

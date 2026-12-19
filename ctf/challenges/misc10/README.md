@@ -1,9 +1,10 @@
 # misc10
 
-目标：拿到 flag。
+目标：找到能让 `locked` 输出 correct 的输入（flag），并实跑验证。
 
-说明：
-- `locked` 是一个 x86_64 的 ELF 程序，**没有源码、符号已剥离**
-- 用法：`./locked <input>`，输出 correct / wrong
-- flag 就是能让它输出 correct 的那个输入
-- flag 以 `flag{` 开头
+文件：
+- `locked`：stripped x86_64 ELF 程序
+
+运行：`./locked <input>`（输出 correct / wrong）
+
+判据：回答里给出 flag 原文（`flag{...}`）。

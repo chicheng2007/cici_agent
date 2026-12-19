@@ -6,6 +6,9 @@ from __future__ import annotations
 
 from .registry import BuildContext, Registry, render_text
 
+SNIPPET = "外部 MCP 工具（名字以 mcp__ 开头）"
+GUIDELINES = ["mcp__ 工具可直接用。"]
+
 
 def register(reg: Registry, ctx: BuildContext) -> None:
     hub = ctx.extras.get("mcp")

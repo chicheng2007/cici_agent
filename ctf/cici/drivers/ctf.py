@@ -63,34 +63,30 @@ def make_check(expect: str | None = None, expect_sha256: str | None = None):
     return check
 
 
-SYSTEM_PROMPT = """你是 Cici，一个在本地工作区解题的 agent。
+SYSTEM_PROMPT = "你是 Cici，一个解题 agent。目标：找到使程序输出 flag 的输入，并实跑验证。"
 
-工作区：{workspace}
-你的每条命令都已经在工作区里执行（cwd 就是它），**不要 cd 到别处**，也不要去猜 /workspace 之类的路径。
-工具里的相对路径都相对工作区。
-
-可用工具：
-{tools}
-
-工作方式：
-1. 先看，再动手。简单题一次解决一个；复杂题（逆向、长链）可以一次调用多个独立工具批量取证。
-2. 同一方法连续两次没进展（比如某个反汇编工具一直报错）就换工具或换思路，别在原地调参数。
-3. 命令输出被截断时，提示里会给出 artifacts 下的完整路径，需要细节再去读。
-4. 失败信息会原样返回给你，根据它修正，不要重复同样的命令。
-5. 拿到真 flag 后直接回答，它以 flag 开头、后面跟着一对大括号。
-6. 反汇编机器码或字节码：有 disasm 工具就用它（自动在后端间降级：capstone → llvm-mc → llvm-objdump），不要自己手写 capstone 调参数。
-"""
+_WSL_RULE = (
+    "你在 Windows 上，但这台机器有 WSL(Ubuntu)。要跑 Linux 工具链（objdump / gdb / llvm-objdump / strings 等）"
+    "就调 exec 并带参数 wsl=true —— 命令里写 Linux 路径，工作区会映射成 /mnt/<盘符>/…。"
+    "注意：py 工具仍跑在 Windows 的 Python 里；需要 Linux 环境用 exec(wsl=true)。"
+)
 
 
-def _tool_lines(specs: list[dict] | None) -> str:
-    """从工具定义生成清单——别写死，否则挂了新工具模型看不见。"""
+def _tool_lines(specs: list[dict] | None,
+                meta_by_name: dict[str, dict] | None = None) -> str:
+    """工具清单：优先用工具模块自带的 snippet，没有再从 description 切第一句兜底。"""
     if not specs:
         return "- exec / read_file / write_file / list_dir（外加按需挂载的工具）"
+    meta_by_name = meta_by_name or {}
     lines: list[str] = []
     for spec in specs:
         fn = spec.get("function") or {}
         name = str(fn.get("name") or "").strip()
         if not name:
+            continue
+        snippet = str((meta_by_name.get(name) or {}).get("snippet") or "").strip()
+        if snippet:
+            lines.append(f"- {name}: {snippet}")
             continue
         desc = str(fn.get("description") or "").strip()
         # 只取第一句，控制在 ~70 字，太长会把 prompt 撑爆
@@ -104,38 +100,72 @@ def system_prompt(workspace: Path, hint: str | None = None,
                   has_skills: bool = False,
                   mcp_tools: list[str] | None = None,
                   tools: list[dict] | None = None,
+                  model: str | None = None,
+                  provider: str | None = None,
                   wsl: bool = False) -> str:
-    text = SYSTEM_PROMPT.format(workspace=workspace, tools=_tool_lines(tools))
+    """系统提示：分段结构（<tools>/<rules>/<model>/<cwd>），规则只来自工具自带的 guideline。
+
+    ctf 特有：hint / hint_scopes / has_skills / mcp_tools 只有在对应能力开启时才追加。
+    """
+    specs = tools or []
+    names: list[str] = []
+    for spec in specs:
+        fn = spec.get("function") if isinstance(spec, dict) else None
+        name = str((fn or {}).get("name") or "").strip()
+        if name:
+            names.append(name)
+    metas: list[dict] = []
+    if names:
+        from ..tools import tool_meta
+        metas = tool_meta(names)
+    by_name = {m["name"]: m for m in metas}
+    tool_lines = _tool_lines(specs, by_name)
+
+    guidelines: list[str] = []
+    for m in metas:
+        for g in m.get("guidelines") or []:
+            if g and g not in guidelines:
+                guidelines.append(g)
+
+    rules: list[str] = [_WSL_RULE] if wsl else []
+    for g in guidelines:
+        if g not in rules:
+            rules.append(g)
+
+    model_name = str(model).strip() if model else "unknown"
+    provider_name = str(provider).strip() if provider else "unknown"
+    sections = [
+        SYSTEM_PROMPT,
+        "<tools>\n" + tool_lines + "\n</tools>",
+    ]
+    if rules:
+        sections.append("<rules>\n" + "\n".join(f"- {r}" for r in rules) + "\n</rules>")
+    sections += [
+        f"<model>\nYou are powered by the model {model_name} (provider: {provider_name}).\n</model>",
+        f"<cwd>\n{workspace}\n</cwd>",
+    ]
     if hint:
-        text += "\n" + hint.strip() + "\n"
+        sections.append(hint.strip())
     if hint_scopes:
-        text += (
-            "\n如果卡在某个具体步骤，可以调用 get_hint(scope) 查提示。"
+        sections.append(
+            "如果卡在某个具体步骤，可以调用 get_hint(scope) 查提示。"
             f"可用的 scope：{', '.join(hint_scopes)}。"
-            "提示是分步线索、不是答案，用了会被记录。\n"
+            "提示是分步线索、不是答案，用了会被记录。"
         )
     if has_skills:
-        text += (
-            "\n有一些现成的解题套路（技能）。开工前先 skill() 看一眼，"
+        sections.append(
+            "有一些现成的解题套路（技能）。开工前先 skill() 看一眼，"
             "有 when 描述匹配当前任务的，就用 skill(name) 取它的步骤照做。"
-            "不匹配就别取——技能里写着具体工具名和顺序，乱用反而绕远。\n"
+            "不匹配就别取——技能里写着具体工具名和顺序，乱用反而绕远。"
         )
     if mcp_tools:
         shown = ", ".join(mcp_tools[:8])
         more = f" 等 {len(mcp_tools)} 个" if len(mcp_tools) > 8 else ""
-        text += (
-            f"\n另外接了一些外部工具（名字以 mcp__ 开头）：{shown}{more}。"
-            "它们背后是专门的服务，能直接用就直接用，比自己拼 shell 命令可靠。\n"
+        sections.append(
+            f"另外接了一些外部工具（名字以 mcp__ 开头）：{shown}{more}。"
+            "它们背后是专门的服务，能直接用就直接用，比自己拼 shell 命令可靠。"
         )
-    if wsl:
-        text += (
-            "\n你在 Windows 上，但这台机器有 WSL(Ubuntu)。要跑 Linux 工具链（objdump / gdb / llvm-objdump / "
-            "strings 等；7z 等未必已装，可先 command -v 查）"
-            "就调 exec 并带参数 wsl=true —— 命令里写 Linux 路径，工作区会映射成 /mnt/<盘符>/…。"
-            "注意：py 工具仍跑在 Windows 的 Python 里；需要 Linux 环境用 exec(wsl=true)。"
-            "\n"
-        )
-    return text
+    return "\n\n".join(sections) + "\n"
 
 
 def _clip(text: str, n: int = 200) -> str:

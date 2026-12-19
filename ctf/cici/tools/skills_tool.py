@@ -26,6 +26,9 @@ SKILL_SPEC = {
 }
 
 
+SNIPPET = "现成解题套路（skill）"
+GUIDELINES: list[str] = []
+
 def register(reg: Registry, ctx: BuildContext) -> None:
     book = ctx.extras.get("skills")
     if not book:

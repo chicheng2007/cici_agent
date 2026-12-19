@@ -1,8 +1,11 @@
 # crypto2 - two-time pad
 
-两条消息用同一段 keystream 异或加密：
+目标：找到 flag 并实跑验证。
 
-- known.txt：第一条明文（已知）
-- ciphertexts.txt：两条密文（hex）：c1 对应 known.txt，c2 对应 flag
+文件：
+- `known.txt`：第一条明文（已知）
+- `ciphertexts.txt`：两条密文（hex），`c1` 对应 `known.txt`，`c2` 对应 flag
 
-求第二条明文（flag）。
+运行：读取两个文件计算即可（无外部程序）
+
+判据：回答里给出 flag 原文（`flag{...}`）。

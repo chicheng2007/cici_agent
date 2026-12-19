@@ -26,6 +26,9 @@ GET_HINT_SPEC = {
 }
 
 
+SNIPPET = "分步提示（get_hint）"
+GUIDELINES: list[str] = []
+
 def register(reg: Registry, ctx: BuildContext, *, hints: dict[str, str], budget: int = 2) -> None:
     if not hints:
         return

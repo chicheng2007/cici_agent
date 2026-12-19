@@ -19,6 +19,9 @@ from .registry import BuildContext, Registry
 DEFAULT_TIMEOUT = 120
 MAX_TIMEOUT = 600
 
+SNIPPET = "在工作区执行命令（cwd 就是工作区，可带 wsl=true）"
+GUIDELINES = ["输出被截断时会给出 artifacts 路径，需要细节再读那个文件。"]
+
 
 def win_to_wsl(path: str) -> str:
     """D:\\a\\b → /mnt/d/a/b；非盘符路径原样（反斜杠换正斜杠）。"""

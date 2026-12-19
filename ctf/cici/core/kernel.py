@@ -6,7 +6,7 @@
 必须守住的不变量：
   1. 每个 tool_call 必有对应的 tool 结果消息（顺序与 id 一致）
   2. 历史只追加，永不重排、永不改写前缀（前缀缓存的前提）
-  3. reasoning 内容不进历史
+  3. reasoning 内容默认只记 event 不回放；replay_reasoning=True 时按 reasoning_content 回放
   4. 任何时刻 messages 可序列化（可 resume）
   5. 预算单点计数
   6. 异常不逃逸：工具异常回填给模型；模型异常退避重试后降级
@@ -34,6 +34,9 @@ from .llm import LLMError, extract_usage, sanitize, tool_calls_of
 from .record import FORMAT_VERSION, FormatError, Recorder, load_state
 
 ORPHAN_TEXT = "[未执行：run 已中止，此调用没有结果]"
+
+#: 这些工具必须串行执行（交互式会话有状态，并行会互相踩）
+SEQUENTIAL_TOOLS = {"session", "pty", "pty_session"}
 
 #: 命令特征提取时忽略的高频词（Python 关键字、常用模块名之外的功能词）
 _SIG_STOP = {
@@ -350,6 +353,7 @@ class Kernel:
         stagnation_threshold: int = 0,  # 命令特征连续相似的步数阈值，0 = 关闭
         escape_after: Callable[[dict], str | None] | None = None,
         after_dispatch: Callable[[str, dict, str], str] | None = None,
+        replay_reasoning: bool = False,
         strict_resume: bool = False,
         keep_last_units: int = 0,
         inbox: "queue.Queue[str | None] | None" = None,
@@ -380,6 +384,9 @@ class Kernel:
         #: 工具调用后的观察/注记钩子：(name, args, 结果文本) -> 新结果文本。
         #: 只拿来追加注记，异常会被吞掉，绝不能弄丢工具结果。
         self.after_dispatch = after_dispatch
+        #: True 时把 assistant 的 reasoning_content 回放进历史（DeepSeek 多轮思考链）；
+        #: 需显式开启，默认保持旧行为（reasoning 只记 event）。
+        self.replay_reasoning = replay_reasoning
         self._stuck_streak = 0
         self._escape_texts: set[str] = set()
         self.strict_resume = strict_resume
@@ -551,14 +558,14 @@ class Kernel:
                     usage_total[k] += usage.get(k, 0) or 0
                 cost += budget.charge(usage)
 
-            # 思考过程：单独记一条事件，不进历史（不进 msgs，也不进 run_tail）
-            # —— 有些模型会把它带回来，回填进上下文会污染下一轮
+            # 思考过程：单独记一条事件；默认不进历史（不进 msgs / run_tail），
+            # replay_reasoning=True 时由 sanitize 回放进 reasoning_content。
             reasoning = msg.get("reasoning_content") or msg.get("reasoning")
             if isinstance(reasoning, str) and reasoning.strip():
                 self._record("reasoning", step, {"text": reasoning})
                 self._emit("reasoning", step, text=reasoning[:200], chars=len(reasoning))
 
-            clean = sanitize(msg)
+            clean = sanitize(msg, keep_reasoning=self.replay_reasoning)
             calls = tool_calls_of(clean, valid_names=self.tool_names)
             # 文本伪调用：把合成出来的 calls 回填到 assistant 上，
             # 否则历史里会出现「tool 消息引用了一个不存在的 tool_call_id」
@@ -613,25 +620,68 @@ class Kernel:
                 return self._finish("answer", text, msgs, step, usage_total, cost)
 
             # 执行工具；软停 / 单步上限时，剩余调用补哨兵
-            for i, c in enumerate(calls):
-                if self._stop or (self.max_calls_per_step and i >= self.max_calls_per_step):
-                    for rest in calls[i:]:
-                        tmsg = self._sentinel(rest)
-                        self._record("message", step, tmsg)
-                        msgs.append(tmsg)
-                        run_tail.append(tmsg)
-                    break
-                self._emit("tool_start", step, name=c["name"], arguments=c["arguments"])
-                result = self._safe_dispatch(c)
-                repeat = self._track_repeat(c, result)
-                stuck = self._track_stagnation(c, step)
-                self._emit("tool_end", step, name=c["name"], chars=len(result),
-                           error=c.get("parse_error"), repeat_count=repeat,
-                           stagnation_streak=stuck)
-                tmsg = {"role": "tool", "tool_call_id": c["id"], "name": c["name"], "content": result}
-                self._record("message", step, tmsg)
-                msgs.append(tmsg)
-                run_tail.append(tmsg)
+            if msg.get("_finish_reason") == "length" and calls:
+                # 输出撞 token 上限：参数可能被截断，整批都不执行，让模型重发
+                for c in calls:
+                    tmsg = {
+                        "role": "tool", "tool_call_id": c["id"], "name": c["name"],
+                        "content": (f"工具调用未执行：响应撞到输出 token 上限，参数可能被截断。"
+                                    f"请重新调用 {c['name']}，给出完整参数。"),
+                    }
+                    self._record("message", step, tmsg)
+                    msgs.append(tmsg)
+                    run_tail.append(tmsg)
+            elif (len(calls) > 1 and not self.max_calls_per_step and not self._stop
+                  and not any(c["name"] in SEQUENTIAL_TOOLS for c in calls)):
+                # 并行执行（结果按 calls 原顺序写回；tool_end 按完成顺序 emit）
+                from concurrent.futures import ThreadPoolExecutor, as_completed
+
+                for c in calls:
+                    self._emit("tool_start", step, name=c["name"], arguments=c["arguments"])
+                results: list[str] = [""] * len(calls)
+                with ThreadPoolExecutor(max_workers=min(8, len(calls))) as pool:
+                    futs = {pool.submit(self._safe_dispatch, c): i
+                            for i, c in enumerate(calls)}
+                    for fut in as_completed(futs):
+                        i = futs[fut]
+                        c = calls[i]
+                        try:
+                            result = fut.result()
+                        except Exception as e:
+                            result = f"工具执行失败: {type(e).__name__}: {e}"
+                        results[i] = result
+                        self._emit("tool_end", step, name=c["name"], chars=len(result),
+                                   error=c.get("parse_error"))
+                for i, c in enumerate(calls):
+                    result = results[i]
+                    self._track_repeat(c, result)
+                    self._track_stagnation(c, step)
+                    tmsg = {"role": "tool", "tool_call_id": c["id"], "name": c["name"],
+                            "content": result}
+                    self._record("message", step, tmsg)
+                    msgs.append(tmsg)
+                    run_tail.append(tmsg)
+            else:
+                for i, c in enumerate(calls):
+                    if self._stop or (self.max_calls_per_step and i >= self.max_calls_per_step):
+                        for rest in calls[i:]:
+                            tmsg = self._sentinel(rest)
+                            self._record("message", step, tmsg)
+                            msgs.append(tmsg)
+                            run_tail.append(tmsg)
+                        break
+                    self._emit("tool_start", step, name=c["name"], arguments=c["arguments"])
+                    result = self._safe_dispatch(c)
+                    repeat = self._track_repeat(c, result)
+                    stuck = self._track_stagnation(c, step)
+                    self._emit("tool_end", step, name=c["name"], chars=len(result),
+                               error=c.get("parse_error"), repeat_count=repeat,
+                               stagnation_streak=stuck)
+                    tmsg = {"role": "tool", "tool_call_id": c["id"], "name": c["name"],
+                            "content": result}
+                    self._record("message", step, tmsg)
+                    msgs.append(tmsg)
+                    run_tail.append(tmsg)
 
             # 用户在工具执行期间 /exit：本步工具已落盘，直接收工
             if self._stop:
@@ -798,37 +848,46 @@ class Kernel:
                 "function": {"name": c["name"], "arguments": raw}}
 
     def _apply_before_call(self, msgs: list[dict], step: int) -> list[dict]:
-        """压缩钩子：策略外挂，返回的自洽性与前缀稳定性由内核强制校验。"""
-        snapshot = copy.deepcopy(msgs)   # 策略可以原地改，判据以快照为准
+        """压缩钩子（契约）。
+
+        - 钩子不改历史就 ``return msgs``（同一个对象）→ noop 快路径：不 deepcopy、
+          不 check_rewrite / verify_pairing、不 emit/record compacted。
+        - 钩子返回新 list **或**原地改过（结构变了）→ 才拿调用前的浅拷贝做快照深拷、
+          走原有校验，通过后 recorder.checkpoint 开新 epoch。
+        """
+        before = list(msgs)              # 浅拷贝：只复制引用，O(N) 不复制内容
         try:
             new_msgs = self.before_call(msgs)
         except Exception as e:
             err = f"{type(e).__name__}: {e}"
             self._emit("compacted", step, ok=False, error=err)
             self._record("compacted", step, {"ok": False, "error": err})
-            return snapshot
+            return before
+        if (new_msgs is msgs and len(before) == len(msgs)
+                and all(a is b for a, b in zip(before, msgs))):
+            return msgs                                  # 快路径：钩子没动历史（noop）
         if not isinstance(new_msgs, list) or not new_msgs:
             err = "before_call 必须返回非空 list"
             self._emit("compacted", step, ok=False, error=err)
             self._record("compacted", step, {"ok": False, "error": err})
-            return snapshot
-
+            return before
+        snapshot = copy.deepcopy(before)                 # 只有真要压缩才深拷贝
         ok, how = check_rewrite(snapshot, new_msgs, self.keep_last_units)
         if not ok:
             self._emit("compacted", step, ok=False, error=how)
             self._record("compacted", step, {"ok": False, "error": how})
-            return snapshot
+            return before
 
         problem = verify_pairing(new_msgs)
         if problem:
             # 不接受破坏配对的历史：让模型 400 比拒绝更糟
             self._emit("compacted", step, ok=False, error=problem)
             self._record("compacted", step, {"ok": False, "error": problem})
-            return snapshot
+            return before
 
         if how == "noop":
             self._emit("compacted", step, ok=True, how="noop", before=len(snapshot), after=len(snapshot))
-            return snapshot
+            return before
 
         epoch = None
         if self.recorder:
@@ -842,18 +901,30 @@ class Kernel:
     def _chat_with_retry(self, msgs: list[dict], step: int) -> dict:
         last: LLMError | None = None
         attempts = max(1, self.max_retries)   # 0 表示「不重试」，但仍要试一次
-        for attempt in range(attempts):
+        attempt = 0
+        while attempt < attempts:
             try:
                 return self.llm.chat(msgs, self.tools)
             except LLMError as e:
                 last = e
+                err = str(e)
+                # 兼容端点不接受输入里的 reasoning_content（400）→ 关掉回放并立刻重试
+                if self.replay_reasoning and "reasoning_content" in err and "400" in err:
+                    self.replay_reasoning = False
+                    for m in msgs:
+                        if isinstance(m, dict):
+                            m.pop("reasoning_content", None)
+                    self._emit("reasoning_replay_disabled", step, error=err[:200])
+                    self._record("reasoning_replay_disabled", step, {"error": err[:200]})
+                    continue
                 if attempt == attempts - 1:
                     raise
                 delay = self.retry_base * (2 ** attempt)
-                self._emit("retry", step, attempt=attempt + 1, delay=delay, error=str(e)[:200])
-                self._record("retry", step, {"attempt": attempt + 1, "error": str(e)[:200]})
+                self._emit("retry", step, attempt=attempt + 1, delay=delay, error=err[:200])
+                self._record("retry", step, {"attempt": attempt + 1, "error": err[:200]})
                 if delay:
                     time.sleep(delay)
+                attempt += 1
         raise last or LLMError("no llm attempt configured")
 
     def _safe_dispatch(self, c: dict) -> str:
@@ -919,6 +990,8 @@ class Kernel:
         `_stuck_streak` 无论开关都会更新（escape 钩子要用），
         `stagnation_threshold` 只控制是否 emit 事件。
         """
+        if not self.stagnation_threshold and not self.escape_after:
+            return 0
         self._last_tool = str(c.get("name") or "")
         sig = self._cmd_signature(c)
         if not sig:

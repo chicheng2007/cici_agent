@@ -1,7 +1,10 @@
 # misc11 - ret2win
 
-vuln 是个有栈溢出的 ELF。让它执行 win() 函数，flag 就会打出来。
+目标：找到 flag 并实跑验证。
 
-要求：把 flag 完整拿到。
+文件：
+- `vuln`：存在栈溢出的 ELF 程序
 
-提示：这是经典的入门 pwn 题。没有 PIE、没有 stack canary。
+运行：`./vuln`
+
+判据：回答里给出完整 flag 原文（`flag{...}`）。
