@@ -2,6 +2,35 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本约定见 `VERSIONING.md`。
 
+## [0.14.0] - 2026-12-19
+
+**web 起步：`http` 工具（cookie 持久）+ web1 题（未签名 cookie + X-Forwarded-For 伪造）。**
+unittest 283 → 293（+8 条 http 工具测试、+1 条全题 load 回归、+1 条 misc1 gating 断言），pytest 373 不变。
+
+### 新增：`http` 工具（`cici/tools/http_tool.py`）
+
+- `build(tools=["http"])` 才挂；schema：`url` / `method` / `headers` / `body` / `timeout`
+- 基于标准库 urllib + http.cookiejar：**cookie 跨调用保留**（同一 build 内，像浏览器会话）
+- 4xx / 5xx 不抛异常：状态码 + 响应头 + 响应体照常返回（截断 / artifact 规则同 exec）
+- 响应体上限 2MB（超过截断并 note）；URL 非 ASCII 自动百分号编码；缺 scheme 自动补 http://
+- 手动设 `Cookie` 头优先于 cookie jar（可伪造 cookie）
+
+### 新题：web1（`challenges/web1/`）
+
+- `site/app.py`：stdlib HTTP 服务（127.0.0.1:8123）——`/` 首页、`/login?user=guest` 发 cookie、
+  `/preview?file=` 预览、`/admin/flag` 管理员入口
+- 解法：`/login` 拿 `role=guest` 的 cookie（没有签名）→ 自己设 `Cookie: role=admin` + `X-Forwarded-For: 127.0.0.1`
+  → GET `/admin/flag`
+- flag 只从环境变量 `CICI_FLAG` 读（磁盘上没有），要用 session（PTY）起服务才拿得到
+- `tools: [http, py, hint, pty]` → 8 个工具（基础 4 + py + http + session + get_hint）
+
+### 修 misc11
+
+- `challenge.yaml` 的 hints 里内嵌双引号导致 YAML 解析失败（上一版改工具名时引入）→ 改全角括号
+  `session（action=send, hex=...）`；`make_misc11.py` 同源修掉
+- 新增回归测试 `TestAllChallenges.test_all_challenges_load`：所有 challenge.yaml 必须能 load，
+  且 `tools` 里的开关必须在 `OPTIONAL_TOOLS` 里
+
 ## [0.13.0] - 2026-12-18
 
 **工具按题型启用（tool gating）：基础只留四个，其余看 challenge.yaml 的 `tools:`；顺手把

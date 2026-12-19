@@ -11,7 +11,7 @@
 分层：
 
     基础四个（永远挂）  exec / read_file / write_file / list_dir
-    按题型启用（可选）  py / elf_evidence / pty（session）/ skills（skill）/ hint（get_hint）/ mcp
+    按题型启用（可选）  py / elf_evidence / http / pty（session）/ skills（skill）/ hint（get_hint）/ mcp
                         —— 由 challenge.yaml 的 `tools:` 决定（build(tools=[...])），
                         没写就只挂基础四个。工具越少，模型选错的概率越低。
 
@@ -21,6 +21,7 @@
     shell.py       exec
     files.py       read_file / write_file / list_dir
     py_session.py  py（常驻 Python 解释器，跨平台）
+    http_tool.py   http（HTTP 请求，cookie 持久）
     pty_session.py session（action=start/send/recv/close，仅 POSIX）
     skills_tool.py skill（不带 name=列技能，带 name=取正文）
     output.py      统一渲染（截断、hexdump、artifact 路径）
@@ -45,7 +46,7 @@ from .registry import BuildContext, Registry
 BASE_TOOL_NAMES = ("exec", "read_file", "write_file", "list_dir")
 
 #: challenge.yaml `tools:` 里可写的可选开关
-OPTIONAL_TOOLS = ("py", "elf_evidence", "pty", "skills", "hint", "mcp")
+OPTIONAL_TOOLS = ("py", "elf_evidence", "http", "pty", "skills", "hint", "mcp")
 
 
 def _next_seq(artifacts_dir: Path) -> int:
@@ -123,6 +124,9 @@ def build(
         py_session.register(reg, ctx)
     if "elf_evidence" in enabled:
         evidence.register(reg, ctx)
+    if "http" in enabled:
+        from . import http_tool
+        http_tool.register(reg, ctx)
     if "pty" in enabled:
         from . import pty_session
         pty_session.register(reg, ctx)

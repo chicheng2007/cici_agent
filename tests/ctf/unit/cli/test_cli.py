@@ -266,5 +266,21 @@ class TestFlagOf(unittest.TestCase):
         self.assertEqual(runner.flag_of(s), "flag{y}")
 
 
+
+class TestAllChallenges(unittest.TestCase):
+    """仓库里每道题的 challenge.yaml 都得能 load（防 YAML 引号之类的低级错）。"""
+
+    def test_all_challenges_load(self):
+        root = Path(__file__).resolve().parents[4] / "ctf" / "challenges"
+        dirs = sorted(p for p in root.iterdir() if (p / "challenge.yaml").exists())
+        self.assertGreaterEqual(len(dirs), 11)
+        from cici.tools import OPTIONAL_TOOLS
+        for d in dirs:
+            ch = config.load(d)
+            self.assertTrue(ch.expect or ch.expect_sha256, d.name)
+            for t in ch.tools:
+                self.assertIn(t, OPTIONAL_TOOLS, f"{d.name} 的 tools 里有未知开关 {t}")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

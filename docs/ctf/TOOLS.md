@@ -35,13 +35,15 @@
 |---|---|---|
 | `py` | 常驻 Python 解释器，变量/import 跨调用保留（v0.11.0） | `py` |
 | `elf_evidence` | ELF 静态证据采集：保护检测/seccomp 解码/PLT-GOT/libc 推断（v0.12.0） | `elf_evidence` |
+| `http` | HTTP 请求：cookie 跨调用保留（像浏览器），4xx/5xx 照常返回（v0.14.0） | `http` |
 | `session` | PTY 交互会话，`action=start/send/recv/close`（v0.13.0 四个并成一个，仅 POSIX） | `pty` |
 | `skill` | 不带 `name` 列技能、带 `name` 取正文（v0.13.0 两个并成一个） | `skills` |
 | `get_hint` | 分步提示（`hint_library` 非空才有） | `hint` |
 | MCP 工具 | `mcp__<server>__<tool>` | `mcp` |
 
 按题型：misc 文字题 = 基础 + `skill`（5 个）；reverse / pwn 静态 = + `py` `elf_evidence` `get_hint`（8 个）；
-misc11 交互 pwn = + `session`（9 个）。工具越少，模型选错的概率越低（国模在 >6 时开始选错）。
+misc11 交互 pwn = + `session`（9 个）；web1 = 基础 + `py` `http` `session` `get_hint`（8 个）。
+工具越少，模型选错的概率越低（国模在 >6 时开始选错）。
 
 **不提供**：`grep`、`glob`、`http`。
 理由：`exec` 能覆盖，减少工具选择成本；`http` 留到 web 阶段作为独立能力引入。
@@ -269,6 +271,7 @@ cici/tools/
 ├── py_session.py  py（常驻解释器，tools=["py"]）
 ├── evidence.py    elf_evidence（tools=["elf_evidence"]）
 ├── pty_session.py session(action=…)（tools=["pty"]）
+├── http_tool.py   http（tools=["http"]，cookie 持久）
 ├── skills_tool.py skill(name=…)（skills=SkillBook，走 tools=["skills"]）
 └── output.py      截断 / 落盘 / 二进制检测 / 环境清理
 ```

