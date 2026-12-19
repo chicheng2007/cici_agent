@@ -1,6 +1,6 @@
 # CTF agent 缺口清单
 
-> 记录：2026-12-19 · 对照 `ctf/`（v0.16.1）现状盘点；测试 298 unittest + 373 pytest
+> 记录：2026-12-19 · 对照 `ctf/`（v0.17.2）现状盘点；测试 302 unittest + 373 pytest
 > 现有：多步循环（预算 / 停滞 / 脱困 / 压缩 / 交互）+ 工具（`exec`、`read_file`、`write_file`、`list_dir`、`session` PTY 会话工具、`py` 常驻解释器、`elf_evidence` ELF 静态证据采集、`http` HTTP 工具、MCP 工具、`get_hint`、`skill`）+ 14 道题（11 misc + web1 + 2 crypto，flag 判据自动判）+ writeup / compare / bench / resume / probe。
 
 ## 缺口（按重要度）
@@ -9,7 +9,7 @@
 |---|---|---|
 | 3 | **没有沙箱** | `exec` / `py` 以宿主权限执行；只有 cwd 锁定、环境变量脱敏、输出截断，没有容器 / namespace / 只读保护（见 `TOOLS.md` 威胁模型） |
 | 4 | **没有多 agent** | 单线一个循环；PLAN 的 v2 `spawn_subagent` 未做 |
-| 5 | **没有 `--mode`** | PLAN 的入口设计 `--mode web\|pwn\|rev\|crypto\|misc\|auto` 没落地，现在全靠 `challenge.yaml` 字段 |
+| 5 | ~~没有 `--mode`~~（**已弃**） | PLAN 里的 `--mode web\|pwn\|rev\|crypto\|misc\|auto` 不做了——已被 `challenge.yaml` 的 `tools:` 取代 |
 | 6 | **没有 `flag` 提交工具** | 判停靠 `challenge.yaml` 的 `expect` 自动比对，模型自己不用提交；对付真比赛（表单 / 在线提交）没有出口 |
 | 7 | **数据 / 评测少** | 只有自造 14 题，无真实赛事真题；bench 基线只覆盖部分组，misc9 的 A/B 档是已知失败（30 步耗尽，只有 C 档过） |
 
@@ -28,4 +28,19 @@
 ## 最划算的补法
 
 1. 拿真题当评测集（缺口 #7）
-2. 验证 v0.13/0.14 的工具裁剪与 http 有没有引入退化（需要 API key 跑 bench）
+2. ~~验证 v0.13–0.17 的工具裁剪 / http 有没有引入退化~~（已做：v0.15.1 回归验证无退化；bench 基线 v2 已随 v0.17.2 更新）
+
+## 站点后续（chicheng2007.github.io，v1 已上线，暂缓）
+
+> 站点仓库 `chicheng2007.github.io`（首页 / `cici_agent/` 项目页 / `blog/` + `style.css` 已上线）。
+> 不在 ctf 范围内，记这里备忘；方案已定稿，要做时照单执行。
+
+- [ ] **favicon**：根目录加 `favicon.svg`（`cc` 渐变方块），三页 `<head>` 加
+      `<link rel="icon" href="/favicon.svg" type="image/svg+xml">`（现在浏览器标签页没图标）
+- [ ] **og 分享卡**：`og.png`（1200×630，WSL Pillow 一次性生成，`make_og.py`）+ 三页
+      `og:title/description/url/image`、`twitter:card=summary_large_image`、`theme-color`
+      （og:image 必须是绝对 URL 且为 PNG/JPG）
+- [ ] **亮/暗双主题**：`style.css` 加 `@media (prefers-color-scheme: light)` 变量覆盖
+      （`--bg/--fg/--line/--dim/--faint/--blue/--purple`）+ 浅色底修正（`.term`、`.term-bar`、
+      `article pre`、`p code`）+ `html{color-scheme:light dark}`；纯 CSS 跟随系统，手动切换按钮以后再说
+- [ ] （可选，后议）给 `cici_agent` 开独立 `gh-pages` 项目页 / 自定义域名 `CNAME`
