@@ -34,6 +34,9 @@ from .registry import BuildContext, Registry
 
 DEFAULT_TIMEOUT = 60
 MAX_TIMEOUT = 120
+
+SNIPPET = "Python 解释器"
+GUIDELINES = ["状态计算用 py。"]
 #: 单次调用留在内存里的输出上限，超过的部分丢弃并计数（防 while True: print 打爆内存）
 MAX_OUT_BYTES = 1024 * 1024
 

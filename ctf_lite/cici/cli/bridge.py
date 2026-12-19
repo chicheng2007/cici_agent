@@ -143,7 +143,7 @@ def bridge(args) -> int:
 
     specs, dispatch = build(ws, run_dir / "artifacts", tools=["py", "elf_evidence"])
     llm = OpenAILLM(base_url=runner.base_url_for(provider, env), api_key=key,
-                    model=model, timeout=300)
+                    model=model, timeout=300, thinking=runner.thinking_supported(provider))
     rec = Recorder(run_dir / "transcript.jsonl", model=model)
     inbox: queue.Queue[str | None] = queue.Queue()
     budget = Budget(steps=args.steps, cost=args.cost, seconds=args.seconds,
@@ -157,8 +157,10 @@ def bridge(args) -> int:
 
     kernel = Kernel(
         llm=llm, dispatch=dispatch, tools=specs,
-        system=system_prompt(ws, tools=specs, wsl=(os.name == "nt")),
+        system=system_prompt(ws, tools=specs, model=model, provider=provider,
+                             wsl=(os.name == "nt")),
         after_dispatch=annotate_tool_result,
+        replay_reasoning=True,
         recorder=rec,
         on_event=lambda e: _emit({"kind": e.kind, "step": e.step,
                                   "data": getattr(e, "data", None)}),

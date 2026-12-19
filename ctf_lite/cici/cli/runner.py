@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from ..core import Budget, Kernel, OpenAILLM, Recorder, Task
-from ..drivers import annotate_tool_result, make_check, system_prompt, write_writeup
+from ..drivers import annotate_tool_result, compact, make_check, system_prompt, write_writeup
 from ..mcp import McpHub, McpServerConfig, load_config
 from ..tools import build
 from .hide import hide_paths, recover_stale_hides, unhide
@@ -33,6 +33,16 @@ MODEL_PRICES = {
     "glm-5.4": dict(price_in=10.0, price_in_cached=2.0, price_out=30.0),
 }
 FALLBACK_PRICE = dict(price_in=10.0, price_in_cached=2.0, price_out=30.0)
+
+#: 各模型上下文窗口（估 token 触发压缩用）；没列出的按 128k
+CONTEXT_TOKENS = {
+    "deepseek-flash": 128_000,
+    "deepseek-v4-pro": 128_000,
+    "qwen4-max": 128_000,
+    "glm-5.4": 128_000,
+    "kimi-k3.1-pro": 256_000,
+    "MiniMax-M4": 200_000,
+}
 
 #: 每个 provider 需要的环境变量名（报错时直接告诉用户填哪个）
 NEEDED_VARS = {
@@ -110,6 +120,11 @@ def provider_of(model: str, env: dict | None = None) -> str:
 def base_url_for(provider: str, env: dict) -> str:
     """CICI_BASE_URL（自定义端点）优先，否则 BASES[provider]。"""
     return (env.get("CICI_BASE_URL") or "").strip().rstrip("/") or BASES[provider]
+
+
+def thinking_supported(provider: str) -> bool:
+    """只有 DeepSeek / 智谱 GLM 认 `thinking: {type: enabled}`（其余兼容端点会 400）。"""
+    return provider in ("deepseek", "glm")
 
 
 def prepare_workspace(src: str | Path, dst: Path,
@@ -192,6 +207,9 @@ class RunSpec:
     quiet: bool = False
     #: MCP server 配置列表（为空则不接 MCP）
     mcp_servers: list[McpServerConfig] | None = None
+    #: 推理回放（assistant.reasoning_content 进下一轮）与显式 thinking 开关
+    replay_reasoning: bool = True
+    thinking: bool = True
 
 
 
@@ -243,8 +261,11 @@ def run_once(spec: RunSpec, on_event=None) -> dict:
                             session_env={"CICI_FLAG": flag_plain} if flag_plain else None,
                             mcp=(McpHub(spec.mcp_servers, cwd=ws)
                                  if ("mcp" in enabled and spec.mcp_servers) else None))
-    llm = OpenAILLM(base_url=base_url_for(provider, env), api_key=key, model=spec.model, timeout=300)
+    llm = OpenAILLM(base_url=base_url_for(provider, env), api_key=key, model=spec.model,
+                    timeout=300, thinking=bool(spec.thinking and thinking_supported(provider)))
     rec = Recorder(run_dir / "transcript.jsonl", model=spec.model)
+    compactor = compact.Compactor(
+        llm, context_tokens=CONTEXT_TOKENS.get(spec.model, 128_000))
 
     # 模型可能试图越界找答案（misc9 实测：第 28 步 ls runs/）
     SENSITIVE = ("challenges/", "../runs", "/runs/", ".env", "CICI_",
@@ -265,12 +286,16 @@ def run_once(spec: RunSpec, on_event=None) -> dict:
 
     kernel = Kernel(
         llm=llm, dispatch=dispatch, tools=specs,
-        system=system_prompt(ws, tools=specs, wsl=(os.name == "nt")),
+        system=system_prompt(ws, tools=specs, model=spec.model, provider=provider,
+                             wsl=(os.name == "nt")),
+        before_call=compactor,
         after_dispatch=annotate_tool_result,
+        replay_reasoning=spec.replay_reasoning,
         stagnation_threshold=spec.stagnation_threshold,
         stagnation_window=spec.stagnation_window,
         recorder=rec, on_event=emit,   # 永远挂：emit 内部再决定要不要转发给调用方
     )
+    compactor.on_usage = kernel.report_external_usage
 
     instruction = ""
     readme = ws / "README.md"

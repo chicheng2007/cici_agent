@@ -311,11 +311,15 @@ USAGE_FIELD_HINTS = {
 }
 
 
-def sanitize(msg: dict) -> dict:
+def sanitize(msg: dict, *, keep_reasoning: bool = False) -> dict:
     """进历史前的清洗：丢推理内容、丢内部字段，保留 tool_calls 结构。
 
     provider 可能返回畸形形状（content 是数组、tool_calls 不是 list、元素是 None），
     这里一律降级成内核认识的样子——历史写坏了，后面每一步都会 400。
+
+    keep_reasoning=True 时把 thinking 回放进 assistant 消息的 reasoning_content
+    字段（DeepSeek 形态；对齐 Pi openai-completions.ts:1240-1265）。
+    只回放非空 reasoning，绝不塞进 content。
     """
     if not isinstance(msg, dict):
         return {"role": "assistant", "content": ""}
@@ -339,6 +343,10 @@ def sanitize(msg: dict) -> dict:
             }
             for i, c in enumerate(calls)
         ]
+    if keep_reasoning:
+        r = msg.get("reasoning_content") or msg.get("reasoning")
+        if isinstance(r, str) and r.strip():
+            clean["reasoning_content"] = r
     return clean
 
 
@@ -358,6 +366,7 @@ class OpenAILLM:
         extra_body: dict | None = None,
         temperature: float | None = None,
         timeout: int = 180,
+        thinking: bool | None = None,
     ) -> None:
         self.base_url = (base_url or os.environ.get("CICI_BASE_URL", "https://api.deepseek.com")).rstrip("/")
         self.api_key = api_key or os.environ.get("CICI_API_KEY", "")
@@ -365,6 +374,8 @@ class OpenAILLM:
         self.extra_body = extra_body or {}
         self.temperature = temperature
         self.timeout = timeout
+        #: None = 不发 thinking 字段（默认，行为不变）；True = 显式开 thinking/effort。
+        self.thinking = thinking
         #: 单次请求的**总时长**上限。socket timeout 只管单次 read/write，
         #: 服务端慢慢流数据时 socket 一直有活动、不会触发——实测撞过 608 秒空响应。
         self.hard_timeout = float(os.environ.get("CICI_HARD_TIMEOUT", timeout * 3))
@@ -395,6 +406,11 @@ class OpenAILLM:
         payload: dict[str, Any] = {"model": self.model, "messages": messages}
         if self.temperature is not None:
             payload["temperature"] = self.temperature
+        if self.thinking:
+            payload["thinking"] = {"type": "enabled"}
+            eff = os.environ.get("CICI_REASONING_EFFORT")
+            if eff:
+                payload["reasoning_effort"] = eff
         if tools:
             payload["tools"] = tools
             payload["tool_choice"] = "auto"
@@ -419,10 +435,12 @@ class OpenAILLM:
             raise LLMError(f"{type(e).__name__}: {e}") from e
 
         try:
-            msg = data["choices"][0]["message"]
-        except (KeyError, IndexError) as e:
+            choice = data["choices"][0]
+            msg = choice["message"]
+        except (KeyError, IndexError, TypeError) as e:
             raise LLMError(f"响应结构异常: {str(data)[:300]}") from e
         msg["_usage"] = data.get("usage") or {}
+        msg["_finish_reason"] = (choice.get("finish_reason") or "") if isinstance(choice, dict) else ""
         return msg
 
 

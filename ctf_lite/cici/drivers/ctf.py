@@ -63,28 +63,32 @@ def make_check(expect: str | None = None, expect_sha256: str | None = None):
     return check
 
 
-SYSTEM_PROMPT = """你是 Cici，一个在本地工作区里解题的 agent。
+SYSTEM_PROMPT = "你是 Cici，一个在本地工作区里解题的 agent。"
 
-工作区：{workspace}
-你的每条命令都已经在工作区里执行（cwd 就是它），不要 cd 到别处；工具里的相对路径都相对工作区。
+_RULES = [
+    "先观察、假设、验证；两次没进展换方法。",
+    "复杂问题可并行调用多工具。",
+    "拿到真 flag 直接回答 flag{...}。",
+]
 
-可用工具：
-{tools}
-
-策略：先观察，再假设，再验证；一条路连续两次没进展就换方法。复杂问题可以一次调用多个独立工具批量取证。
-输出：拿到真 flag 后直接回答，它以 flag 开头、后面跟着一对大括号。
-"""
+_WSL_RULE = "这台机器有 WSL：要跑 objdump/gdb/llvm-objdump 就用 exec 带 wsl=true。"
 
 
-def _tool_lines(specs: list[dict] | None) -> str:
-    """从工具定义生成清单——别写死，否则挂了新工具模型看不见。"""
+def _tool_lines(specs: list[dict] | None,
+                meta_by_name: dict[str, dict] | None = None) -> str:
+    """工具清单：优先用工具模块自带的 snippet，没有再从 description 切第一句兜底。"""
     if not specs:
         return "- exec / read_file / write_file / list_dir（外加按需挂载的工具）"
+    meta_by_name = meta_by_name or {}
     lines: list[str] = []
     for spec in specs:
         fn = spec.get("function") or {}
         name = str(fn.get("name") or "").strip()
         if not name:
+            continue
+        snippet = str((meta_by_name.get(name) or {}).get("snippet") or "").strip()
+        if snippet:
+            lines.append(f"- {name}: {snippet}")
             continue
         desc = str(fn.get("description") or "").strip()
         # 只取第一句，控制在 ~70 字，太长会把 prompt 撑爆
@@ -93,15 +97,46 @@ def _tool_lines(specs: list[dict] | None) -> str:
     return chr(10).join(lines)
 
 
-def system_prompt(workspace: Path, tools: list[dict] | None = None,
+def system_prompt(workspace: Path, *, tools: list[dict] | None = None,
+                  model: str | None = None, provider: str | None = None,
                   wsl: bool = False) -> str:
-    text = SYSTEM_PROMPT.format(workspace=workspace, tools=_tool_lines(tools))
+    specs = tools or []
+    names: list[str] = []
+    for spec in specs:
+        fn = spec.get("function") if isinstance(spec, dict) else None
+        name = str((fn or {}).get("name") or "").strip()
+        if name:
+            names.append(name)
+    metas: list[dict] = []
+    if names:
+        from ..tools import tool_meta
+        metas = tool_meta(names)
+    by_name = {m["name"]: m for m in metas}
+    tool_lines = _tool_lines(specs, by_name)
+
+    guidelines: list[str] = []
+    for m in metas:
+        for g in m.get("guidelines") or []:
+            if g and g not in guidelines:
+                guidelines.append(g)
+
+    rules = list(_RULES)
     if wsl:
-        text += (
-            "\n你在 Windows 上，但这台机器有 WSL(Ubuntu)。要跑 Linux 工具链（objdump / gdb / llvm-objdump / "
-            "strings 等）就调 exec 并带参数 wsl=true —— 命令里写 Linux 路径，工作区会映射成 /mnt/<盘符>/…。\n"
-        )
-    return text
+        rules.append(_WSL_RULE)
+    for g in guidelines:
+        if g not in rules:
+            rules.append(g)
+
+    model_name = str(model).strip() if model else "unknown"
+    provider_name = str(provider).strip() if provider else "unknown"
+    sections = [
+        SYSTEM_PROMPT,
+        "<tools>\n" + tool_lines + "\n</tools>",
+        "<rules>\n" + "\n".join(f"- {r}" for r in rules) + "\n</rules>",
+        f"<model>\nYou are powered by the model {model_name} (provider: {provider_name}).\n</model>",
+        f"<cwd>\n{workspace}\n</cwd>",
+    ]
+    return "\n\n".join(sections) + "\n"
 
 
 def _clip(text: str, n: int = 200) -> str:

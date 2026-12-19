@@ -36,6 +36,14 @@
 1. 拿真题当评测集（缺口 #7）
 2. ~~验证 v0.13–0.17 的工具裁剪 / http 有没有引入退化~~（已做：v0.15.1 回归验证无退化；bench 基线 v2 已随 v0.17.2 更新）
 
+## Pi 对照优化（ctf_lite，2026-12-19）——明确不做
+
+- codemode 式「脚本里调工具」的批处理工具；
+- 会话树 / fork / clone；
+- 动态工具声明（hiddenTools / tool-search）——ctf_lite 最多 8 个工具，不需要；
+- system prompt 的分段差分缓存（一次 run 里 system 不变，没收益）；
+- `--profile` 开关（上一轮定的：改动是代码级减法）。
+
 ## 站点后续（chicheng2007.github.io，v1 已上线，暂缓）
 
 > 站点仓库 `chicheng2007.github.io`（首页 / `cici_agent/` 项目页 / `blog/` + `style.css` 已上线）。
