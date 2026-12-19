@@ -2,6 +2,34 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本约定见 `VERSIONING.md`。
 
+## [0.31.0] - 2026-12-19
+
+**确定性：固定别名 cwd（档位 2a）+ 可选 sampling temperature。**
+unittest 423 → 431（+8），pytest 373 不变，cici_agentui 55 不变；ctf_lite 同步（36 条不变）。
+稳定 ≠ 变强：只保证同题同配置输入字节级相同，不保证步数变少。
+
+### 变更
+
+- `system_prompt(..., cwd_alias=None)`（`ctf` + `ctf_lite`）：给了 `cwd_alias` 时 `<cwd>` 段显示别名
+  而不是真实 workspace；不传时旧行为完全不变
+- runner 固定别名：`WORKSPACE_ALIAS = ROOT / ".cici-work"`；`_link_alias`（POSIX `os.symlink`，
+  Windows 失败退回 `cmd /c mklink /J`；已存在先删；失败返回 False 不报错）/ `_unlink_alias`
+  （symlink unlink / junction `rmdir` / 不存在不报错）；`run_once` 在准备 workspace 后建链接，
+  `system_prompt(..., cwd_alias=...)` 传别名，`finally` 清理；真实执行目录 / `summary.workdir`
+  仍是 `runs/<tag>/workspace`。`RunSpec.cwd_alias=True`，环境变量 `CICI_CWD_ALIAS=0` 可关；
+  链接失败自动退回真实路径。同一时间只支持一个 run（run / bench 串行；并发会争用同一 alias）
+- 可选 `--temperature`：`RunSpec.temperature: float | None = None`；runner 透传到
+  `OpenAILLM(temperature=...)`（None 不发送该字段）；`cici run` / `batch` 加 `--temperature`；
+  `summary.json` 记 `temperature`
+- `.gitignore`（根 / `ctf` / `ctf_lite`）忽略 `.cici-work`
+
+### 测试（+8）
+
+- `tests/ctf/unit/drivers/test_ctf.py`：`cwd_alias` 替换 `<cwd>` 且不含真实 workspace；不传保持旧行为
+- `tests/ctf/unit/cli/test_runner_alias.py`：`_link_alias` 成功/resolve/`_unlink_alias`/失败回退；
+  同 alias 不同 workspace 的 `system_prompt` 字节相等；`run_once` 使用别名并清理 + summary
+  `temperature`；`OpenAILLM` payload 含/不含 `temperature`
+
 ## [0.30.1] - 2026-12-19
 
 **修同 run 路径误报：模型读自己被提示的 artifacts 文件不算越界。**

@@ -103,7 +103,8 @@ def system_prompt(workspace: Path, hint: str | None = None,
                   model: str | None = None,
                   provider: str | None = None,
                   wsl: bool = False,
-                  thinking_hint: str | None = None) -> str:
+                  thinking_hint: str | None = None,
+                  cwd_alias: str | None = None) -> str:
     """系统提示：分段结构（<tools>/<rules>/<model>/<cwd>），规则只来自工具自带的 guideline。
 
     ctf 特有：hint / hint_scopes / has_skills / mcp_tools 只有在对应能力开启时才追加。
@@ -138,6 +139,7 @@ def system_prompt(workspace: Path, hint: str | None = None,
 
     model_name = str(model).strip() if model else "unknown"
     provider_name = str(provider).strip() if provider else "unknown"
+    cwd_shown = str(cwd_alias).strip() if cwd_alias else str(workspace)
     sections = [
         SYSTEM_PROMPT,
         "<tools>\n" + tool_lines + "\n</tools>",
@@ -146,7 +148,7 @@ def system_prompt(workspace: Path, hint: str | None = None,
         sections.append("<rules>\n" + "\n".join(f"- {r}" for r in rules) + "\n</rules>")
     sections += [
         f"<model>\nYou are powered by the model {model_name} (provider: {provider_name}).\n</model>",
-        f"<cwd>\n{workspace}\n</cwd>",
+        f"<cwd>\n{cwd_shown}\n</cwd>",
     ]
     if hint:
         sections.append(hint.strip())

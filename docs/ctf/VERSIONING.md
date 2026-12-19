@@ -119,6 +119,7 @@
 | `0.29.0` | `--steps 0`/负数 = 不限；`reasoning_effort` 正式参数（参数 > env > high，CLI `--reasoning-effort`）；summary 加 `reasoning_chars_total/avg`；题目级 `thinking_hint` |
 | `0.30.0` | 根因三改：py 解释器 `CICI_PY > which python3 > which python > sys.executable`（探活）；默认工具只挂 `exec`（`files` 可选挂文件三件套）；工具输出硬上限 1500+500 字符（env 可调）+ evidence 落 artifact；补 chat/bridge/resume `--steps<=0` 一律不限与 summary `reasoning_effort` 仅思考供应商记录 |
 | `0.30.1` | 修同 run 路径误报：`sensitive_hits` 增加 `own_root`，先抹掉本次 `runs/<tag>` 再抹 workspace；读自己的 artifacts 不再算越界，别的 run 仍命中 |
+| `0.31.0` | 确定性：`system_prompt(cwd_alias=...)` + runner 固定别名 `.cici-work`（symlink / Windows mklink /J，失败退回真实路径，`CICI_CWD_ALIAS=0` 可关）+ 可选 `--temperature`（run/batch，summary 记录） |
 
 **未来工作不预分配版本号。** 下一版叫什么、是 MINOR 还是 PATCH，等做完、看它到底动了什么再定。
 预先写 `0.x.0` 会让文档出现一堆实际不存在的版本，对着它核对只会误导。

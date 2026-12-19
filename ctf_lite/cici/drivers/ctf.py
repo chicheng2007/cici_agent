@@ -93,7 +93,8 @@ def _tool_lines(specs: list[dict] | None,
 
 def system_prompt(workspace: Path, *, tools: list[dict] | None = None,
                   model: str | None = None, provider: str | None = None,
-                  wsl: bool = False, thinking_hint: str | None = None) -> str:
+                  wsl: bool = False, thinking_hint: str | None = None,
+                  cwd_alias: str | None = None) -> str:
     specs = tools or []
     names: list[str] = []
     for spec in specs:
@@ -124,6 +125,7 @@ def system_prompt(workspace: Path, *, tools: list[dict] | None = None,
 
     model_name = str(model).strip() if model else "unknown"
     provider_name = str(provider).strip() if provider else "unknown"
+    cwd_shown = str(cwd_alias).strip() if cwd_alias else str(workspace)
     sections = [
         SYSTEM_PROMPT,
         "<tools>\n" + tool_lines + "\n</tools>",
@@ -132,7 +134,7 @@ def system_prompt(workspace: Path, *, tools: list[dict] | None = None,
         sections.append("<rules>\n" + "\n".join(f"- {r}" for r in rules) + "\n</rules>")
     sections += [
         f"<model>\nYou are powered by the model {model_name} (provider: {provider_name}).\n</model>",
-        f"<cwd>\n{workspace}\n</cwd>",
+        f"<cwd>\n{cwd_shown}\n</cwd>",
     ]
     return "\n\n".join(sections) + "\n"
 

@@ -8,6 +8,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 import time
 from dataclasses import dataclass, field
@@ -25,6 +26,12 @@ from .hide import hide_paths, recover_stale_hides, unhide
 #: 项目根。打包成单 exe 后  在临时解压目录里，算不出真正的根，
 #: 所以优先读环境变量（桌面端会把它指到用户数据目录）。
 ROOT = Path(os.environ.get("CICI_ROOT") or Path(__file__).resolve().parent.parent.parent)
+
+#: 喂给模型的固定 cwd：同一题同配置 → 输入字节级相同。
+#: 真实执行目录仍是 runs/<tag>/workspace（隔离/记账不变），alias 只是它的链接。
+#: 同一时间只支持一个 run（run / bench 串行跑）；并发两个 run 会争用同一个 alias，
+#: 后建的覆盖前一个，finally 各自删自己的（最后跑的赢）。
+WORKSPACE_ALIAS = ROOT / ".cici-work"
 
 
 def skills_dir() -> Path:
@@ -234,6 +241,10 @@ class RunSpec:
     reasoning_effort: str | None = None
     #: 题目级思考长度提示（challenge.yaml 的 thinking_hint；空 = 不改默认提示）
     thinking_hint: str = ""
+    #: 喂给模型的 cwd 是否用固定别名（ROOT/.cici-work）；CICI_CWD_ALIAS=0 可关
+    cwd_alias: bool = True
+    #: 采样温度；None = 不传（走模型默认）
+    temperature: float | None = None
 
 
 #: 越界访问的命令特征（模型试图翻答案 / 别的 run / 环境变量）
@@ -252,6 +263,50 @@ def sensitive_hits(cmd: str, ws: "str | Path",
             if p:
                 probe = probe.replace(p, "<ws>")
     return [m for m in SENSITIVE if m in probe]
+
+
+def _unlink_alias(alias: Path) -> None:
+    """unlink symlink；Windows junction 用 os.rmdir；不存在不报错。"""
+    alias = Path(alias)
+    try:
+        if os.path.islink(alias):
+            alias.unlink()
+        elif alias.is_dir():
+            os.rmdir(alias)
+        elif os.path.lexists(alias):
+            alias.unlink()
+    except OSError:
+        pass
+
+
+def _link_alias(alias: Path, target: Path) -> bool:
+    """alias -> target 的链接。POSIX 用 os.symlink；Windows 失败退回
+    `cmd /c mklink /J`（目录联接，不需要管理员）。已存在先删。失败返回 False
+    （调用方退回真实路径，不报错）。"""
+    alias = Path(alias)
+    target = Path(target)
+    try:
+        alias.parent.mkdir(parents=True, exist_ok=True)
+        if not target.exists():
+            return False
+        if os.path.lexists(alias):
+            _unlink_alias(alias)
+        try:
+            os.symlink(target, alias, target_is_directory=True)
+            return True
+        except Exception:
+            if os.name != "nt":
+                return False
+            try:
+                r = subprocess.run(
+                    ["cmd", "/c", "mklink", "/J", str(alias), str(target)],
+                    capture_output=True,
+                )
+                return r.returncode == 0
+            except Exception:
+                return False
+    except Exception:
+        return False
 
 
 def compose_escape(hint: str, skill_name: str, book) -> str:
@@ -304,6 +359,13 @@ def run_once(spec: RunSpec, on_event=None) -> dict:
             "  从 challenge 目录里删掉它们，或换成不含答案的文件名"
         )
 
+    # 固定 cwd 别名：同一题同配置 → 喂给模型的 <cwd> 字节级相同；
+    # 真实执行目录仍是 ws（隔离/记账不变），alias 只是链接。同一时间只支持一个 run。
+    alias_on = (bool(getattr(spec, "cwd_alias", True))
+                and str(os.environ.get("CICI_CWD_ALIAS", "1")).strip() != "0"
+                and _link_alias(WORKSPACE_ALIAS, ws))
+    cwd_alias = str(WORKSPACE_ALIAS) if alias_on else None
+
     # 技能目录：引擎根下的 skills/（没有就空）
     skill_book = SkillBook(load_skills(skills_dir()))
     esc = compose_escape(spec.escape_hint, spec.escape_skill, skill_book)
@@ -322,7 +384,8 @@ def run_once(spec: RunSpec, on_event=None) -> dict:
                                  if ("mcp" in enabled and spec.mcp_servers) else None))
     llm = OpenAILLM(base_url=base_url_for(provider, env), api_key=key, model=spec.model,
                     timeout=300, thinking=bool(spec.thinking and thinking_supported(provider)),
-                    reasoning_effort=spec.reasoning_effort)
+                    reasoning_effort=spec.reasoning_effort,
+                    temperature=spec.temperature)
     rec = Recorder(run_dir / "transcript.jsonl", model=spec.model)
     compactor = compact.Compactor(
         llm, context_tokens=CONTEXT_TOKENS.get(spec.model, 128_000))
@@ -367,7 +430,8 @@ def run_once(spec: RunSpec, on_event=None) -> dict:
                              has_skills=("skills" in enabled and bool(len(skill_book))),
                              tools=specs, model=spec.model, provider=provider,
                              wsl=(os.name == "nt"),
-                             thinking_hint=spec.thinking_hint),
+                             thinking_hint=spec.thinking_hint,
+                             cwd_alias=cwd_alias),
         escape_after=(make_escape(esc, after_steps=spec.escape_after) if esc else None),
         after_dispatch=annotate_tool_result,
         before_call=compactor,
@@ -403,6 +467,8 @@ def run_once(spec: RunSpec, on_event=None) -> dict:
         cleanup = getattr(dispatch, "cleanup", None)
         if cleanup:
             cleanup()          # 关掉 PTY 会话 / MCP server，别留孤儿进程
+        if alias_on:
+            _unlink_alias(WORKSPACE_ALIAS)
         unhide(hide)           # 把 challenges/ 和 .env 放回去（可重入）
     elapsed = time.monotonic() - t0
 
@@ -411,6 +477,7 @@ def run_once(spec: RunSpec, on_event=None) -> dict:
         "run": tag, "provider": provider, "model": spec.model,
         "reasoning_effort": (resolve_reasoning_effort(spec.reasoning_effort)
                              if thinking_supported(provider) else None),
+        "temperature": spec.temperature,
         "reasoning_chars_total": reasoning_chars_total,
         "reasoning_chars_avg": (reasoning_chars_total / reasoning_segments
                                 if reasoning_segments else 0),

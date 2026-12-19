@@ -50,10 +50,11 @@
 | `0.2.0` | 2026-12-08 | 内核评审（Cici内核评审意见与可行方案.md）落地。骨架未动，只修正确性、返回顺序、 |
 | `0.1.0` | 2026-12-08 | - 内核 cici/core/kernel.py：单线程多轮循环，run(Task) / resume(path) / request_stop() 三个入口。 |
 
-## CTF 版 Cici（agent 线，当前 v0.30.1）
+## CTF 版 Cici（agent 线，当前 v0.31.0）
 
 | 版本 | 日期 | 更新说明 |
 |---|---|---|
+| `0.31.0` | 2026-12-19 | 确定性：固定别名 cwd（`<cwd>` 显示 `.cici-work`，symlink/Windows mklink /J 失败退回真实路径，`CICI_CWD_ALIAS=0` 可关）+ 可选 `--temperature`（run/batch，None 不发送，summary 记录）。 |
 | `0.30.1` | 2026-12-19 | 修同 run 路径误报：`sensitive_hits` 增加 `own_root`，先抹掉本次 `runs/<tag>` 再抹 workspace；读自己的 artifacts 不算越界，别的 run 仍命中。 |
 | `0.30.0` | 2026-12-19 | 根因三改：py 解释器与 exec 统一（CICI_PY > which python3 > which python > sys.executable，探活）；默认工具只挂 `exec`（`files` 可选挂文件三件套）；工具输出硬上限 1500+500 字符（env 可调）；补 chat/bridge/resume `--steps<=0` = 不限与 summary `reasoning_effort` 仅思考供应商记录。 |
 | `0.29.0` | 2026-12-19 | `--steps 0`/负数 = 不限；`--reasoning-effort {low,high,max}`（参数 > env > high）+ summary 记录生效值与 `reasoning_chars_total/avg`；题目级 `thinking_hint`。 |
@@ -159,9 +160,9 @@
 | 目录 | 内容 |
 |---|---|
 | `core/` | 内核源码 + 20 个历史版本 + 补丁 + 审核文档 |
-| `ctf/` | CTF 版 Cici（当前 v0.30.1） |
+| `ctf/` | CTF 版 Cici（当前 v0.31.0） |
 | `forensics-kit/` | 取证版工程包（MCP 工具层 + 提示词 + 校验器） |
 | `cici_agentui/` | 通用终端聊天前端（Textual，当前 v0.8.2） |
 | `scripts/` | 一键准备 / 启动 TUI（`setup.ps1` / `start-tui.ps1` / `setup.sh`） |
-| `tests/` | ctf 测试（423 unittest + 373 pytest）+ fuzz + 出题脚本 |
+| `tests/` | ctf 测试（431 unittest + 373 pytest）+ fuzz + 出题脚本 |
 | `docs/` | 工程文档（KERNEL / TOOLS / CLI / CHANGELOG / GAPS / 观察 / 报告） |

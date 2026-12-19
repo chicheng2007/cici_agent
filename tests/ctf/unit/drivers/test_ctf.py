@@ -22,6 +22,15 @@ class TestSystemPrompt(unittest.TestCase):
         text = system_prompt(Path("/tmp/ws"), wsl=False)
         self.assertNotIn("wsl=true", text)
 
+    def test_cwd_alias_replaces_workspace(self):
+        text = system_prompt(Path("/tmp/real-ws"), cwd_alias="/x/ctf_work")
+        self.assertIn("<cwd>\n/x/ctf_work\n</cwd>", text)
+        self.assertNotIn("/tmp/real-ws", text)
+
+    def test_cwd_alias_default_keeps_workspace(self):
+        text = system_prompt(Path("/tmp/real-ws"))
+        self.assertIn("<cwd>\n/tmp/real-ws\n</cwd>", text)
+
     def test_disasm_guidance(self):
         # 反汇编指引改由工具自带的 GUIDELINES 提供（不再写死在 SYSTEM_PROMPT 里）
         specs = [{"type": "function", "function": {"name": "disasm", "description": "反汇编"}}]

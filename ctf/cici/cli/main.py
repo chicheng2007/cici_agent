@@ -100,6 +100,7 @@ def cmd_run(args) -> int:
                     pty=ch.pty, secret_files=ch.secret_files, tools=ch.tools,
                     steps=steps, cost=cost, seconds=seconds,
                     reasoning_effort=args.reasoning_effort,
+                    temperature=args.temperature,
                     thinking_hint=ch.thinking_hint,
                     mcp_servers=_load_mcp(args.mcp_config),
                 ), on_event=None if args.quiet else _print_event)
@@ -154,6 +155,7 @@ def cmd_batch(args) -> int:
                         pty=ch.pty, secret_files=ch.secret_files, tools=ch.tools,
                         steps=ch.budget.steps, cost=ch.budget.cost, seconds=ch.budget.seconds,
                         reasoning_effort=args.reasoning_effort,
+                        temperature=args.temperature,
                         thinking_hint=ch.thinking_hint,
                     ), on_event=None if args.quiet else _print_event)
                 except runner.RunnerError as e:
@@ -309,6 +311,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--seconds", type=float, default=None, help="覆盖时间上限，秒（默认不限）")
     p.add_argument("--reasoning-effort", choices=["low", "high", "max"], default=None,
                    help="推理强度（默认 high；环境变量 CICI_REASONING_EFFORT 可覆盖）")
+    p.add_argument("--temperature", type=float, default=None,
+                   help="采样温度（默认不传；0 = 尽量确定）")
     p.add_argument("--tag", help="run 目录名前缀")
     p.add_argument("--dry", action="store_true", help="只打印计划不真跑")
     p.add_argument("--repeats", type=int, default=None,
@@ -364,6 +368,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--out", help="汇总 md 路径")
     p.add_argument("--reasoning-effort", choices=["low", "high", "max"], default=None,
                    help="推理强度（默认 high；环境变量 CICI_REASONING_EFFORT 可覆盖）")
+    p.add_argument("--temperature", type=float, default=None,
+                   help="采样温度（默认不传；0 = 尽量确定）")
     p.add_argument("--allow-loose", action="store_true")
     p.add_argument("--no-escape", action="store_true",
                    help="关闭脱困注入（默认按 challenge.yaml 的 escape_hint / escape_skill）")
