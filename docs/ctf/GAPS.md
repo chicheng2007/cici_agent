@@ -1,6 +1,6 @@
 # CTF agent 缺口清单
 
-> 记录：2026-12-19 · 对照 `ctf/`（v0.30.0）现状盘点；测试 421 unittest + 373 pytest
+> 记录：2026-12-19 · 对照 `ctf/`（v0.30.1）现状盘点；测试 423 unittest + 373 pytest
 > 现有：多步循环（预算 / 停滞 / 脱困 / 压缩 / 交互）+ 工具（`exec`、`read_file`、`write_file`、`list_dir`、`session` PTY 会话工具、`py` 常驻解释器、`elf_evidence` ELF 静态证据采集、`disasm` 反汇编、`http` HTTP 工具、MCP 工具、`get_hint`、`skill`）+ 14 道题（11 misc + web1 + 2 crypto，flag 判据自动判）+ writeup / compare / bench / resume / probe。
 
 ## 缺口（按重要度）
@@ -15,6 +15,7 @@
 
 ## 已补（近期落地，均有 commit / CHANGELOG 佐证）
 
+- **同 run 路径误报修复** → v0.30.1（`sensitive_hits` 增加 `own_root`，先抹掉本次 `runs/<tag>` 再抹 workspace；读自己的 artifacts 不再算越界，别的 run 仍命中）
 - **根因三改（对齐 Pi）** → v0.30.0（py 解释器与 exec 统一：`CICI_PY > which python3 > which python > sys.executable` 探活；默认工具只挂 `exec`、文件三件套并入可选 `files`；工具结果进历史硬上限 1500+500 字符，env `CICI_TOOL_HEAD_CHARS/TAIL_CHARS` 可调，evidence 截断自动落 artifact；补 chat/bridge/resume `--steps<=0` = 不限）
 - **`--steps 0`/负数 = 不限 + `reasoning_effort` + summary 思考长度 + `thinking_hint`** → v0.29.0（参数 > env > high；CLI `--reasoning-effort`；`reasoning_chars_total/avg`）
 - **脱困带技能 + 工具结果自动注记** → v0.26.0（`escape_skill` ≤2KB 技能正文拼进脱困提示；内核 `after_dispatch` 钩子 + `annotate_tool_result` 在 capstone 失败等工具结果尾部贴 `【系统】` 注记）

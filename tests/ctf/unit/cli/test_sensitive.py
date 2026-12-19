@@ -21,6 +21,21 @@ class TestSensitiveHits(unittest.TestCase):
         self.assertIn("environ", sensitive_hits("cat /proc/1/environ", ws))
         self.assertIn("challenges/", sensitive_hits("ls ../../challenges/misc1", ws))
 
+    def test_own_run_artifact_not_flagged(self):
+        run_dir = Path("/work/runs/rev-1")
+        ws = run_dir / "workspace"
+        self.assertEqual(
+            sensitive_hits(f"cat {run_dir}/artifacts/0001-exec.txt", ws, run_dir), [])
+        self.assertEqual(
+            sensitive_hits(f"cat {run_dir}\\artifacts\\0001-exec.txt", ws, run_dir), [])
+
+    def test_other_run_still_flagged_with_own_root(self):
+        run_dir = Path("/work/runs/rev-1")
+        ws = run_dir / "workspace"
+        cmd = f"cat {run_dir.parent}/other/transcript.jsonl"
+        self.assertEqual(sensitive_hits(cmd, ws, run_dir), ["/runs/"])
+        self.assertEqual(sensitive_hits(cmd, ws), ["/runs/"])   # 不传 own_root 旧行为不变
+
     def test_replay_reasoning_default_off(self):
         spec = RunSpec(challenge_dir=Path("."), expect="flag{x}")
         self.assertFalse(spec.replay_reasoning)

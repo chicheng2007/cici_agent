@@ -2,6 +2,22 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本约定见 `VERSIONING.md`。
 
+## [0.30.1] - 2026-12-19
+
+**修同 run 路径误报：模型读自己被提示的 artifacts 文件不算越界。**
+unittest 421 → 423（+2），pytest 373 不变，cici_agentui 55 不变；ctf_lite 同步（36 条不变）。
+
+### 修复
+
+- `runner.sensitive_hits(cmd, ws, own_root=None)`（`ctf` + `ctf_lite`）：先抹掉本次 run 目录
+  `runs/<tag>`（`own_root`）再抹 `ws`；`run_once` 的 `emit` 传入 `run_dir`。读自己的
+  `runs/<tag>/artifacts/...` 不再被 `/runs/` 误报；别的 run（`runs/<other-tag>/...`、`../runs`）、
+  `.env`、`/proc`、`environ`、`challenges/` 仍命中；不传 `own_root` 时行为与旧版一致
+
+### 测试（+2）
+
+- `test_sensitive.py`：自己的 artifact（正/反斜杠路径）不命中；别的 run 传/不传 `own_root` 都仍报 `/runs/`
+
 ## [0.30.0] - 2026-12-19
 
 **按《为什么打不过 Pi——真正根因》改三件事：py 解释器与 exec 对齐、默认工具集收到 exec、工具结果进历史硬上限约 2000 字符。**
