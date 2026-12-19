@@ -98,6 +98,7 @@
 | `0.14.0` | `http` 工具（cookie 跨调用持久）；web1 题（未签名 cookie + X-Forwarded-For 伪造）；修 misc11 YAML 引号 + 全题 load 回归 |
 | `0.15.0` | challenge.yaml 新增 `flag` 字段（只用于 CICI_FLAG 注入）；修 misc11 只存 sha256 导致 vuln 拿不到 flag |
 | `0.15.1` | 修 v0.13 起 `RunSpec.tools` 缺失导致 run/batch/bench 跑不起来；bench 补传 hints/escape；回归验证（misc1/5/10/11、web1） |
+| `0.16.0` | 新增 crypto1（RSA 小公钥）+ crypto2（two-time pad）+ 2 条 crypto 技能 |
 
 **未来工作不预分配版本号。** 下一版叫什么、是 MINOR 还是 PATCH，等做完、看它到底动了什么再定。
 预先写 `0.x.0` 会让文档出现一堆实际不存在的版本，对着它核对只会误导。

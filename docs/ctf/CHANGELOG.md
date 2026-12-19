@@ -2,6 +2,33 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本约定见 `VERSIONING.md`。
 
+## [0.16.0] - 2026-12-19
+
+**新增 crypto 题型：crypto1（RSA 小公钥）+ crypto2（two-time pad）+ 2 条 crypto 技能。**
+unittest 296 → 298（+2 `TestCryptoSolvable`），pytest 373 不变。
+
+### 新题：crypto1（`challenges/crypto1/`）
+
+- `rsa.txt`：n / e=3 / 密文 c；`m^3 < n`，c 就是 m 的立方 → 整数立方根 → flag `flag{r54_sm4ll_e_1s_34sy}`
+- `tools: [py, skills, hint]`（基础 4 + py + skill + get_hint = 7 个工具）
+- hints A/B/C（`|-` block scalar）+ `hint_library` + `escape_hint`
+
+### 新题：crypto2（`challenges/crypto2/`）
+
+- `known.txt`（第一条明文，66 字节）+ `ciphertexts.txt`（c1/c2 hex）；同一 keystream 用两次：
+  `m2 = c1 ^ c2 ^ known[:len(c1)]` → flag `flag{0n3_t1m3_p4d_1s_b4d}`
+- `tools: [py, skills, hint]`；同样有 A/B/C / hint_library / escape_hint
+
+### 新技能（`ctf/skills/`）
+
+- `rsa-small-e.md`：RSA 小公钥（e=3 整数立方根 / Håstad 广播）
+- `stream-reuse.md`：keystream 重用（two-time pad）
+
+### 测试
+
+- `TestCryptoSolvable`：独立复解 crypto1（整数牛顿立方根）与 crypto2（two-time pad），结果必须等于 expect
+- `TestAllChallenges` 题数下限 11 → 14（新题自动覆盖 load 与 tools 合法性）
+
 ## [0.15.1] - 2026-12-19
 
 **修 v0.13.0 引入的 P0：`RunSpec` 缺 `tools` 字段 → `cici run` / `batch` / `bench` 跑不起来（AttributeError）。**

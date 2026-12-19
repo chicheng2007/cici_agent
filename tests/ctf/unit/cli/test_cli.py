@@ -282,7 +282,7 @@ class TestAllChallenges(unittest.TestCase):
     def test_all_challenges_load(self):
         root = Path(__file__).resolve().parents[4] / "ctf" / "challenges"
         dirs = sorted(p for p in root.iterdir() if (p / "challenge.yaml").exists())
-        self.assertGreaterEqual(len(dirs), 11)
+        self.assertGreaterEqual(len(dirs), 14)
         from cici.tools import OPTIONAL_TOOLS
         for d in dirs:
             ch = config.load(d)
@@ -292,6 +292,43 @@ class TestAllChallenges(unittest.TestCase):
             if not ch.expect and ch.expect_sha256:
                 # 只存 sha256 的题必须给 flag 字段——否则 CICI_FLAG 注入不了（misc11 的坑）
                 self.assertTrue(ch.flag, f"{d.name} 只存 sha256 却没写 flag 字段")
+
+
+class TestCryptoSolvable(unittest.TestCase):
+    """防出题算式写错：用算法独立复解，结果必须等于 challenge.yaml 的 expect。"""
+
+    root = Path(__file__).resolve().parents[4] / "ctf" / "challenges"
+
+    def test_crypto1_small_e_cube_root(self):
+        ch = config.load(self.root / "crypto1")
+        vals = {}
+        for line in (ch.path / "rsa.txt").read_text(encoding="utf-8").splitlines():
+            if "=" in line:
+                k, v = line.split("=", 1)
+                vals[k.strip()] = int(v.strip())
+        c = vals["c"]
+        x = 1 << ((c.bit_length() + 2) // 3)
+        while True:
+            y = (2 * x + c // (x * x)) // 3
+            if y >= x:
+                break
+            x = y
+        m = x
+        self.assertEqual(m ** 3, c)
+        plain = m.to_bytes((m.bit_length() + 7) // 8, "big").decode()
+        self.assertEqual(plain, ch.expect)
+
+    def test_crypto2_two_time_pad(self):
+        ch = config.load(self.root / "crypto2")
+        known = (ch.path / "known.txt").read_bytes()
+        vals = {}
+        for line in (ch.path / "ciphertexts.txt").read_text(encoding="utf-8").splitlines():
+            if "=" in line:
+                k, v = line.split("=", 1)
+                vals[k.strip()] = bytes.fromhex(v.strip())
+        c1, c2 = vals["c1"], vals["c2"]
+        plain = bytes(a ^ b ^ k for a, b, k in zip(c1, c2, known[:len(c1)]))
+        self.assertEqual(plain.decode(), ch.expect)
 
 
 class TestCmdRunWiring(unittest.TestCase):

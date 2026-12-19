@@ -1,0 +1,34 @@
+name: crypto1
+title: RSA 小公钥（低加密指数）
+description: rsa.txt 给了 n、e=3 和密文 c；flag 就是被加密的明文。
+tools: [py, skills, hint]
+expect: flag{r54_sm4ll_e_1s_34sy}
+kp_resistant: false
+
+hints:
+  A: null
+  B: |-
+    e=3 很小 —— 先看 m^e 有没有超过 n：若 m^3 < n，就没有真模运算，c 就是 m^3。
+    对 c 开整数三次方根（牛顿法 / 二分），再转 bytes。
+  C: |-
+    完整步骤：c < n 且 e=3 → m = c 的整数立方根。
+    别用 float（597 位会溢）：x = 1 << ((c.bit_length()+2)//3)，
+    循环 x = (2*x + c//(x*x))//3 直到收敛；m**3 必须等于 c。
+    m.to_bytes((m.bit_length()+7)//8, "big") → flag。
+
+hint_library:
+  small_e: "e=3 且 m^3 < n（没绕模）→ c 就是 m 的立方；直接求整数立方根"
+  iroot: "整数立方根：牛顿迭代 x=(2x+n//x²)//3 或二分；不要 float(c**(1/3))"
+hint_budget: 2
+
+escape_hint: |-
+  c 就是 m^3（m^3 < n，没模）。求整数立方根 → 转 bytes → flag。
+escape_after: 8
+
+budget:
+  steps: 20
+  cost: 1.0
+  seconds: 300
+
+models: [deepseek-flash, qwen4-max]
+repeats: 1
