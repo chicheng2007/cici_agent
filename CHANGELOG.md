@@ -50,10 +50,11 @@
 | `0.2.0` | 2026-12-08 | 内核评审（Cici内核评审意见与可行方案.md）落地。骨架未动，只修正确性、返回顺序、 |
 | `0.1.0` | 2026-12-08 | - 内核 cici/core/kernel.py：单线程多轮循环，run(Task) / resume(path) / request_stop() 三个入口。 |
 
-## CTF 版 Cici（agent 线，当前 v0.22.0）
+## CTF 版 Cici（agent 线，当前 v0.23.0）
 
 | 版本 | 日期 | 更新说明 |
 |---|---|---|
+| `0.23.0` | 2026-12-19 | 新可选工具 `disasm`：自动降级反汇编（capstone → llvm-mc → llvm-objdump → objdump），`arch=auto` 判 ELF、文件偏移切片、limit 上限。 |
 | `0.22.0` | 2026-12-19 | `exec` 新增 `wsl: true`（Windows 上调 WSL 的 Linux 工具链，工作区路径自动映射 `/mnt/<盘符>/…`）+ Windows 时 system prompt 告知。 |
 | `0.21.0` | 2026-12-19 | 收编 ljagiello/ctf-skills 的 ctf-web / ctf-forensics / ctf-pwn（MIT）+ 转换脚本 + THIRD_PARTY_NOTICES + 全技能加载测试。 |
 | `0.20.0` | 2026-12-19 | `challenge.yaml` 支持 `stagnation_threshold`/`stagnation_window`；`--stagnation` 默认用 yaml；提示词松绑（复杂题可多工具、卡住换思路）；新技能 `packed-riscv-re`。 |
@@ -146,9 +147,9 @@
 | 目录 | 内容 |
 |---|---|
 | `core/` | 内核源码 + 20 个历史版本 + 补丁 + 审核文档 |
-| `ctf/` | CTF 版 Cici（当前 v0.22.0） |
+| `ctf/` | CTF 版 Cici（当前 v0.23.0） |
 | `forensics-kit/` | 取证版工程包（MCP 工具层 + 提示词 + 校验器） |
 | `cici_agentui/` | 通用终端聊天前端（Textual，当前 v0.8.0） |
 | `scripts/` | 一键准备 / 启动 TUI（`setup.ps1` / `start-tui.ps1` / `setup.sh`） |
-| `tests/` | ctf 测试（321 unittest + 373 pytest）+ fuzz + 出题脚本 |
+| `tests/` | ctf 测试（335 unittest + 373 pytest）+ fuzz + 出题脚本 |
 | `docs/` | 工程文档（KERNEL / TOOLS / CLI / CHANGELOG / GAPS / 观察 / 报告） |

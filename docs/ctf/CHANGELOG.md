@@ -2,6 +2,34 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本约定见 `VERSIONING.md`。
 
+## [0.23.0] - 2026-12-19
+
+**新增可选工具 `disasm`：自动降级反汇编（capstone → llvm-mc → llvm-objdump → objdump）。**
+unittest 321 → 335（+14 disasm 用例），pytest 373 不变。
+
+### 新增
+
+- `ctf/cici/tools/disasm.py`：`disasm(path, arch="auto", start=0, size=0, limit=200)`
+  - `path` 走 `files.resolve`（工作区边界 + 拒绝清单）；`arch=auto` 仅对 ELF 读 e_machine 判架构
+    （x86_64 / x86 / riscv64 / riscv32 / arm64 / arm），raw 二进制必须显式给 `arch`
+  - `start` / `size` 支持十进制或 `0x..`（文件偏移/长度）；`size` 缺省到文件尾但封顶 64KB；
+    `limit` 默认 200、上限 1000
+  - 后端链依次尝试，成功即返回，某后端不可用或返回 0 条指令自动降级：
+    1. capstone（按架构映射 `CS_ARCH_*` / `CS_MODE_*`，地址从 `start` 起）
+    2. `llvm-mc --disassemble --triple=<triple>`（stdin 喂 `0x13 0x01 …` 十六进制字节）
+    3. `llvm-objdump -d --triple=… --start-address=… --stop-address=… <file>`（仅 ELF）
+    4. `objdump -d -M intel <file>`（仅 x86/x86_64 ELF 兜底）
+  - 输出首行 `[disasm] backend=<后端> arch=<架构> @0x<start> +0x<size> → N 条指令`；全挂时列出
+    4 个后端各自原因，并提示 Windows 上可用 `exec(wsl=true)` 去 WSL 里跑 llvm-mc / objdump
+- 接线：`OPTIONAL_TOOLS` 增加 `"disasm"`（`build(tools=["disasm"])` 才挂，不进基础四个）
+- 实测结论（WSL，LLVM 14 + capstone 5.0.7）：capstone RISC-V 正常；`llvm-mc --disassemble
+  --triple=riscv64` 可用；`llvm-objdump -b binary` 在 LLVM 14 报 unknown argument `-b`；本机
+  GNU objdump 未编 riscv 目标（`can't use supplied machine riscv:rv64`）→ raw 字节走 llvm-mc，
+  ELF 才走 llvm-objdump，GNU objdump 仅作 x86 ELF 最后兜底
+- 测试：`tests/ctf/unit/tools/test_disasm.py` 14 条——注册/开关/schema、RISC-V 样本、强制跳过
+  capstone 降级到 llvm-mc、全后端失败提示、auto+ELF（misc11 vuln）判成 x86_64、raw auto 拒绝、
+  hex start/size 切片、limit=1、未知 arch / 空文件 / 路径越界 / limit=0 / 非法 start
+
 ## [0.22.0] - 2026-12-19
 
 **Windows 上调 WSL：`exec` 新增 `wsl: true`（自动映射工作区路径）+ Windows 时 system prompt 告知。**

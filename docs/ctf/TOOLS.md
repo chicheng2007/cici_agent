@@ -35,6 +35,7 @@
 |---|---|---|
 | `py` | 常驻 Python 解释器，变量/import 跨调用保留（v0.11.0） | `py` |
 | `elf_evidence` | ELF 静态证据采集：保护检测/seccomp 解码/PLT-GOT/libc 推断（v0.12.0） | `elf_evidence` |
+| `disasm` | 自动降级反汇编：capstone → llvm-mc → llvm-objdump → objdump（v0.23.0） | `disasm` |
 | `http` | HTTP 请求：cookie 跨调用保留（像浏览器），4xx/5xx 照常返回（v0.14.0） | `http` |
 | `session` | PTY 交互会话，`action=start/send/recv/close`（v0.13.0 四个并成一个，仅 POSIX） | `pty` |
 | `skill` | 不带 `name` 列技能、带 `name` 取正文（v0.13.0 两个并成一个） | `skills` |
@@ -74,6 +75,17 @@ misc11 交互 pwn = + `session`（9 个）；web1 = 基础 + `py` `http` `sessio
 WSL 分支会保留 `SYSTEMROOT`（`clean_env` 会剔除它，没它 `wsl.exe` 连不上 WSL 服务）。非 Windows 返回可读提示，
 找不到 `wsl.exe` 返回错误而不是抛异常；Windows 上 `system_prompt(..., wsl=True)` 会告知模型这条路径，
 并说明 `py` 工具仍跑在 Windows Python 里。
+
+**`disasm`（v0.23.0，可选工具，`tools: [..., disasm, ...]`）**：
+`disasm(path, arch="auto", start=0, size=0, limit=200)`。`path` 走 `files.resolve`；`arch` 可选
+`auto | x86_64 | x86 | riscv64 | riscv32 | arm64 | arm`，`auto` 只对 ELF 有效（读 e_machine），raw
+二进制必须显式给；`start`/`size` 是文件偏移/长度（支持十进制或 `0x..`），`size` 缺省到文件尾但封顶 64KB，
+`limit` 默认 200、上限 1000。后端链：capstone（映射 `CS_ARCH_*`/`CS_MODE_*`）→ `llvm-mc --disassemble
+--triple=<triple>`（stdin 十六进制字节）→ `llvm-objdump -d --triple=… --start-address/--stop-address`（仅 ELF）
+→ `objdump -d -M intel`（仅 x86/x86_64 ELF 兜底）。输出首行
+`[disasm] backend=capstone arch=riscv64 @0x64c3f0 +0x662 → 41 条指令`；全挂时列出 4 个后端原因并提示
+Windows 可用 `exec(wsl=true)`。实测：LLVM 14 的 `llvm-objdump` 没有 `-b binary`，本机 GNU objdump 无
+riscv 目标（`can't use supplied machine riscv:rv64`），所以 raw 字节靠 capstone / llvm-mc。
 
 ```json
 {
@@ -277,6 +289,7 @@ cici/tools/
 ├── files.py       read_file / write_file / list_dir
 ├── py_session.py  py（常驻解释器，tools=["py"]）
 ├── evidence.py    elf_evidence（tools=["elf_evidence"]）
+├── disasm.py      disasm（tools=["disasm"]，capstone→llvm-mc→llvm-objdump→objdump）
 ├── pty_session.py session(action=…)（tools=["pty"]）
 ├── http_tool.py   http（tools=["http"]，cookie 持久）
 ├── skills_tool.py skill(name=…)（skills=SkillBook，走 tools=["skills"]）
@@ -334,6 +347,8 @@ kernel = Kernel(llm=llm, dispatch=dispatch, tools=specs, ...)
 | WSL 路径映射 | `win_to_wsl("D:\\a\\b")` → `/mnt/d/a/b`；`C:\` → `/mnt/c/`；相对路径不动 |
 | WSL 非 Windows | `exec(wsl=true)` 在 Linux 测试环境返回「只在 Windows 上有意义」 |
 | WSL argv / 缺 exe | Windows 分支断言 `wsl.exe --cd ... -e sh -lc ...` list；`FileNotFoundError` → 可读错误 |
+| disasm 样本 | RISC-V `130101006f000000` → `mv sp, sp` / `j 0`；强制跳过 capstone 降级到 llvm-mc |
+| disasm ELF / 错误 | `auto` 对 misc11 vuln 判 `x86_64`；raw auto、未知 arch、空文件、越界、limit=0 均可读报错 |
 | 追加写 | `write_file(mode="a")` 两次 → 内容拼接 |
 | 目录 | `list_dir(".")` → 区分 DIR / FILE |
 
@@ -362,6 +377,7 @@ kernel = Kernel(llm=llm, dispatch=dispatch, tools=specs, ...)
 | `cici/tools/registry.py` | 注册表 + `BuildContext`（workspace/deny/dump），`exec` 在此注册 |
 | `cici/tools/py_session.py` | `py`：子进程常驻解释器，跨调用保状态，超时 kill 自动重启（v0.11.0） |
 | `cici/tools/evidence.py` | `elf_evidence`：薄封装，入参走 `files.resolve`，超 48KB 落盘 artifact 只回摘要（v0.12.0） |
+| `cici/tools/disasm.py` | `disasm`：后端降级反汇编，ELF e_machine 识别，64KB 切片 + limit（v0.23.0） |
 | `cici/tools/pwnkit_ev/` | vendored pwnkit evidence 层：`elfread.py` ELF 解析 + `probe.py` 探测编排，纯标准库、只读不执行（v0.12.0） |
 
 测试：全量在 `tests/ctf/`（unittest/pytest 双跑，646 passed / 8 skipped，PTY 仅 POSIX）；

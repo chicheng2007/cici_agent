@@ -11,7 +11,7 @@
 分层：
 
     基础四个（永远挂）  exec / read_file / write_file / list_dir
-    按题型启用（可选）  py / elf_evidence / http / pty（session）/ skills（skill）/ hint（get_hint）/ mcp
+    按题型启用（可选）  py / elf_evidence / disasm / http / pty（session）/ skills（skill）/ hint（get_hint）/ mcp
                         —— 由 challenge.yaml 的 `tools:` 决定（build(tools=[...])），
                         没写就只挂基础四个。工具越少，模型选错的概率越低。
 
@@ -39,14 +39,14 @@ import re
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
-from . import evidence, files, py_session, shell
+from . import disasm, evidence, files, py_session, shell
 from .registry import BuildContext, Registry
 
 #: 基础四件：永远挂
 BASE_TOOL_NAMES = ("exec", "read_file", "write_file", "list_dir")
 
 #: challenge.yaml `tools:` 里可写的可选开关
-OPTIONAL_TOOLS = ("py", "elf_evidence", "http", "pty", "skills", "hint", "mcp")
+OPTIONAL_TOOLS = ("py", "elf_evidence", "disasm", "http", "pty", "skills", "hint", "mcp")
 
 
 def _next_seq(artifacts_dir: Path) -> int:
@@ -124,6 +124,8 @@ def build(
         py_session.register(reg, ctx)
     if "elf_evidence" in enabled:
         evidence.register(reg, ctx)
+    if "disasm" in enabled:
+        disasm.register(reg, ctx)
     if "http" in enabled:
         from . import http_tool
         http_tool.register(reg, ctx)
