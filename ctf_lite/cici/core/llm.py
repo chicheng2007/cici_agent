@@ -9,6 +9,7 @@ import itertools
 import json
 import math
 import os
+import queue
 import re
 import threading
 import urllib.error
@@ -367,6 +368,7 @@ class OpenAILLM:
         temperature: float | None = None,
         timeout: int = 180,
         thinking: bool | None = None,
+        stream: bool | None = None,
     ) -> None:
         self.base_url = (base_url or os.environ.get("CICI_BASE_URL", "https://api.deepseek.com")).rstrip("/")
         self.api_key = api_key or os.environ.get("CICI_API_KEY", "")
@@ -376,6 +378,11 @@ class OpenAILLM:
         self.timeout = timeout
         #: None = 不发 thinking 字段（默认，行为不变）；True = 显式开 thinking/effort。
         self.thinking = thinking
+        #: 默认流式（CICI_STREAM=0 可关回非流式）；显式参数优先。
+        if stream is None:
+            raw_stream = os.environ.get("CICI_STREAM")
+            stream = True if raw_stream is None else raw_stream.strip().lower() not in ("0", "false", "no", "off", "")
+        self.stream = bool(stream)
         #: 单次请求的**总时长**上限。socket timeout 只管单次 read/write，
         #: 服务端慢慢流数据时 socket 一直有活动、不会触发——实测撞过 608 秒空响应。
         self.hard_timeout = float(os.environ.get("CICI_HARD_TIMEOUT", timeout * 3))
@@ -402,6 +409,156 @@ class OpenAILLM:
             raise box["err"]
         return box["msg"]
 
+    @staticmethod
+    def _stream_idle_timeout() -> float:
+        try:
+            v = float(os.environ.get("CICI_STREAM_IDLE_TIMEOUT") or 120)
+            return v if v > 0 else 120.0
+        except (TypeError, ValueError):
+            return 120.0
+
+    @staticmethod
+    def _iter_stream_lines(resp, idle_timeout: float):
+        """后台线程逐行读响应，主线程按 idle_timeout 看门：连续无数据判死。"""
+        q: queue.Queue = queue.Queue()
+
+        def reader() -> None:
+            try:
+                if hasattr(resp, "readline"):
+                    while True:
+                        line = resp.readline()
+                        if not line:
+                            break
+                        q.put(("line", line))
+                else:
+                    for line in resp:
+                        q.put(("line", line))
+            except BaseException as e:      # 交给主线程处理
+                q.put(("err", e))
+                return
+            q.put(("eof", None))
+
+        threading.Thread(target=reader, daemon=True).start()
+        while True:
+            try:
+                kind, val = q.get(timeout=idle_timeout)
+            except queue.Empty:
+                raise LLMError(f"流式读取超时：连续 {idle_timeout:g}s 没有新数据")
+            if kind == "eof":
+                return
+            if kind == "err":
+                if isinstance(val, LLMError):
+                    raise val
+                raise LLMError(f"{type(val).__name__}: {val}")
+            yield val
+
+    def _read_stream(self, resp) -> dict:
+        """解析 OpenAI/DeepSeek 兼容 SSE 流，组装成和非流式同构的 msg dict。"""
+        content_parts: list[str] = []
+        reasoning_parts: list[str] = []
+        tool_slots: dict[int, dict] = {}
+        finish_reason = ""
+        usage: dict = {}
+        saw_data = False
+        sample = ""
+        idle = self._stream_idle_timeout()
+
+        for raw in self._iter_stream_lines(resp, idle):
+            line = raw.decode("utf-8", "replace") if isinstance(raw, (bytes, bytearray)) else str(raw)
+            line = line.strip()
+            if not line or line.startswith(":"):
+                continue
+            if not line.startswith("data:"):
+                continue
+            data_s = line[5:].strip()
+            if data_s == "[DONE]":
+                break
+            if not sample:
+                sample = data_s[:300]
+            try:
+                obj = json.loads(data_s)
+            except json.JSONDecodeError as e:
+                raise LLMError(f"流式响应 JSON 解析失败: {e}") from e
+            if not isinstance(obj, dict):
+                continue
+            saw_data = True
+            if isinstance(obj.get("usage"), dict):
+                usage = obj["usage"]
+            choices = obj.get("choices")
+            if not isinstance(choices, list) or not choices:
+                continue
+            choice = choices[0]
+            if not isinstance(choice, dict):
+                continue
+            fr = choice.get("finish_reason")
+            if fr:
+                finish_reason = str(fr)
+            delta = choice.get("delta")
+            if not isinstance(delta, dict):
+                delta = choice.get("message") if isinstance(choice.get("message"), dict) else {}
+            c = delta.get("content")
+            if isinstance(c, str):
+                content_parts.append(c)
+            rc = delta.get("reasoning_content")
+            if rc is None:
+                rc = delta.get("reasoning")
+            if isinstance(rc, str):
+                reasoning_parts.append(rc)
+            tcs = delta.get("tool_calls")
+            if isinstance(tcs, list):
+                for tc in tcs:
+                    if not isinstance(tc, dict):
+                        continue
+                    try:
+                        idx = int(tc.get("index", 0))
+                    except (TypeError, ValueError):
+                        idx = 0
+                    slot = tool_slots.setdefault(idx, {
+                        "id": "", "type": "function",
+                        "function": {"name": "", "arguments": ""},
+                    })
+                    if not slot["id"] and tc.get("id"):
+                        slot["id"] = str(tc["id"])
+                    if tc.get("type"):
+                        slot["type"] = str(tc["type"])
+                    fn = tc.get("function") if isinstance(tc.get("function"), dict) else {}
+                    name = fn.get("name")
+                    if name and not slot["function"]["name"]:
+                        slot["function"]["name"] = str(name)
+                    args = fn.get("arguments")
+                    if isinstance(args, str):
+                        slot["function"]["arguments"] += args
+                    elif isinstance(args, dict) and not slot["function"]["arguments"]:
+                        slot["function"]["arguments"] = json.dumps(args, ensure_ascii=False)
+
+        if not saw_data:
+            raise LLMError("流式响应为空（没有任何 data 块）")
+
+        msg: dict[str, Any] = {"role": "assistant"}
+        text = "".join(content_parts)
+        if text:
+            msg["content"] = text
+        elif tool_slots:
+            msg["content"] = None
+        else:
+            msg["content"] = ""
+        reasoning = "".join(reasoning_parts)
+        if reasoning.strip():
+            msg["reasoning_content"] = reasoning
+        if tool_slots:
+            calls = []
+            for idx in sorted(tool_slots):
+                slot = tool_slots[idx]
+                if not slot["id"]:
+                    slot["id"] = _synth_id("stream")
+                calls.append(slot)
+            msg["tool_calls"] = calls
+        if not text and not tool_slots and not reasoning.strip():
+            raise LLMError(f"流式响应没有可用内容: {sample}")
+        msg["_usage"] = usage or {}
+        msg["_finish_reason"] = finish_reason
+        return msg
+
     def _chat_once(self, messages: list[dict], tools: list[dict]) -> dict:
         payload: dict[str, Any] = {"model": self.model, "messages": messages}
         if self.temperature is not None:
@@ -415,6 +572,9 @@ class OpenAILLM:
         if tools:
             payload["tools"] = tools
             payload["tool_choice"] = "auto"
+        if self.stream:
+            payload["stream"] = True
+            payload["stream_options"] = {"include_usage": True}
         payload.update(self.extra_body)
 
         req = urllib.request.Request(
@@ -428,11 +588,13 @@ class OpenAILLM:
         )
         try:
             with urllib.request.urlopen(req, timeout=self.timeout) as r:
+                if self.stream and (hasattr(r, "readline") or hasattr(r, "__iter__")):
+                    return self._read_stream(r)
                 data = json.loads(r.read().decode("utf-8"))
         except urllib.error.HTTPError as e:
             body = e.read().decode("utf-8", "replace")[:800]
             raise LLMError(f"HTTP {e.code}: {body}") from e
-        except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as e:
+        except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError) as e:
             raise LLMError(f"{type(e).__name__}: {e}") from e
 
         try:

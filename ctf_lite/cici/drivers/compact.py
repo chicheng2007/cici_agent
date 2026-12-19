@@ -35,9 +35,13 @@ _UPDATE_PROMPT = (
 )
 
 
+def _json_chars(msgs: list[dict]) -> int:
+    return sum(len(json.dumps(m, ensure_ascii=False)) for m in msgs)
+
+
 def estimate_tokens(msgs: list[dict]) -> float:
     """粗略 token 估算：JSON 字符数 / 3.2。够用来决定是否压缩。"""
-    return sum(len(json.dumps(m, ensure_ascii=False)) for m in msgs) / 3.2
+    return _json_chars(msgs) / 3.2
 
 
 def _flatten(msgs: list[dict]) -> str:
@@ -78,11 +82,23 @@ class Compactor:
         self.keep_recent = keep_recent
         #: runner 建完 kernel 后赋 kernel.report_external_usage
         self.on_usage = None
+        #: (len(msgs), 估算 token) 增量缓存；msgs 只在尾部追加
+        self._est = (0, 0.0)
+        self._chars = (0, 0)
 
     def __call__(self, msgs: list[dict]) -> list[dict]:
         if not msgs:
             return msgs
-        if estimate_tokens(msgs) <= self.context_tokens - self.reserve:
+        cached_n, _cached_est = self._est
+        cached_chars_n, cached_chars = self._chars
+        if len(msgs) >= cached_n and cached_chars_n == cached_n:
+            chars = cached_chars + _json_chars(msgs[cached_n:])   # 只算新追加的尾巴
+        else:
+            chars = _json_chars(msgs)                            # 被压缩过 → 重算
+        est = chars / 3.2
+        self._est = (len(msgs), est)
+        self._chars = (len(msgs), chars)
+        if est <= self.context_tokens - self.reserve:
             return msgs
 
         units = units_of(msgs)
@@ -152,4 +168,7 @@ class Compactor:
         summary = content.strip()
         new_msgs = list(msgs[:head_count] + msgs[cut:])
         new_msgs.append({"role": "user", "content": f"{SUMMARY_MARKER}\n{summary}"})
+        new_chars = _json_chars(new_msgs)
+        self._est = (len(new_msgs), new_chars / 3.2)
+        self._chars = (len(new_msgs), new_chars)
         return new_msgs

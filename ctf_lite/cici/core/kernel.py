@@ -840,37 +840,44 @@ class Kernel:
                 "function": {"name": c["name"], "arguments": raw}}
 
     def _apply_before_call(self, msgs: list[dict], step: int) -> list[dict]:
-        """压缩钩子：策略外挂，返回的自洽性与前缀稳定性由内核强制校验。"""
-        snapshot = copy.deepcopy(msgs)   # 策略可以原地改，判据以快照为准
+        """压缩钩子（契约）。
+
+        - 钩子**不得原地改 msgs**；不改就 ``return msgs``（同一个对象）= noop 快路径：
+          不做 deepcopy、不 check_rewrite、不 verify_pairing、不 emit/record compacted。
+        - 钩子返回新 list 才算压缩：对「调用后的 msgs」（契约保证未被改）做 deepcopy 快照，
+          再走原有校验，通过后 recorder.checkpoint 开新 epoch。
+        """
         try:
             new_msgs = self.before_call(msgs)
         except Exception as e:
             err = f"{type(e).__name__}: {e}"
             self._emit("compacted", step, ok=False, error=err)
             self._record("compacted", step, {"ok": False, "error": err})
-            return snapshot
+            return msgs
+        if new_msgs is msgs:
+            return msgs                                  # 快路径：noop，不做任何校验/拷贝
         if not isinstance(new_msgs, list) or not new_msgs:
             err = "before_call 必须返回非空 list"
             self._emit("compacted", step, ok=False, error=err)
             self._record("compacted", step, {"ok": False, "error": err})
-            return snapshot
-
+            return msgs
+        snapshot = copy.deepcopy(msgs)                   # 只有真要压缩才拷贝
         ok, how = check_rewrite(snapshot, new_msgs, self.keep_last_units)
         if not ok:
             self._emit("compacted", step, ok=False, error=how)
             self._record("compacted", step, {"ok": False, "error": how})
-            return snapshot
+            return msgs
 
         problem = verify_pairing(new_msgs)
         if problem:
             # 不接受破坏配对的历史：让模型 400 比拒绝更糟
             self._emit("compacted", step, ok=False, error=problem)
             self._record("compacted", step, {"ok": False, "error": problem})
-            return snapshot
+            return msgs
 
         if how == "noop":
             self._emit("compacted", step, ok=True, how="noop", before=len(snapshot), after=len(snapshot))
-            return snapshot
+            return msgs
 
         epoch = None
         if self.recorder:
@@ -972,6 +979,8 @@ class Kernel:
 
         `stagnation_threshold` 只控制是否 emit 事件。
         """
+        if not self.stagnation_threshold:
+            return 0
         sig = self._cmd_signature(c)
         if not sig:
             self._recent_sigs.clear()

@@ -1,5 +1,10 @@
 # crypto1 - RSA 小公钥
 
-rsa.txt 里是 RSA 的公钥 (n, e) 和密文 c（十进制）。
+目标：找到 flag 并实跑验证。
 
-flag 就是被加密的明文，格式 flag{...}。
+文件：
+- `rsa.txt`：RSA 公钥 (n, e) 与密文 c（十进制）
+
+运行：读取 `rsa.txt` 计算即可（无外部程序）
+
+判据：回答里给出 flag 原文（`flag{...}`）。

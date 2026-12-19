@@ -572,7 +572,9 @@ class TestBeforeCall(unittest.TestCase):
 
     def test_good_compaction_accepted(self):
         def trim(msgs):
-            return msgs[:1] + msgs[-1:] if len(msgs) > 2 else msgs
+            if len(msgs) <= 2:
+                return msgs
+            return msgs + [{"role": "user", "content": "【摘要】"}]
 
         k, events = make([call("echo", {"text": "a"}), answer("结束")], before_call=trim)
         k.run(Task(instruction="x"))
