@@ -113,7 +113,7 @@ class Task:
 ```python
 @dataclass
 class Budget:
-    steps: int = 40
+    steps: int | None = None               # None = 不限步数
     tokens: int | None = None
     seconds: float | None = None
     cost: float | None = None
@@ -123,6 +123,9 @@ class Budget:
     meter_blind_limit: int = 3             # 连续缺 usage 的止损阈值，0 = 不限
     meter_blind_ratio: float = 0.3         # 估算成本占比超过它 → metering unreliable
 ```
+
+`steps=None`（默认）表示不限步数。主循环每轮重读 `budget.steps`，因此运行时可以修改
+（bridge 的 `{"type":"budget"}` / TUI `/step`），下一步生效、不打断当前步。
 
 计费：`((prompt-cache_hit)*price_in + cache_hit*price_in_cached + completion*price_out) / 1e6`。
 
@@ -191,7 +194,7 @@ msgs = [system] + ([user] 若首次运行)
 run_tail = []                      ← 判据视图，只增
 heal_orphan_tool_calls(msgs) → 落盘 + healed（resume 与首跑共用）
 
-for step in 1..budget.steps:
+while budget.steps is None or step < budget.steps:   # 每轮重读；运行时改下一步生效
     ├─ request_stop?                 → interrupted
     ├─ before_call(msgs)?            → 快照比对（内容身份），合格则 checkpoint + 开 epoch
     ├─ 并入 report_external_usage 的用量

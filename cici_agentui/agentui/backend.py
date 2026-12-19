@@ -26,6 +26,9 @@ class Backend(ABC):
     def cancel(self) -> None:
         """请求取消当前回合（尽力而为，不强制杀进程）。"""
 
+    def set_budget(self, steps=None, cost=None, seconds=None) -> None:
+        """请求后端调整运行时预算（尽力而为；默认 no-op，支持的后端覆盖）。"""
+
     @abstractmethod
     def shutdown(self) -> None:
         """干净关闭后端，不应长时间阻塞。"""

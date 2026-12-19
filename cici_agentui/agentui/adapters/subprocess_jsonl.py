@@ -84,6 +84,9 @@ class SubprocessJsonlBackend(Backend):
         # 只发取消请求：如何/是否中断由后端自己决定，TUI 不越俎代庖杀进程。
         self._write(protocol.encode_cancel())
 
+    def set_budget(self, steps=None, cost=None, seconds=None) -> None:
+        self._write(protocol.encode_budget(steps=steps, cost=cost, seconds=seconds))
+
     def shutdown(self) -> None:
         proc = self._proc
         if proc is None or proc.poll() is not None:

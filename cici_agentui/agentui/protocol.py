@@ -16,6 +16,7 @@
 输入方向（TUI → 后端，stdin，每行一个 JSON 对象）：
   {"type": "user", "text": "..."}   用户消息
   {"type": "cancel"}                请求取消当前回合（如何中断由后端决定）
+  {"type": "budget", "steps": 60}   运行时改预算（steps/cost/seconds 任选；0/null = 不限）
   {"type": "shutdown"}              干净退出
 
 兼容性：事件类型键可用 kind / type / event 之一；负载放 data 里或与类型键平级。
@@ -87,6 +88,17 @@ def encode_user(text: str) -> str:
 
 def encode_cancel() -> str:
     return json.dumps({"type": "cancel"}, ensure_ascii=False) + "\n"
+
+
+def encode_budget(steps=None, cost=None, seconds=None) -> str:
+    d = {"type": "budget"}
+    if steps is not None:
+        d["steps"] = steps
+    if cost is not None:
+        d["cost"] = cost
+    if seconds is not None:
+        d["seconds"] = seconds
+    return json.dumps(d, ensure_ascii=False) + "\n"
 
 
 def encode_shutdown() -> str:

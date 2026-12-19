@@ -9,7 +9,7 @@ cici_agentui/
 ├── pyproject.toml / requirements.txt
 ├── agentui/
 │   ├── protocol.py        # 唯一契约：规范化事件 + JSONL 编解码（纯函数）
-│   ├── backend.py         # Backend 抽象接口（start/send/cancel/shutdown）
+│   ├── backend.py         # Backend 抽象接口（start/send/cancel/set_budget/shutdown）
 │   ├── adapters/          # 后端翻译层（核心不知道它们的存在）
 │   │   ├── subprocess_jsonl.py  # 通用子进程适配器：任何会说本协议的命令都能接
 │   │   ├── cici_bridge.py       # cici bridge 适配器（--adapter cici）
@@ -34,6 +34,12 @@ agentui --print-protocol                 # 打印协议文档
 python -m agentui --adapter cici \
   --backend "python -m cici bridge --workdir ./work --model deepseek-flash"
 ```
+
+## 命令
+
+`/help` · `/clear` · `/restart` · `/quit`；
+`/step <N|off>` 临时设当前会话步数上限（`/step off` 或 `/step 0` 回不限；`/step` 看当前），
+经 `{"type":"budget","steps":N}` 发给后端（cici bridge 下一步生效；`/restart` 后回到 CLI 参数）。
 
 ## 架构原则
 
@@ -60,7 +66,8 @@ python -m agentui --adapter cici \
 | log | 原始日志 | text |
 
 输入方向（TUI → 后端，stdin）：`{"type":"user","text":...}`、
-`{"type":"cancel"}`、`{"type":"shutdown"}`。
+`{"type":"cancel"}`、`{"type":"budget","steps":N,"cost":...,"seconds":...}`（字段可省；0/null = 不限）、
+`{"type":"shutdown"}`。
 
 兼容：类型键可用 kind/type/event；负载放 data 或平级键；未知 kind 降级为 log。
 
@@ -74,6 +81,7 @@ python -m agentui --adapter cici \
   esc 取消发 `{"type":"cancel"}`（bridge v0.17.0 起认）：软停当前回合，当前步结束后
   内核发 done(reason="interrupted")、桥发 finished 并退出——**会话结束**，要继续聊用
   `/restart` 重连新会话。done 事件带 `cost` 时，结束行显示耗时与成本。
+  `/step` 发 `{"type":"budget"}`（bridge v0.18.0 起认）调整当前会话步数上限。
   `--adapter cici` 未指定 `--cwd` 时默认指向仓库的 `ctf/`。
 
 ## 接一个新后端（示例）
@@ -99,4 +107,4 @@ AgentUI(backend=MyBackend()).run()
 python -m pytest tests/ -q
 ```
 
-当前 27 条（protocol 9 + adapters 11 + pilot 冒烟 7）。
+当前 30 条（protocol 10 + adapters 11 + pilot 冒烟 9）。

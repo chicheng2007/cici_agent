@@ -61,6 +61,16 @@ class TestConfig(unittest.TestCase):
         self.assertEqual(c.expect, "")
         self.assertEqual(c.flag, "flag{env_only}")
 
+    def test_budget_default_unlimited(self):
+        """challenge.yaml 不写 budget: → 步数/成本/时间/ token 全 None（不限）。"""
+        (self.dir / "challenge.yaml").write_text(
+            "name: t4\nexpect: flag{x}\nmodels: [deepseek-flash]\n", encoding="utf-8")
+        c = config.load(self.dir)
+        self.assertIsNone(c.budget.steps)
+        self.assertIsNone(c.budget.cost)
+        self.assertIsNone(c.budget.seconds)
+        self.assertIsNone(c.budget.tokens)
+
 
 class TestRepeatsPerHint(unittest.TestCase):
     def test_int_repeats(self):
@@ -373,6 +383,40 @@ class TestCmdRunWiring(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertEqual(len(seen), 1)
         self.assertEqual(seen[0].tools, ["py", "pty"])
+
+    def test_cmd_run_steps_override(self):
+        """cici run --steps N 覆盖 challenge 预算（无 budget 时其余保持 None）。"""
+        import contextlib
+        import io
+        from cici.cli import main as cli_main
+
+        seen = []
+        orig = runner.run_once
+
+        def fake(spec, on_event=None):
+            seen.append(spec)
+            return {"run": "r", "model": spec.model, "hint_name": spec.hint_name,
+                    "reason": "success", "steps": 1, "elapsed_s": 0.0, "cost": 0.0,
+                    "cache_hit_rate": 0.0, "ok": True}
+
+        runner.run_once = fake
+        try:
+            with tempfile.TemporaryDirectory() as d:
+                p = Path(d) / "t1"
+                p.mkdir()
+                (p / "challenge.yaml").write_text(
+                    "name: t1\nexpect: flag{x}\nhints:\n  A: null\nmodels: [deepseek-flash]\n",
+                    encoding="utf-8")
+                with contextlib.redirect_stdout(io.StringIO()):
+                    rc = cli_main(["run", str(p), "--model", "deepseek-flash", "--hint", "A",
+                                   "--steps", "3", "--tag", "_unittest_run_steps"])
+        finally:
+            runner.run_once = orig
+        self.assertEqual(rc, 0)
+        self.assertEqual(len(seen), 1)
+        self.assertEqual(seen[0].steps, 3)
+        self.assertIsNone(seen[0].cost)
+        self.assertIsNone(seen[0].seconds)
 
 
 if __name__ == "__main__":

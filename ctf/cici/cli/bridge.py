@@ -6,6 +6,8 @@
     stdin  <- {"type":"exit"}
     stdin  <- {"type":"cancel"}      → kernel.request_stop()：软停当前回合（当前步收尾后
                                        内核 reason="interrupted"，桥发 finished 并退出）
+    stdin  <- {"type":"budget","steps":60}  → 运行时改预算（字段可省：steps/cost/seconds/tokens；
+                                            0/null = 不限）；下一步生效（不打断当前步）
     stdout -> {"kind":"ready","run":"chat-20261209-150000","workspace":"..."}
     stdout -> {"kind":"tool_start","step":1,"data":{...}}
     stdout -> {"kind":"assistant","step":1,"data":{"content":"..."}}
@@ -58,7 +60,7 @@ def _emit(obj: dict) -> None:
             pass          # 前端关了，不用闹
 
 
-def _stdin_reader(inbox: "queue.Queue[str | None]", on_cancel=None) -> None:
+def _stdin_reader(inbox: "queue.Queue[str | None]", on_cancel=None, on_budget=None) -> None:
     """把 stdin 的 JSON 行翻译成 inbox 消息。"""
     for line in sys.stdin:
         line = line.strip()
@@ -75,6 +77,10 @@ def _stdin_reader(inbox: "queue.Queue[str | None]", on_cancel=None) -> None:
         if kind == "cancel":
             if on_cancel is not None:
                 on_cancel()
+            continue
+        if kind == "budget":
+            if on_budget is not None:
+                on_budget(obj)
             continue
         if kind == "user":
             text = obj.get("text")
@@ -142,6 +148,14 @@ def bridge(args) -> int:
                     model=args.model, timeout=300)
     rec = Recorder(run_dir / "transcript.jsonl", model=args.model)
     inbox: queue.Queue[str | None] = queue.Queue()
+    budget = Budget(steps=args.steps, cost=args.cost, seconds=args.seconds,
+                    **runner.MODEL_PRICES.get(args.model, runner.FALLBACK_PRICE))
+
+    def _on_budget(d: dict) -> None:
+        for k in ("steps", "cost", "seconds", "tokens"):
+            if k in d:
+                v = d[k]
+                setattr(budget, k, None if v in (None, 0) else v)
 
     kernel = Kernel(
         llm=llm, dispatch=dispatch, tools=specs,
@@ -158,7 +172,7 @@ def bridge(args) -> int:
            "model": args.model, "transcript": str(run_dir / "transcript.jsonl")})
 
     threading.Thread(target=_stdin_reader,
-                     args=(inbox, kernel.request_stop), daemon=True).start()
+                     args=(inbox, kernel.request_stop, _on_budget), daemon=True).start()
 
     before = _snapshot(ws)      # 跑之前有哪些文件（用来算交付物）
 
@@ -180,8 +194,7 @@ def bridge(args) -> int:
             instruction=instruction,
             workspace=ws,
             success=make_check(args.check or None),
-            budget=Budget(steps=args.steps, cost=args.cost, seconds=args.seconds,
-                          **runner.MODEL_PRICES.get(args.model, runner.FALLBACK_PRICE)),
+            budget=budget,
         ))
     except Exception as e:              # 桥不能把 traceback 甩给前端
         _emit({"kind": "fatal", "data": {"error": f"{type(e).__name__}: {e}"}})

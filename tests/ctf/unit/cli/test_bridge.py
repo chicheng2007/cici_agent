@@ -1,4 +1,4 @@
-"""bridge 的 stdin 行翻译：user / exit / cancel。"""
+"""bridge 的 stdin 行翻译：user / exit / cancel / budget。"""
 from __future__ import annotations
 
 import io
@@ -10,12 +10,12 @@ from cici.cli.bridge import _stdin_reader
 
 
 class TestStdinReader(unittest.TestCase):
-    def _feed(self, text, on_cancel=None):
+    def _feed(self, text, on_cancel=None, on_budget=None):
         q: queue.Queue = queue.Queue()
         orig = sys.stdin
         sys.stdin = io.StringIO(text)
         try:
-            _stdin_reader(q, on_cancel)
+            _stdin_reader(q, on_cancel, on_budget)
         finally:
             sys.stdin = orig
         items = []
@@ -36,3 +36,10 @@ class TestStdinReader(unittest.TestCase):
 
     def test_cancel_without_callback_is_tolerated(self):
         self.assertEqual(self._feed('{"type":"cancel"}\n'), [None])
+
+    def test_budget_calls_callback_and_keeps_reading(self):
+        got = []
+        items = self._feed('{"type":"budget","steps":60}\n{"type":"user","text":"hi"}\n',
+                           on_budget=got.append)
+        self.assertEqual(got, [{"type": "budget", "steps": 60}])
+        self.assertEqual(items, ["hi", None])

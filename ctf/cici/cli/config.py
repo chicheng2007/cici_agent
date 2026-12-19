@@ -17,9 +17,9 @@ class ConfigError(ValueError):
 
 @dataclass
 class BudgetCfg:
-    steps: int = 20
-    cost: float = 1.0
-    seconds: float | None = 300.0
+    steps: int | None = None
+    cost: float | None = None
+    seconds: float | None = None
     tokens: int | None = None
 
 
@@ -109,10 +109,10 @@ def load(path: str | Path) -> Challenge:
     if not isinstance(b, dict):
         raise ConfigError("budget 应为映射")
     budget = BudgetCfg(
-        steps=int(b.get("steps", 20)),
-        cost=float(b.get("cost", 1.0)),
-        seconds=(None if b.get("seconds") is None else float(b["seconds"])),
-        tokens=(None if b.get("tokens") is None else int(b["tokens"])),
+        steps=int(b["steps"]) if b.get("steps") else None,
+        cost=float(b["cost"]) if b.get("cost") else None,
+        seconds=float(b["seconds"]) if b.get("seconds") else None,
+        tokens=int(b["tokens"]) if b.get("tokens") else None,
     )
 
     models = _as_str_list(raw.get("models")) or ["deepseek-flash"]

@@ -46,7 +46,7 @@ class TestEvent:
 class TestBudget:
     def test_defaults(self):
         b = Budget()
-        assert b.steps == 40 and b.tokens is None and b.cost is None
+        assert b.steps is None and b.tokens is None and b.cost is None
         assert b.meter_blind_limit == 3 and b.meter_blind_ratio == 0.3
 
     def test_charge_basic(self):

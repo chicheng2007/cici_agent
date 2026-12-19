@@ -57,6 +57,7 @@ class ScriptedBackend(Backend):
     def __init__(self) -> None:
         self._on_event = None
         self.sent: list[str] = []
+        self.budgets: list[tuple] = []
 
     def start(self, on_event) -> None:
         self._on_event = on_event
@@ -77,6 +78,9 @@ class ScriptedBackend(Backend):
 
     def cancel(self) -> None:
         pass
+
+    def set_budget(self, steps=None, cost=None, seconds=None) -> None:
+        self.budgets.append((steps, cost, seconds))
 
     def shutdown(self) -> None:
         pass
@@ -250,6 +254,57 @@ def test_entry_text_and_footer_are_visible():
             assert "发送" in svg           # footer 提示条
 
     asyncio.run(run())
+
+
+def test_step_command_sets_and_clears_budget():
+    backend = ScriptedBackend()
+    app = AgentUI(backend=backend)
+
+    async def run():
+        async with app.run_test(size=(100, 30)) as pilot:
+            await pilot.pause()
+            entry = app.query_one("#entry", HistoryInput)
+            entry.value = "/step 60"
+            await pilot.press("enter")
+            await pilot.pause()
+            assert backend.budgets == [(60, None, None)]
+            assert app._step_limit == 60
+            texts = [str(s.content) for s in app.query(Static)]
+            assert any("步数上限 → 60" in t for t in texts)
+
+            entry.value = "/step off"
+            await pilot.press("enter")
+            await pilot.pause()
+            assert backend.budgets[-1] == (0, None, None)
+            assert app._step_limit is None
+            texts = [str(s.content) for s in app.query(Static)]
+            assert any("步数上限 → 不限" in t for t in texts)
+
+    _run(run())
+
+
+def test_step_command_shows_current_and_usage():
+    backend = ScriptedBackend()
+    app = AgentUI(backend=backend)
+
+    async def run():
+        async with app.run_test(size=(100, 30)) as pilot:
+            await pilot.pause()
+            entry = app.query_one("#entry", HistoryInput)
+            entry.value = "/step"
+            await pilot.press("enter")
+            await pilot.pause()
+            texts = [str(s.content) for s in app.query(Static)]
+            assert any("当前步数上限：不限" in t and "用法" in t for t in texts)
+
+            entry.value = "/step abc"
+            await pilot.press("enter")
+            await pilot.pause()
+            assert backend.budgets == []
+            texts = [str(s.content) for s in app.query(Static)]
+            assert any("用法：/step <N|off>" in t for t in texts)
+
+    _run(run())
 
 
 def test_done_line_shows_elapsed_and_cost():

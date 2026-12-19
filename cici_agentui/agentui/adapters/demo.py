@@ -54,6 +54,10 @@ class DemoBackend(Backend):
     def cancel(self) -> None:
         self._cancel.set()
 
+    def set_budget(self, steps=None, cost=None, seconds=None) -> None:
+        self._emit({"kind": protocol.STATUS,
+                    "data": {"text": "demo 适配器不支持设置预算"}})
+
     def shutdown(self) -> None:
         self._cancel.set()
 

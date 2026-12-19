@@ -49,19 +49,31 @@ def cmd_run(args) -> int:
         names = [h.strip().upper() for h in args.hint.split(",") if h.strip()]
         hints = {k: v for k, v in hints.items() if k.upper() in names}
 
+    steps = args.steps if args.steps is not None else ch.budget.steps
+    cost = args.cost if args.cost is not None else ch.budget.cost
+    seconds = args.seconds if args.seconds is not None else ch.budget.seconds
+
     plan = [(m, k, v) for m in models for k, v in hints.items()]
     plan_reps = [(m, k, v, args.repeats or ch.repeats_for(k)) for m, k, v in plan]
     if args.dry:
         print(f"challenge={ch.path.name} expect={ch.expect!r} kp_resistant={ch.kp_resistant}")
+        steps_s = "不限" if steps is None else str(steps)
+        cost_s = "不限" if cost is None else f"{cost} 元"
+        seconds_s = "不限" if seconds is None else f"{seconds}s"
         for m, k, v, reps in plan_reps:
             print(f"  model={m:18} hint={k} × {reps} 次  {len(v or '')} 字符  "
-                  f"budget=steps {ch.budget.steps} / {ch.budget.cost} 元")
+                  f"budget=steps {steps_s} / {cost_s} / {seconds_s}")
         total = sum(r for *_, r in plan_reps)
-        limit = total * ch.budget.cost
-        typical_steps = min(ch.budget.steps, 12)
-        typical = total * typical_steps / max(ch.budget.steps, 1) * ch.budget.cost
-        print(f"共 {len(plan_reps)} 组、{total} 次请求，"
-              f"成本上限 {limit:.2f} 元（按 {typical_steps} 步估 ≈ {typical:.2f} 元）")
+        if cost is None:
+            print(f"共 {len(plan_reps)} 组、{total} 次请求，成本上限 不限")
+        elif steps is None:
+            print(f"共 {len(plan_reps)} 组、{total} 次请求，成本上限 {total * cost:.2f} 元")
+        else:
+            limit = total * cost
+            typical_steps = min(steps, 12)
+            typical = total * typical_steps / max(steps, 1) * cost
+            print(f"共 {len(plan_reps)} 组、{total} 次请求，"
+                  f"成本上限 {limit:.2f} 元（按 {typical_steps} 步估 ≈ {typical:.2f} 元）")
         return 0
 
     rows = []
@@ -80,7 +92,7 @@ def cmd_run(args) -> int:
                     escape_hint="" if args.no_escape else ch.escape_hint,
                     escape_after=ch.escape_after,
                     pty=ch.pty, secret_files=ch.secret_files, tools=ch.tools,
-                    steps=ch.budget.steps, cost=ch.budget.cost, seconds=ch.budget.seconds,
+                    steps=steps, cost=cost, seconds=seconds,
                     mcp_servers=_load_mcp(args.mcp_config),
                 ), on_event=None if args.quiet else _print_event)
             except runner.RunnerError as e:
@@ -272,6 +284,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("challenge")
     p.add_argument("--model", action="append", help="覆盖 challenge.yaml 的 models")
     p.add_argument("--hint", help="只跑指定 hint（A/B/C，逗号分隔）")
+    p.add_argument("--steps", type=int, default=None, help="覆盖步数上限（默认不限）")
+    p.add_argument("--cost", type=float, default=None, help="覆盖成本上限，元（默认不限）")
+    p.add_argument("--seconds", type=float, default=None, help="覆盖时间上限，秒（默认不限）")
     p.add_argument("--tag", help="run 目录名前缀")
     p.add_argument("--dry", action="store_true", help="只打印计划不真跑")
     p.add_argument("--repeats", type=int, default=None,
@@ -294,9 +309,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--check", help="可选的自动验收命令（退出码 0 即成功）")
     p.add_argument("--model", default="deepseek-flash")
     p.add_argument("--tag", help="run 目录名")
-    p.add_argument("--steps", type=int, default=200)
-    p.add_argument("--cost", type=float, default=5.0)
-    p.add_argument("--seconds", type=float, default=1800.0)
+    p.add_argument("--steps", type=int, default=None, help="步数上限（默认不限）")
+    p.add_argument("--cost", type=float, default=None, help="成本上限，元（默认不限）")
+    p.add_argument("--seconds", type=float, default=None, help="时间上限，秒（默认不限）")
     p.add_argument("--force", action="store_true")
     p.add_argument("--quiet", action="store_true")
     p.add_argument("--allow-project-dir", action="store_true")
@@ -308,9 +323,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--tag")
     p.add_argument("--task", default="")
     p.add_argument("--check")
-    p.add_argument("--steps", type=int, default=200)
-    p.add_argument("--cost", type=float, default=5.0)
-    p.add_argument("--seconds", type=float, default=1800.0)
+    p.add_argument("--steps", type=int, default=None, help="步数上限（默认不限）")
+    p.add_argument("--cost", type=float, default=None, help="成本上限，元（默认不限）")
+    p.add_argument("--seconds", type=float, default=None, help="时间上限，秒（默认不限）")
     p.set_defaults(func=cmd_bridge)
 
     p = sub.add_parser("batch", help="扫目录跑所有 challenge")

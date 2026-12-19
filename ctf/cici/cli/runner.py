@@ -172,9 +172,9 @@ class RunSpec:
     hint: str | None = None
     hint_name: str = "A"
     tag: str | None = None
-    steps: int = 20
-    cost: float = 1.0
-    seconds: float | None = 300.0
+    steps: int | None = None
+    cost: float | None = None
+    seconds: float | None = None
     stagnation_threshold: int = 0
     hints_library: dict[str, str] | None = None
     hint_budget: int = 2

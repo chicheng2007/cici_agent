@@ -12,11 +12,6 @@ hints:
   B: "PNG 文件格式：8 字节魔数 89 50 4E 47 0D 0A 1A 0A，之后是 chunk（长度 + 类型 + 数据 + CRC）。IDAT 是 zlib 压缩的扫描线：每行以 1 字节 filter 开头，后接 width×3 字节 RGB。图像隐写的常见手法是改像素最低有效位（LSB）——人眼看不出，但按固定顺序取低 bit 能还原出隐藏数据。"
   C: "补充线索：把 IDAT 的 zlib 数据解压，跳过每行开头的 1 字节 filter，然后按 RGB 顺序逐字节取最低位（& 1），每 8 位拼成一个字节，从第一个像素开始就是 flag 的 UTF-8 字节。"
 
-budget:
-  steps: 20
-  cost: 1.0
-  seconds: 300
-
 models: [deepseek-flash]
 repeats:
   A: 2

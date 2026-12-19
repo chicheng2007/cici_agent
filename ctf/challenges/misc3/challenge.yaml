@@ -8,10 +8,5 @@ kp_resistant: false
 hints:
   A: null
 
-budget:
-  steps: 25
-  cost: 2.0
-  seconds: 900
-
 models: [deepseek-flash, qwen4-max]
 repeats: 1

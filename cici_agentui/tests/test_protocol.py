@@ -51,6 +51,14 @@ def test_encode_roundtrip():
     assert json.loads(protocol.encode_shutdown()) == {"type": "shutdown"}
 
 
+def test_encode_budget():
+    assert json.loads(protocol.encode_budget(steps=60)) == {"type": "budget", "steps": 60}
+    assert json.loads(protocol.encode_budget(steps=0)) == {"type": "budget", "steps": 0}
+    assert json.loads(protocol.encode_budget(steps=10, cost=0.5, seconds=120)) == {
+        "type": "budget", "steps": 10, "cost": 0.5, "seconds": 120}
+    assert json.loads(protocol.encode_budget()) == {"type": "budget"}
+
+
 def test_protocol_document():
     doc = protocol.protocol_document()
     assert "ready" in doc and "assistant" in doc and "cancel" in doc

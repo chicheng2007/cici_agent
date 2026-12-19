@@ -25,10 +25,5 @@ escape_hint: |-
   c 就是 m^3（m^3 < n，没模）。求整数立方根 → 转 bytes → flag。
 escape_after: 8
 
-budget:
-  steps: 20
-  cost: 1.0
-  seconds: 300
-
 models: [deepseek-flash, qwen4-max]
 repeats: 1

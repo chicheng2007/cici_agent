@@ -50,10 +50,11 @@
 | `0.2.0` | 2026-12-08 | 内核评审（Cici内核评审意见与可行方案.md）落地。骨架未动，只修正确性、返回顺序、 |
 | `0.1.0` | 2026-12-08 | - 内核 cici/core/kernel.py：单线程多轮循环，run(Task) / resume(path) / request_stop() 三个入口。 |
 
-## CTF 版 Cici（agent 线，当前 v0.17.2）
+## CTF 版 Cici（agent 线，当前 v0.18.0）
 
 | 版本 | 日期 | 更新说明 |
 |---|---|---|
+| `0.18.0` | 2026-12-19 | 默认不设预算上限（`Budget.steps=None`）；删 14 题 budget 块；`run` 加 `--steps/--cost/--seconds`；bridge budget 消息。 |
 | `0.17.2` | 2026-12-19 | bench 基线 v2：删 glm-5.4、补 misc11/web1/crypto1/crypto2、更新 misc1-A（只改基线 JSON）。 |
 | `0.17.1` | 2026-12-19 | 补「API key 设置」文档；修 `.env.example` 的 `CICI_API_KEY=TOKEN` 有效行坑；setup 脚本提示语 + 回归测试。 |
 | `0.17.0` | 2026-12-19 | cici bridge 支持 `{"type":"cancel"}`（软停当前回合，会话结束）；`_stdin_reader` 加 on_cancel + 3 条单测。 |
@@ -117,10 +118,11 @@
 | `0.2.0` | 2026-12-08 | 内核评审（Cici内核评审意见与可行方案.md）落地。骨架未动，只修正确性、返回顺序、 |
 | `0.1.0` | 2026-12-08 | - 内核 cici/core/kernel.py：单线程多轮循环，run(Task) / resume(path) / request_stop() 三个入口。 |
 
-## AgentUI（TUI 线，当前 v0.3.1）
+## AgentUI（TUI 线，当前 v0.4.0）
 
 | 版本 | 日期 | 更新说明 |
 |---|---|---|
+| `0.4.0` | 2026-12-19 | `/step <N\|off>` 临时设步数上限；protocol 加 `{"type":"budget"}` + `encode_budget`；`Backend.set_budget`；30 测试。 |
 | `0.3.1` | 2026-12-19 | 修 TUI 输入框/提示条不可见：composer/footer 高度补上 border-top 占行（27 测试）。 |
 | `0.3.0` | 2026-12-19 | cancel 接通 cici bridge（软停、结束会话）；done 行显示耗时/成本；`--adapter cici` 默认 cwd 指向 `ctf/`；26 测试。 |
 | `0.2.0` | 2026-12-19 | 通用终端聊天前端 `cici_agentui/`（Textual，淡蓝×淡紫）：protocol / Backend 接口 / 适配器（demo、通用 JSONL、cici bridge）/ app / widgets；23 测试。含审核修复：ask 解锁、cici 字段翻译、↑↓ 历史、ERROR 清理、挂载竞态。 |
@@ -134,9 +136,9 @@
 | 目录 | 内容 |
 |---|---|
 | `core/` | 内核源码 + 20 个历史版本 + 补丁 + 审核文档 |
-| `ctf/` | CTF 版 Cici（当前 v0.17.2） |
+| `ctf/` | CTF 版 Cici（当前 v0.18.0） |
 | `forensics-kit/` | 取证版工程包（MCP 工具层 + 提示词 + 校验器） |
-| `cici_agentui/` | 通用终端聊天前端（Textual，当前 v0.3.1） |
+| `cici_agentui/` | 通用终端聊天前端（Textual，当前 v0.4.0） |
 | `scripts/` | 一键准备 / 启动 TUI（`setup.ps1` / `start-tui.ps1` / `setup.sh`） |
-| `tests/` | ctf 测试（302 unittest + 373 pytest）+ fuzz + 出题脚本 |
+| `tests/` | ctf 测试（307 unittest + 373 pytest）+ fuzz + 出题脚本 |
 | `docs/` | 工程文档（KERNEL / TOOLS / CLI / CHANGELOG / GAPS / 观察 / 报告） |

@@ -2,6 +2,28 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本约定见 `VERSIONING.md`。
 
+## [0.18.0] - 2026-12-19
+
+**默认不设预算上限（`steps / cost / seconds` 全 `None` = 不限）；需要时显式开启；bridge 支持运行时改预算 + TUI `/step`。**
+unittest 302 → 307（+2 内核、+2 CLI、+1 bridge），pytest 373 不变。
+
+### 变更
+
+- **内核**：`Budget.steps` 默认 `40` → `None`（不限）；主循环改为 `while True`，每轮重读 `budget.steps`
+  （运行时修改下一步生效，不打断当前步），去掉循环尾部的 steps 收尾
+- **配置**：`BudgetCfg` 默认全 `None`；`challenge.yaml` 不写 `budget:` = 不限，写了按写的来（0 视为不限）
+- **14 道题的 `budget:` 块全部删除**（misc1–11 / web1 / crypto1–2）；要限就加回来或走 CLI 参数
+- **CLI**：`cici run` 新增 `--steps N` / `--cost X` / `--seconds S` 覆盖预算；`--dry` 对 None 显示「不限」；
+  `chat` / `bridge` 的 `--steps/--cost/--seconds` 默认改为不限（`resume --steps` 语义不变）
+- **bridge**：stdin 新增 `{"type":"budget","steps":60}`（字段可省；0/null = 不限）→ 同一个 `Budget` 对象
+  `setattr`，下一步生效
+- **agentui v0.4.0**：`/step <N|off>` 临时设当前会话步数上限（`/step off`/`0` 回不限；`/step` 看当前）；
+  protocol 输入新增 `{"type":"budget",...}` + `encode_budget()`；`Backend.set_budget()`（子进程适配器写 JSONL，
+  demo 提示不支持）；HELP_TEXT / README 同步
+- **测试**：`Budget(steps=None)` 跑 50+ 步；运行时 2→5 步上限改 `reason=steps, steps=5`；
+  `challenge.yaml` 缺省预算全 None；`cici run --steps 3` 覆盖；bridge budget 回调；agentui `encode_budget` + `/step`
+  （27 → 30，冒烟 30 passed）
+
 ## [0.17.2] - 2026-12-19
 
 **bench 基线 v2：删掉已弃用的 `glm-5.4`、补上 misc11 / web1 / crypto1 / crypto2 的基线、更新 misc1-A。**

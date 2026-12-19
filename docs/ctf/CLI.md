@@ -30,6 +30,9 @@ python3 -m cici run challenges/misc5 --dry
 
 # 同组跑 3 次看方差（覆盖 challenge.yaml 的 repeats）
 python3 -m cici run challenges/misc5 --repeats 3
+
+# 显式开启预算上限（默认不限；challenge.yaml 写了 budget: 才按写的来）
+python3 -m cici run challenges/misc5 --steps 20 --cost 1.5 --seconds 600
 ```
 
 跑完会打印聚合表（`+-` 后是标准差）：
@@ -47,10 +50,10 @@ deepseek-flash   A      3    3      2.33+-0.58    0.0041+-0.0005
 
 ```
 challenge=misc5 expect='flag{aes_chunk_h1dd3n_0k}' kp_resistant=True
-  model=deepseek-flash     hint=A  0 字符  budget=steps 20 / 1.5 元
-  model=deepseek-flash     hint=B  208 字符  budget=steps 20 / 1.5 元
-  model=qwen4-max          hint=A  0 字符  budget=steps 20 / 1.5 元
-共 6 组
+  model=deepseek-flash     hint=A  0 字符  budget=steps 不限 / 不限 / 不限
+  model=deepseek-flash     hint=B  208 字符  budget=steps 不限 / 不限 / 不限
+  model=qwen4-max          hint=A  0 字符  budget=steps 不限 / 不限 / 不限
+共 6 组、6 次请求，成本上限 不限
 ```
 
 ### batch
@@ -127,6 +130,7 @@ hints:
   B: "PNG 文件格式：前 8 字节魔数……"
   C: "补充线索：IDAT 解压后前 32 字节是 key……"
 
+# 可选：不写 = 不限；显式写了才生效（CLI --steps/--cost/--seconds 可覆盖）
 budget:
   steps: 20
   cost: 1.5
@@ -142,7 +146,7 @@ repeats: 1
 | `expect` | **是** | 精确子串；缺了要 `--allow-loose` 才能跑 |
 | `kp_resistant` | 否 | 只是标记；实际由 `challenge-design.md` 的四条自检决定 |
 | `hints` | 否 | 映射 `A/B/C -> 文本`；缺省只有 `A: null` |
-| `budget` | 否 | `steps` / `cost` / `seconds` / `tokens` |
+| `budget` | 否 | `steps` / `cost` / `seconds` / `tokens`（缺省不限） |
 | `models` | 否 | 缺省 `[deepseek-flash]` |
 | `repeats` | 否 | 预留（当前未用于多次重复） |
 

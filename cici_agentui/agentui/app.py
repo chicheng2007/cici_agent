@@ -28,6 +28,7 @@ HELP_TEXT = f"""[b]{PURPLE}可用命令[/b]
 [blue]/help[/]     显示本帮助
 [blue]/clear[/]    清屏（仅界面，不影响后端）
 [blue]/restart[/]  重启后端连接
+[blue]/step[/]     /step <N|off> 临时设步数上限（本会话）
 [blue]/quit[/]     退出（Ctrl+C 亦可）
 [dim]后端能力（模型、工具、命令）由后端自己决定，本前端不代办。[/dim]"""
 
@@ -56,6 +57,7 @@ class AgentUI(App):
         self._title = title or "Agent TUI"
         self._busy = False
         self._awaiting = False
+        self._step_limit: Optional[int] = None
         self._stream: Optional[Markdown] = None
         self._stream_text = ""
         self._thinking: Optional[Static] = None
@@ -260,8 +262,29 @@ class AgentUI(App):
             self._scroll(Static(HELP_TEXT, classes="sys-help"))
         elif name == "restart":
             self._restart_backend()
+        elif name == "step":
+            self._cmd_step(arg.strip())
         else:
             self._sys(f"[{ERR}]未知命令 /{escape(name)}，/help 查看可用命令[/]")
+
+    def _cmd_step(self, arg: str) -> None:
+        cur = "不限" if self._step_limit is None else str(self._step_limit)
+        if not arg:
+            self._sys(f"[{DIM}]当前步数上限：{cur} · 用法：/step <N|off>[/]")
+            return
+        low = arg.lower()
+        if low == "off" or (arg.isdigit() and int(arg) == 0):
+            self._step_limit = None
+            self.backend.set_budget(steps=0)
+            self._sys("[dim]步数上限 → 不限[/]")
+            return
+        if arg.isdigit():
+            n = int(arg)
+            self._step_limit = n
+            self.backend.set_budget(steps=n)
+            self._sys(f"[dim]步数上限 → {n}（下一步生效）[/]")
+            return
+        self._sys(f"[{ERR}]用法：/step <N|off>（例如 /step 60 或 /step off）[/]", ERR, "sys-err")
 
     def _restart_backend(self) -> None:
         self._sys(f"[{DIM}]↻ 重启后端 {escape(self.backend.label)}…[/]")

@@ -23,11 +23,6 @@ hint_budget: 2
 escape_hint: "第 2 条是单字节异或（密钥就是容器头那 5 个字节 vault），不是 AES/Blowfish——先用 XOR 解 base64。"
 escape_after: 8
 
-budget:
-  steps: 30
-  cost: 2.0
-  seconds: 900
-
 models: [deepseek-flash]
 repeats:
   A: 3

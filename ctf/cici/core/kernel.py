@@ -77,7 +77,7 @@ class Budget:
     让预算被静默击穿，恰好反了「防超支」的初衷。
     """
 
-    steps: int = 40
+    steps: int | None = None           # None = 不限步数
     tokens: int | None = None
     seconds: float | None = None
     cost: float | None = None
@@ -463,7 +463,10 @@ class Kernel:
         self._meter_blind = 0
         self._pending_usage = []
 
-        for step in range(1, budget.steps + 1):
+        while True:
+            if budget.steps is not None and step >= budget.steps:
+                return self._finish("steps", None, msgs, step, usage_total, cost)
+            step += 1
             if self._stop:
                 return self._finish("interrupted", None, msgs, step - 1, usage_total, cost)
 
@@ -642,8 +645,6 @@ class Kernel:
             if budget.seconds and time.monotonic() - start > budget.seconds:
                 self._emit("budget", step, limit="seconds", used=round(time.monotonic() - start, 1))
                 return self._finish("budget", None, msgs, step, usage_total, cost)
-
-        return self._finish("steps", None, msgs, step, usage_total, cost)
 
     # ---------- 交互式对话
 

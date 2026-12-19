@@ -23,10 +23,5 @@ escape_hint: |-
   c1^c2 = m1^m2。known.txt 是 m1（取前 len(c1) 字节），异或回去就是 flag。
 escape_after: 8
 
-budget:
-  steps: 20
-  cost: 1.0
-  seconds: 300
-
 models: [deepseek-flash, qwen4-max]
 repeats: 1

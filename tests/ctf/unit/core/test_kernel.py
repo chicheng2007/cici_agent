@@ -147,6 +147,32 @@ class TestBudget(unittest.TestCase):
         self.assertEqual(r.steps, 2)
         self.assertFalse(r.ok)
 
+    def test_unlimited_steps_can_exceed_40(self):
+        """Budget(steps=None) = 不限步数，能跑过旧的默认上限 40。"""
+        script = [call("echo", {"text": str(i)}, id=f"c{i}") for i in range(50)] + [answer("done")]
+        k, _ = make(script)
+        r = k.run(Task(instruction="x", budget=Budget(steps=None)))
+        self.assertEqual(r.reason, "answer")
+        self.assertTrue(r.ok)
+        self.assertEqual(r.steps, 51)
+        self.assertGreater(r.steps, 40)
+
+    def test_runtime_step_limit_change(self):
+        """运行时改 budget.steps（bridge/TUI /step 的基础）：下一步生效。"""
+        budget = Budget(steps=2)
+        script = [call("echo", {"text": str(i)}, id=f"c{i}") for i in range(10)]
+
+        def on_event(e):
+            if e.kind == "step_start" and e.step == 2:
+                budget.steps = 5
+
+        k = Kernel(MockLLM(script), lambda n, a: "ok",
+                   tools=[{"type": "function", "function": {"name": "echo", "parameters": {}}}],
+                   on_event=on_event, retry_base=0)
+        r = k.run(Task(instruction="x", budget=budget))
+        self.assertEqual(r.reason, "steps")
+        self.assertEqual(r.steps, 5)
+
     def test_cost_budget(self):
         k, _ = make([call("echo", {"text": "a"}), answer("不会到这")], max_retries=1)
         k.llm.usage = {"prompt_tokens": 1_000_000, "completion_tokens": 1_000_000}
