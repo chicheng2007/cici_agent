@@ -50,10 +50,11 @@
 | `0.2.0` | 2026-12-08 | 内核评审（Cici内核评审意见与可行方案.md）落地。骨架未动，只修正确性、返回顺序、 |
 | `0.1.0` | 2026-12-08 | - 内核 cici/core/kernel.py：单线程多轮循环，run(Task) / resume(path) / request_stop() 三个入口。 |
 
-## CTF 版 Cici（agent 线，当前 v0.28.0）
+## CTF 版 Cici（agent 线，当前 v0.28.1）
 
 | 版本 | 日期 | 更新说明 |
 |---|---|---|
+| `0.28.1` | 2026-12-19 | 修 0.28.0：TUI process-exit 提示 `/new`→`/restart`、不再禁用输入框；`events.KINDS` 补 `solved`（agentui v0.8.2）。 |
 | `0.28.0` | 2026-12-19 | 交互式会话命中 success 只标记并广播 `solved` 不退出；bridge 仅 `--check` 设判据；TUI 子进程退出带 code 并显示会话结束（agentui v0.8.1）。 |
 | `0.27.0` | 2026-12-19 | 对齐 Pi：推理链回传 + 显式 thinking/effort + SSE 流式 + 上下文压缩 + 工具并行 + length 保护；提示改分段零策略 + 工具 SNIPPET/GUIDELINES；14 题 README 四段化。 |
 | `0.26.0` | 2026-12-19 | `escape_skill` 脱困自动带技能正文（≤2KB）；内核 `after_dispatch` 钩子 + `annotate_tool_result`（capstone 类失败自动注记进 tool 结果）。 |
@@ -128,10 +129,11 @@
 | `0.2.0` | 2026-12-08 | 内核评审（Cici内核评审意见与可行方案.md）落地。骨架未动，只修正确性、返回顺序、 |
 | `0.1.0` | 2026-12-08 | - 内核 cici/core/kernel.py：单线程多轮循环，run(Task) / resume(path) / request_stop() 三个入口。 |
 
-## AgentUI（TUI 线，当前 v0.8.1）
+## AgentUI（TUI 线，当前 v0.8.2）
 
 | 版本 | 日期 | 更新说明 |
 |---|---|---|
+| `0.8.2` | 2026-12-19 | 修 0.8.1：process-exit 提示改 `/restart`、输入框不再置灰（原来 `/new` 不存在且按钮被禁）；55 测试。 |
 | `0.8.1` | 2026-12-19 | 子进程 EOF 后 `proc.wait` 取退出码并放进 DONE（process-exit, code）；TUI 收到后显示「会话已结束（reason=…）；输入 /new 重新开始」并置灰输入框；55 测试。 |
 | `0.8.0` | 2026-12-19 | 启动时后台 `git fetch` 检查新版，落后提示 `/update`（`AGENTUI_NO_UPDATE_CHECK=1` 可关）；55 测试。 |
 | `0.7.2` | 2026-12-19 | Ctrl+C 还给输入框复制（移除 app 级绑定）；退出改为 Ctrl+Q / 空闲 esc×2 / `/quit`；51 测试。 |
@@ -153,9 +155,9 @@
 | 目录 | 内容 |
 |---|---|
 | `core/` | 内核源码 + 20 个历史版本 + 补丁 + 审核文档 |
-| `ctf/` | CTF 版 Cici（当前 v0.28.0） |
+| `ctf/` | CTF 版 Cici（当前 v0.28.1） |
 | `forensics-kit/` | 取证版工程包（MCP 工具层 + 提示词 + 校验器） |
-| `cici_agentui/` | 通用终端聊天前端（Textual，当前 v0.8.1） |
+| `cici_agentui/` | 通用终端聊天前端（Textual，当前 v0.8.2） |
 | `scripts/` | 一键准备 / 启动 TUI（`setup.ps1` / `start-tui.ps1` / `setup.sh`） |
 | `tests/` | ctf 测试（393 unittest + 373 pytest）+ fuzz + 出题脚本 |
 | `docs/` | 工程文档（KERNEL / TOOLS / CLI / CHANGELOG / GAPS / 观察 / 报告） |

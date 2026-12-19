@@ -244,8 +244,8 @@ class AgentUI(App):
             reason = str(data.get("reason", "done"))
             self._finish_turn(reason, cost=data.get("cost"))
             if reason == "process-exit":
-                self._sys(f"[{DIM}]· 会话已结束（reason={escape(reason)}）；输入 /new 重新开始[/]")
-                self.query_one("#entry", HistoryInput).disabled = True
+                # 输入框保持可用：/restart 是重连入口（不能用 /new——没有这个命令）
+                self._sys(f"[{DIM}]· 会话已结束（reason={escape(reason)}）；输入 /restart 重新连接[/]")
             elif reason == "interrupted":
                 self._sys(f"[{DIM}]· 会话已结束，/restart 可重连[/]")
         elif kind == protocol.ERROR:

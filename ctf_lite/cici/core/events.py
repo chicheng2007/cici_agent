@@ -12,6 +12,7 @@ KINDS = (
     "budget",          # 预算告警/超限
     "metering_gap",    # 供应商没返回 usage，本步无法计费
     "success_error",   # 成功判据自己抛异常了（留痕，不静默）
+    "solved",          # 命中 success 判据（交互式只标记+广播，不结束会话）
     "healed",          # 补齐了孤儿 tool_call
     "compacted",       # before_call 改写/压缩了历史
     "external_usage",  # 策略内部调 LLM 后回报的用量

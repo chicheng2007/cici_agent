@@ -58,7 +58,8 @@ python -m agentui --adapter cici \
 
 后端子进程自行退出时（适配器读到 stdout EOF），先 `proc.wait(timeout=1.0)` 取退出码，日志行显示
 `[adapter] 子进程已退出 (code=N)`，随后发 `DONE(reason="process-exit", code=N)`；TUI 会显示
-「会话已结束（reason=…）；输入 /new 重新开始」并把输入框置灰（「子进程未在运行，无法发送」保留作兜底）。
+「会话已结束（reason=…）；输入 /restart 重新连接」，输入框保持可用（禁用就按不了 `/restart` 了）；
+「子进程未在运行，无法发送」保留作兜底。
 
 ## 架构原则
 

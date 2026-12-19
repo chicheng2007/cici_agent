@@ -2,6 +2,17 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本约定见 `VERSIONING.md`。
 
+## [0.28.1] - 2026-12-19
+
+**修 0.28.0 的 TUI 退出提示：`/new` 命令不存在，且禁用输入框会挡住 `/restart`。**
+unittest 393 不变，pytest 373 不变，cici_agentui 55 不变（v0.8.2）。
+
+### 修复
+
+- `cici_agentui`：`DONE(reason="process-exit")` 的提示改 `输入 /restart 重新连接`（`/new` 未实现），
+  不再把输入框置灰（禁用后连 `/restart` 都打不出来）——与 `interrupted` 分支一致
+- `cici/core/events.py`（ctf + ctf_lite）：`KINDS` 补 `solved`（0.28.0 加了事件但漏登记）
+
 ## [0.28.0] - 2026-12-19
 
 **交互式会话命中 success 不再提前退出（保住 TUI 会话）+ bridge 仅 `--check` 时设判据 + 子进程退出状态明确。**
