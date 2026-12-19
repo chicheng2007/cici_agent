@@ -135,5 +135,6 @@
 | `ctf/` | CTF 版 Cici（当前 v0.17.0） |
 | `forensics-kit/` | 取证版工程包（MCP 工具层 + 提示词 + 校验器） |
 | `cici_agentui/` | 通用终端聊天前端（Textual，当前 v0.3.1） |
+| `scripts/` | 一键准备 / 启动 TUI（`setup.ps1` / `start-tui.ps1` / `setup.sh`） |
 | `tests/` | ctf 测试（301 unittest + 373 pytest）+ fuzz + 出题脚本 |
 | `docs/` | 工程文档（KERNEL / TOOLS / CLI / CHANGELOG / GAPS / 观察 / 报告） |

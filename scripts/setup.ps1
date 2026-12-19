@@ -1,0 +1,43 @@
+﻿# 用法: powershell -ExecutionPolicy Bypass -File scripts\setup.ps1 [-Test] [-NoVenv]
+param([switch]$Test, [switch]$NoVenv)
+$ErrorActionPreference = 'Stop'
+$Root = Split-Path -Parent $PSScriptRoot          # scripts/ 的上一级 = 仓库根
+
+# 1) 找 Python >= 3.10（先 python 再 py）
+$py = $null
+foreach ($c in @('python', 'py')) {
+    if (-not (Get-Command $c -ErrorAction SilentlyContinue)) { continue }
+    $v = & $c -c "import sys; print('%d.%d' % sys.version_info[:2])" 2>$null
+    if ($LASTEXITCODE -eq 0 -and $v) {
+        $maj, $min = $v.Trim().Split('.')
+        if ([int]$maj -ge 3 -and [int]$min -ge 10) { $py = $c; break }
+    }
+}
+if (-not $py) { Write-Host '[x] 需要 Python >= 3.10（试过 python / py）' -ForegroundColor Red; exit 1 }
+
+# 2) .venv
+if ($NoVenv) { $run = $py }
+else {
+    if (-not (Test-Path "$Root\.venv\Scripts\python.exe")) { & $py -m venv "$Root\.venv" }
+    $run = "$Root\.venv\Scripts\python.exe"
+}
+
+# 3) 依赖
+& $run -m pip install -q -r "$Root\ctf\requirements.txt" -r "$Root\cici_agentui\requirements.txt" pytest
+if ($LASTEXITCODE -ne 0) { exit 1 }
+
+# 4) ctf\.env
+if (-not (Test-Path "$Root\ctf\.env")) {
+    Copy-Item "$Root\ctf\.env.example" "$Root\ctf\.env"
+    Write-Host '[*] 已从 .env.example 复制 ctf\.env —— 请填 DEEPSEEK_API_KEY' -ForegroundColor Yellow
+}
+
+# 5) -Test：三套测试（Windows 上 PTY 类会 skip，只用 exit code 判定，别写死条数）
+if ($Test) {
+    Push-Location "$Root\ctf";            & $run -m unittest discover -s ..\tests\ctf\unit; $a = $LASTEXITCODE; Pop-Location
+    Push-Location $Root;                  & $run -m pytest tests\ctf\legacy -q;             $b = $LASTEXITCODE; Pop-Location
+    Push-Location "$Root\cici_agentui";   & $run -m pytest tests -q;                        $c = $LASTEXITCODE; Pop-Location
+    if ($a -or $b -or $c) { Write-Host '[x] 有测试失败' -ForegroundColor Red; exit 1 }
+    Write-Host '[ok] 测试全过' -ForegroundColor Green
+}
+Write-Host "`n下一步：1) 填 ctf\.env 的 DEEPSEEK_API_KEY  2) scripts\start-tui.ps1  3) cd ctf; $run -m cici run challenges\misc1 --hint A"

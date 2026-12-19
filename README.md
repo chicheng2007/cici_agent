@@ -19,9 +19,26 @@
 ├── ctf/             CTF 版 Cici（完整 agent，可直接跑）
 ├── forensics-kit/   取证版 Cici 的工具层 + 提示词层
 ├── cici_agentui/    通用终端聊天前端（Textual）
+├── scripts/         一键准备 / 启动 TUI（setup.ps1 / start-tui.ps1 / setup.sh）
 ├── tests/           ctf 的测试工具
 ├── docs/            工程文档
 └── CHANGELOG.md     三条版本线的全版本索引
+```
+
+## 一键准备（可选）
+
+Windows（PowerShell）：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\setup.ps1            # .venv + 依赖 + ctf\.env
+powershell -ExecutionPolicy Bypass -File scripts\setup.ps1 -Test      # 再跑全部测试
+powershell -ExecutionPolicy Bypass -File scripts\start-tui.ps1        # 起 TUI（工作区默认 %USERPROFILE%\cici-workspace）
+```
+
+Linux / WSL：
+
+```bash
+bash scripts/setup.sh --test
 ```
 
 ---
