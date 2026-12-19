@@ -256,6 +256,35 @@ def test_entry_text_and_footer_are_visible():
     asyncio.run(run())
 
 
+def test_update_command_runs_git_pull(monkeypatch):
+    from agentui.app import REPO_ROOT
+
+    calls = []
+
+    def fake_pull(repo, timeout=60):
+        calls.append(repo)
+        return True, "Already up to date"
+
+    monkeypatch.setattr("agentui.app.git_pull", fake_pull)
+    app = AgentUI(backend=ScriptedBackend())
+
+    async def run():
+        async with app.run_test(size=(100, 30)) as pilot:
+            await pilot.pause()
+            entry = app.query_one("#entry", HistoryInput)
+            entry.value = "/update"
+            await pilot.press("enter")
+
+            def has_updated():
+                texts = [str(s.content) for s in app.query(Static)]
+                return any("已更新" in t and "重启 TUI 生效" in t for t in texts)
+
+            assert await _until(has_updated, pilot)
+            assert calls == [str(REPO_ROOT)]
+
+    _run(run())
+
+
 def test_step_command_sets_and_clears_budget():
     backend = ScriptedBackend()
     app = AgentUI(backend=backend)

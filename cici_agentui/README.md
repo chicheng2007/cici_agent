@@ -40,6 +40,8 @@ python -m agentui --adapter cici \
 `/help` · `/clear` · `/restart` · `/quit`；
 `/step <N|off>` 临时设当前会话步数上限（`/step off` 或 `/step 0` 回不限；`/step` 看当前），
 经 `{"type":"budget","steps":N}` 发给后端（cici bridge 下一步生效；`/restart` 后回到 CLI 参数）。
+`/update` 在后台执行 `git pull --ff-only` 更新仓库，结果显示为一行系统消息；
+更新完需重启 TUI 生效（`/quit` 再打开）。
 
 ## 架构原则
 
@@ -107,4 +109,4 @@ AgentUI(backend=MyBackend()).run()
 python -m pytest tests/ -q
 ```
 
-当前 30 条（protocol 10 + adapters 11 + pilot 冒烟 9）。
+当前 33 条（protocol 10 + adapters 11 + pilot 冒烟 10 + update 2）。

@@ -5,7 +5,10 @@
 from __future__ import annotations
 
 import math
+import subprocess
+import threading
 import time
+from pathlib import Path
 from typing import Optional
 
 from rich.markup import escape
@@ -29,8 +32,24 @@ HELP_TEXT = f"""[b]{PURPLE}可用命令[/b]
 [blue]/clear[/]    清屏（仅界面，不影响后端）
 [blue]/restart[/]  重启后端连接
 [blue]/step[/]     /step <N|off> 临时设步数上限（本会话）
+[blue]/update[/]    git pull 更新仓库（重启 TUI 生效）
 [blue]/quit[/]     退出（Ctrl+C 亦可）
 [dim]后端能力（模型、工具、命令）由后端自己决定，本前端不代办。[/dim]"""
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
+
+def git_pull(repo: str, timeout: int = 60) -> tuple[bool, str]:
+    """在 repo 里 git pull --ff-only。返回 (ok, 输出/错误)。"""
+    try:
+        r = subprocess.run(["git", "-C", repo, "pull", "--ff-only"],
+                           capture_output=True, text=True, timeout=timeout)
+    except FileNotFoundError:
+        return False, "没装 git"
+    except subprocess.TimeoutExpired:
+        return False, f"git pull 超时（{timeout}s）"
+    out = ((r.stdout or "") + (r.stderr or "")).strip()
+    return r.returncode == 0, out[-400:]
 
 
 class BackendMsg(Message):
@@ -264,8 +283,22 @@ class AgentUI(App):
             self._restart_backend()
         elif name == "step":
             self._cmd_step(arg.strip())
+        elif name == "update":
+            self._sys(f"[{DIM}]↻ 正在更新仓库：git pull …[/]")
+            threading.Thread(target=self._do_update, daemon=True).start()
         else:
             self._sys(f"[{ERR}]未知命令 /{escape(name)}，/help 查看可用命令[/]")
+
+    def _do_update(self) -> None:
+        repo = str(REPO_ROOT)
+        ok, out = git_pull(repo)
+        if ok:
+            self.call_from_thread(self._sys,
+                f"[{BLUE}]✓ 已更新[/] {escape(out.splitlines()[-1] if out else 'up to date')}"
+                f"  — 重启 TUI 生效（/quit 再打开）")
+        else:
+            self.call_from_thread(self._sys,
+                f"[{ERR}]✗ 更新失败[/] {escape(out[:200])}")
 
     def _cmd_step(self, arg: str) -> None:
         cur = "不限" if self._step_limit is None else str(self._step_limit)
