@@ -106,6 +106,7 @@
 | `0.18.0` | 默认不设预算上限（`Budget.steps=None`）；删 14 题 budget 块；`run` 加 `--steps/--cost/--seconds`；bridge budget 消息 + TUI `/step`（agentui v0.4.0） |
 | `0.19.0` | 多平台直连（glm/kimi/minimax 有官方 key 才直连）+ `CICI_BASE_URL`/`CICI_MODEL` 生效；chat/bridge 默认模型取 `CICI_MODEL`；TUI `/login`（agentui v0.7.0） |
 | `0.20.0` | `challenge.yaml` 支持 `stagnation_threshold` / `stagnation_window`；`--stagnation` 默认用 yaml；提示词松绑（多工具 / 卡住换思路）；新技能 `packed-riscv-re` |
+| `0.21.0` | 收编 ljagiello/ctf-skills 的 ctf-web / ctf-forensics / ctf-pwn（MIT）+ 转换脚本 + THIRD_PARTY_NOTICES + 全技能加载测试 |
 
 **未来工作不预分配版本号。** 下一版叫什么、是 MINOR 还是 PATCH，等做完、看它到底动了什么再定。
 预先写 `0.x.0` 会让文档出现一堆实际不存在的版本，对着它核对只会误导。

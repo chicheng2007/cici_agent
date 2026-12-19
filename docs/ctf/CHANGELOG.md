@@ -2,6 +2,23 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本约定见 `VERSIONING.md`。
 
+## [0.21.0] - 2026-12-19
+
+**精选收编 `ljagiello/ctf-skills` 的 3 条技能（MIT）：`ctf-web` / `ctf-forensics` / `ctf-pwn`。**
+unittest 312 → 313（+repo 技能全量加载），pytest 373 不变；技能 6 → 9 条。
+
+### 新增
+
+- `ctf/skills/ctf-web.md`、`ctf/skills/ctf-forensics.md`、`ctf/skills/ctf-pwn.md`：
+  收录上游 `ljagiello/ctf-skills` 对应 `SKILL.md` 正文（去掉上游多行 YAML frontmatter，改用本项目单行
+  `name` / `when` / `tags`），尾部附来源与 MIT 声明；正文未改动
+- `tests/ctf/scripts/import_skills.py`：转换脚本，`--src` 支持本地克隆目录或 URL（`git clone --depth 1`）、
+  `--only` 选类目、`--check` 只校验不写入；校验正文+尾注 ≤ `MAX_BODY`（32KB）且能被 `load_skill_file` 解析
+- `docs/ctf/THIRD_PARTY_NOTICES.md`：上游仓库、收录映射、MIT License 全文（Copyright (c) 2026 Lukasz Jagiello）
+  及未收录附录说明（放在 `docs/ctf/` 而非 `ctf/skills/`，避免被当成技能加载）
+- `tests/ctf/unit/test_repo_skills.py`：校验 `ctf/skills/` 全部技能可加载、名称唯一且 ≥9 条、
+  含 3 条新技能、正文非空且 ≤32KB
+
 ## [0.20.0] - 2026-12-19
 
 **脱困/停滞配置进 `challenge.yaml` + 提示词松绑（允许多工具、卡住换思路）+ 新逆向技能 `packed-riscv-re`。**
