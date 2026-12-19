@@ -10,7 +10,7 @@
 
 ```bash
 pip install -r requirements.txt
-cp .env.example .env            # 填 CICI_API_KEY（或 DEEPSEEK_API_KEY / QWEN_API_KEY …）
+cp .env.example .env            # 填 DEEPSEEK_API_KEY（或 QWEN_API_KEY），见下节「API key 设置」
 
 # 一次性任务：跑到判据满足或预算耗尽
 python3 -m cici run challenges/misc5 --hint A
@@ -18,6 +18,26 @@ python3 -m cici run challenges/misc5 --hint A
 # 交互式对话：模型答完等你下一句
 python3 -m cici chat --workdir /tmp/work
 ```
+
+---
+
+## API key 设置
+
+复制样例再填：`cp .env.example .env`（`.env` 在 `.gitignore` 里，不会被提交）。
+
+| 想用的模型 | 填哪个变量 | 去哪申请 |
+|---|---|---|
+| `deepseek-flash`（默认、最便宜）/ `deepseek-v4-pro` | `DEEPSEEK_API_KEY` | platform.deepseek.com → API keys |
+| `qwen4-max` / `kimi-k3.1-pro` / `glm-5.4`（走阿里云百炼） | `QWEN_API_KEY` | bailian.console.aliyun.com → API-KEY |
+
+规则：
+- 模型名以 `deepseek-` 开头 → deepseek 官方；**其余模型名一律走百炼**（`dashscope.aliyuncs.com/compatible-mode/v1`）。
+- `CICI_API_KEY` 是「全局覆盖」（优先级最高）—— 只配一家时可以用；**两家都配时别填它**，会顶掉另一家的 key。
+- 真实环境变量优先于 `.env`：`DEEPSEEK_API_KEY=sk-... python3 -m cici run challenges/misc1 --hint A` 也认。
+- 验证：`python3 -m cici probe deepseek`（真发一个小请求）；不花钱先看计划用 `--dry`。
+- 常见报错：
+  - `模型 X 走 Y，但缺 key（.env 里加 …_API_KEY）` → 对应变量没填 / 不在 `ctf/.env`
+  - `HTTP 401` → key 不对；**注意别把 `.env.example` 的 `CICI_API_KEY=TOKEN` 原样留在 .env**（它是全局覆盖，会盖掉你填的真 key）
 
 ---
 

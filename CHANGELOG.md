@@ -50,10 +50,11 @@
 | `0.2.0` | 2026-12-08 | 内核评审（Cici内核评审意见与可行方案.md）落地。骨架未动，只修正确性、返回顺序、 |
 | `0.1.0` | 2026-12-08 | - 内核 cici/core/kernel.py：单线程多轮循环，run(Task) / resume(path) / request_stop() 三个入口。 |
 
-## CTF 版 Cici（agent 线，当前 v0.17.0）
+## CTF 版 Cici（agent 线，当前 v0.17.1）
 
 | 版本 | 日期 | 更新说明 |
 |---|---|---|
+| `0.17.1` | 2026-12-19 | 补「API key 设置」文档；修 `.env.example` 的 `CICI_API_KEY=TOKEN` 有效行坑；setup 脚本提示语 + 回归测试。 |
 | `0.17.0` | 2026-12-19 | cici bridge 支持 `{"type":"cancel"}`（软停当前回合，会话结束）；`_stdin_reader` 加 on_cancel + 3 条单测。 |
 | `0.16.1` | 2026-12-19 | misc11 vuln 补可执行位；加 MIT LICENSE；.gitignore 忽略 .cici-hide-*。 |
 | `0.16.0` | 2026-12-19 | 新增 crypto1（RSA 小公钥）+ crypto2（two-time pad）+ 2 条 crypto 技能。 |
@@ -132,9 +133,9 @@
 | 目录 | 内容 |
 |---|---|
 | `core/` | 内核源码 + 20 个历史版本 + 补丁 + 审核文档 |
-| `ctf/` | CTF 版 Cici（当前 v0.17.0） |
+| `ctf/` | CTF 版 Cici（当前 v0.17.1） |
 | `forensics-kit/` | 取证版工程包（MCP 工具层 + 提示词 + 校验器） |
 | `cici_agentui/` | 通用终端聊天前端（Textual，当前 v0.3.1） |
 | `scripts/` | 一键准备 / 启动 TUI（`setup.ps1` / `start-tui.ps1` / `setup.sh`） |
-| `tests/` | ctf 测试（301 unittest + 373 pytest）+ fuzz + 出题脚本 |
+| `tests/` | ctf 测试（302 unittest + 373 pytest）+ fuzz + 出题脚本 |
 | `docs/` | 工程文档（KERNEL / TOOLS / CLI / CHANGELOG / GAPS / 观察 / 报告） |

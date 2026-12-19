@@ -29,7 +29,7 @@ if ($LASTEXITCODE -ne 0) { exit 1 }
 # 4) ctf\.env
 if (-not (Test-Path "$Root\ctf\.env")) {
     Copy-Item "$Root\ctf\.env.example" "$Root\ctf\.env"
-    Write-Host '[*] 已从 .env.example 复制 ctf\.env —— 请填 DEEPSEEK_API_KEY' -ForegroundColor Yellow
+    Write-Host '[*] 已生成 ctf\.env —— 填 DEEPSEEK_API_KEY（DeepSeek 官方）或 QWEN_API_KEY（百炼）；见 ctf/README.md「API key 设置」' -ForegroundColor Yellow
 }
 
 # 5) -Test：三套测试（Windows 上 PTY 类会 skip，只用 exit code 判定，别写死条数）

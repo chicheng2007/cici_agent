@@ -331,6 +331,15 @@ class TestCryptoSolvable(unittest.TestCase):
         self.assertEqual(plain.decode(), ch.expect)
 
 
+class TestEnvExample(unittest.TestCase):
+    def test_env_example_has_no_active_cici_api_key(self):
+        """回归：.env.example 里 CICI_API_KEY=TOKEN 没注释掉 → key_for 会取到 TOKEN，别人一律 401。"""
+        root = Path(__file__).resolve().parents[4] / "ctf"
+        active = [l for l in (root / ".env.example").read_text(encoding="utf-8").splitlines()
+                  if l.strip().startswith("CICI_API_KEY=")]
+        self.assertEqual(active, [])
+
+
 class TestCmdRunWiring(unittest.TestCase):
     def test_cmd_run_passes_challenge_tools(self):
         """回归：RunSpec 缺 tools 字段 → cici run 在 run_once 里 AttributeError。"""

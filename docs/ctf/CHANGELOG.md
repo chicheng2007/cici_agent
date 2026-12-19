@@ -2,6 +2,20 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本约定见 `VERSIONING.md`。
 
+## [0.17.1] - 2026-12-19
+
+**文档修复：补「API key 设置」说明 + 修 `.env.example` 的 `CICI_API_KEY=TOKEN` 有效行坑。**
+unittest 301 → 302（+1 `.env.example` 回归），pytest 373 不变。
+
+### 修复
+
+- `.env.example`：只保留 `DEEPSEEK_API_KEY=sk-xxxxxxxx` 有效行，`QWEN_API_KEY` / `CICI_API_KEY` 及其余
+  `CICI_*` 默认值全部注释——此前 `CICI_API_KEY=TOKEN` 是有效行且优先级最高，照抄会盖掉真 key 导致 401
+- `ctf/README.md` 新增「API key 设置」：模型→provider→变量对照表、`CICI_API_KEY` 全局覆盖规则、
+  环境变量优先、`probe` 验证、常见报错；快速开始与根 README 的「填 CICI_API_KEY」改为指向新节
+- `scripts/setup.ps1` / `setup.sh` 复制 `.env` 后提示填写 `DEEPSEEK_API_KEY` 或 `QWEN_API_KEY`
+- 回归测试：`TestEnvExample.test_env_example_has_no_active_cici_api_key`
+
 ## [0.17.0] - 2026-12-19
 
 **cici bridge 支持 `{"type":"cancel"}`：软停当前回合（当前步跑完后 done(reason="interrupted") → finished → 进程退出）。**

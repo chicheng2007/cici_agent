@@ -17,7 +17,7 @@ if [[ "$NO_VENV" -eq 0 ]]; then
   RUN="$ROOT/.venv/bin/python"
 fi
 "$RUN" -m pip install -q -r "$ROOT/ctf/requirements.txt" -r "$ROOT/cici_agentui/requirements.txt" pytest
-[[ -f "$ROOT/ctf/.env" ]] || { cp "$ROOT/ctf/.env.example" "$ROOT/ctf/.env"; echo "[*] 已复制 ctf/.env —— 去填 DEEPSEEK_API_KEY"; }
+[[ -f "$ROOT/ctf/.env" ]] || { cp "$ROOT/ctf/.env.example" "$ROOT/ctf/.env"; echo "[*] 已生成 ctf/.env —— 填 DEEPSEEK_API_KEY（DeepSeek 官方）或 QWEN_API_KEY（百炼）；见 ctf/README.md「API key 设置」"; }
 if [[ "$DO_TEST" -eq 1 ]]; then
   (cd "$ROOT/ctf" && "$RUN" -m unittest discover -s ../tests/ctf/unit)
   (cd "$ROOT" && "$RUN" -m pytest tests/ctf/legacy -q)
