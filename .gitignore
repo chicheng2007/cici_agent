@@ -9,6 +9,7 @@ venv/
 # 运行时产物
 runs/
 .cici-artifacts/
+.cici-hide-*/
 in.jsonl
 *.jsonl
 *.log

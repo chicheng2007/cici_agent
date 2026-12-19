@@ -7,7 +7,7 @@
 | 目录 | 是什么 | 版本 |
 |---|---|---|
 | **`core/`** | **Cici-core：Python 内核**（engine / providers / storage / tools / runtime，277 用例；`history/` 20 个历史版本、`patches/` 20 个补丁、`docs/` 设计说明与 19 份审核） | **v1.7.1** |
-| `ctf/` | **CTF 版 Cici**：完整解题 agent —— `cici/`（内核 + 工具 + 驱动 + CLI）+ 14 道题（11 misc + web1 + 2 crypto）+ 技能 + MCP 接线 | **v0.16.0** |
+| `ctf/` | **CTF 版 Cici**：完整解题 agent —— `cici/`（内核 + 工具 + 驱动 + CLI）+ 14 道题（11 misc + web1 + 2 crypto）+ 技能 + MCP 接线 | **v0.16.1** |
 | `forensics-kit/` | **取证版 Cici 用的工程包**（美亚杯 / 数证杯电子取证赛道）：MCP 工具层（6 profile / 31 工具）+ 四角色提示词 + 答案格式校验器 | — |
 | `cici_agentui/` | **通用终端聊天前端**（Textual，淡蓝×淡紫）：protocol / Backend 接口 / 适配器（demo、通用 JSONL、cici bridge）/ app / widgets | v0.2.0 |
 | `tests/` | **ctf 的测试工具**：298 unittest + 373 pytest + fuzz + 出题/验收脚本 + bench 基线 | — |
@@ -79,7 +79,7 @@ Textual TUI（淡蓝 × 淡紫）。核心只认 protocol 规范化事件，后�
 ```bash
 pip install pytest
 cd ctf
-python3 -m unittest discover -s ../tests/ctf/unit    # 294 用例
+python3 -m unittest discover -s ../tests/ctf/unit    # 298 用例
 python3 -m pytest ../tests/ctf/legacy -q            # 373 用例
 ```
 
@@ -97,3 +97,10 @@ CTF 版 Cici 的 `KERNEL.md` / `TOOLS.md` / `CLI.md` / `VERSIONING.md` / `CHANGE
 
 `__pycache__/`、`dist/`、`build/`、`runs/`、安装包、`.env` 等在 `.gitignore` 里，
 需要时本地重新生成（PyInstaller 等）。
+
+---
+
+## License
+
+[MIT](LICENSE) © 2026 chicheng2007
+

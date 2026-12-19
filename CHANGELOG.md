@@ -50,10 +50,11 @@
 | `0.2.0` | 2026-12-08 | 内核评审（Cici内核评审意见与可行方案.md）落地。骨架未动，只修正确性、返回顺序、 |
 | `0.1.0` | 2026-12-08 | - 内核 cici/core/kernel.py：单线程多轮循环，run(Task) / resume(path) / request_stop() 三个入口。 |
 
-## CTF 版 Cici（agent 线，当前 v0.16.0）
+## CTF 版 Cici（agent 线，当前 v0.16.1）
 
 | 版本 | 日期 | 更新说明 |
 |---|---|---|
+| `0.16.1` | 2026-12-19 | misc11 vuln 补可执行位；加 MIT LICENSE；.gitignore 忽略 .cici-hide-*。 |
 | `0.16.0` | 2026-12-19 | 新增 crypto1（RSA 小公钥）+ crypto2（two-time pad）+ 2 条 crypto 技能。 |
 | `0.15.1` | 2026-12-19 | 修 RunSpec.tools 缺失；bench 补传 hints/escape；v0.13–0.15 回归验证。 |
 | `0.15.0` | 2026-12-19 | challenge.yaml 新增 `flag` 字段（只用于 CICI_FLAG 注入）；修 misc11 只存 sha256 拿不到 flag。 |
@@ -128,7 +129,7 @@
 | 目录 | 内容 |
 |---|---|
 | `core/` | 内核源码 + 20 个历史版本 + 补丁 + 审核文档 |
-| `ctf/` | CTF 版 Cici（当前 v0.16.0） |
+| `ctf/` | CTF 版 Cici（当前 v0.16.1） |
 | `forensics-kit/` | 取证版工程包（MCP 工具层 + 提示词 + 校验器） |
 | `cici_agentui/` | 通用终端聊天前端（Textual，当前 v0.2.0） |
 | `tests/` | ctf 测试（298 unittest + 373 pytest）+ fuzz + 出题脚本 |

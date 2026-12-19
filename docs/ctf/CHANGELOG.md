@@ -2,6 +2,18 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本约定见 `VERSIONING.md`。
 
+## [0.16.1] - 2026-12-19
+
+**对外发布前的可移植性修补：misc11 的 `vuln` 补可执行位、加 MIT LICENSE、忽略 `.cici-hide-*`。**
+unittest 298、pytest 373 不变。
+
+### 修复
+
+- `ctf/challenges/misc11/vuln` 在 git 里是 `100644`，别人 clone 后 `./vuln` 报 Permission denied（本地 744 看不出来）；
+  `git update-index --chmod=+x` → `100755`
+- 新增根目录 `LICENSE`（MIT，Copyright (c) 2026 chicheng2007）；根 `README.md` 加 License 段
+- 根 `.gitignore` 增加 `.cici-hide-*/`（runner 的 hide_paths 意外中断时留下的隐藏目录）
+
 ## [0.16.0] - 2026-12-19
 
 **新增 crypto 题型：crypto1（RSA 小公钥）+ crypto2（two-time pad）+ 2 条 crypto 技能。**
