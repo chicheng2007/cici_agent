@@ -72,7 +72,7 @@ def cmd_run(args) -> int:
             print(f"== {tag}")
             try:
                 s = runner.run_once(runner.RunSpec(
-                    challenge_dir=ch.path, expect=ch.expect, expect_sha256=ch.expect_sha256,
+                    challenge_dir=ch.path, expect=ch.expect, expect_sha256=ch.expect_sha256, flag=ch.flag,
                     model=m, hint=v,
                     hint_name=k, tag=tag, force=args.force,
                     stagnation_threshold=args.stagnation,
@@ -122,7 +122,7 @@ def cmd_batch(args) -> int:
                 print(f"== {tag}")
                 try:
                     s = runner.run_once(runner.RunSpec(
-                        challenge_dir=ch.path, expect=ch.expect, expect_sha256=ch.expect_sha256,
+                        challenge_dir=ch.path, expect=ch.expect, expect_sha256=ch.expect_sha256, flag=ch.flag,
                     model=m, hint=v,
                         hint_name=k, tag=tag,
                         steps=ch.budget.steps, cost=ch.budget.cost, seconds=ch.budget.seconds,

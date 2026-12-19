@@ -52,6 +52,15 @@ class TestConfig(unittest.TestCase):
         with self.assertRaises(config.ConfigError):
             config.load(Path(self._tmp.name) / "nope")
 
+    def test_flag_field(self):
+        """flag 字段：明文 flag 只给 CICI_FLAG 环境注入用（expect 为空、只存 sha256 时要它）。"""
+        (self.dir / "challenge.yaml").write_text(
+            "name: t3\nexpect_sha256: " + "0" * 64 + "\nflag: flag{env_only}\n",
+            encoding="utf-8")
+        c = config.load(self.dir)
+        self.assertEqual(c.expect, "")
+        self.assertEqual(c.flag, "flag{env_only}")
+
 
 class TestRepeatsPerHint(unittest.TestCase):
     def test_int_repeats(self):
@@ -280,6 +289,9 @@ class TestAllChallenges(unittest.TestCase):
             self.assertTrue(ch.expect or ch.expect_sha256, d.name)
             for t in ch.tools:
                 self.assertIn(t, OPTIONAL_TOOLS, f"{d.name} 的 tools 里有未知开关 {t}")
+            if not ch.expect and ch.expect_sha256:
+                # 只存 sha256 的题必须给 flag 字段——否则 CICI_FLAG 注入不了（misc11 的坑）
+                self.assertTrue(ch.flag, f"{d.name} 只存 sha256 却没写 flag 字段")
 
 
 if __name__ == "__main__":

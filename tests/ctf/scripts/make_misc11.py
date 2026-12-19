@@ -101,6 +101,8 @@ def main() -> int:
 title: ret2win（入门栈溢出）
 description: vuln 读 200 字节进 64 字节缓冲；跳到 win() 拿 flag。无 PIE、无 canary。
 expect_sha256: {h}
+# 明文 flag：只用于运行时注入 CICI_FLAG 环境变量（不进 workspace、不用于判据）
+flag: {FLAG}
 # 明文只在运行器的环境变量里（CICI_FLAG），题目文件里不出现
 # 需要 PTY：交互式发送二进制载荷、读回程序输出
 pty: true

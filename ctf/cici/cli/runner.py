@@ -166,6 +166,8 @@ class RunSpec:
     challenge_dir: Path
     expect: str
     expect_sha256: str = ""
+    #: 明文 flag（只用于注入 CICI_FLAG 环境变量；expect 为空、只存 sha256 时用）
+    flag: str = ""
     model: str = ""
     hint: str | None = None
     hint_name: str = "A"
@@ -213,9 +215,10 @@ def run_once(spec: RunSpec, on_event=None) -> dict:
     prepare_workspace(spec.challenge_dir, ws, tuple(spec.secret_files))
     # win() 这类函数的答案只在环境变量里：磁盘上没有 flag 文件可 cat。
     # exec 用 clean_env 白名单（拿不到）；PTY 子进程继承 os.environ（能拿到）。
-    if spec.expect:
-        os.environ["CICI_FLAG"] = spec.expect
-    leaks = scan_for_leak(ws, spec.expect)
+    flag_plain = spec.flag or spec.expect
+    if flag_plain:
+        os.environ["CICI_FLAG"] = flag_plain
+    leaks = scan_for_leak(ws, flag_plain)
     if leaks:
         raise RunnerError(
             "题目目录里有文件包含 expect（会泄露答案）：" + ", ".join(leaks) + "\n"
@@ -233,7 +236,7 @@ def run_once(spec: RunSpec, on_event=None) -> dict:
                             pty="pty" in enabled,
                             # flag 只进 PTY 子进程的环境：不污染 runner 的 os.environ，
                             # 模型读 /proc/<runner>/environ 就拿不到
-                            session_env={"CICI_FLAG": spec.expect} if spec.expect else None,
+                            session_env={"CICI_FLAG": flag_plain} if flag_plain else None,
                             skills=(skill_book if ("skills" in enabled and len(skill_book)) else None),
                             mcp=(McpHub(spec.mcp_servers, cwd=ws)
                                  if ("mcp" in enabled and spec.mcp_servers) else None))

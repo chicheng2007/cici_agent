@@ -30,6 +30,8 @@ class Challenge:
     expect: str
     #: expect 的 sha256（题目文件只存哈希时用）
     expect_sha256: str = ""
+    #: 明文 flag（只用于运行时注入 CICI_FLAG 环境变量；不进 workspace、不用于判据）
+    flag: str = ""
     title: str = ""
     description: str = ""
     kp_resistant: bool = False
@@ -90,6 +92,7 @@ def load(path: str | Path) -> Challenge:
     name = str(raw.get("name") or p.parent.name)
     expect = str(raw.get("expect") or "").strip()
     expect_sha256 = str(raw.get("expect_sha256") or "").strip().lower()
+    flag = str(raw.get("flag") or "").strip()
 
     hints_raw = raw.get("hints", raw.get("hint"))
     hints: dict[str, str | None]
@@ -135,6 +138,7 @@ def load(path: str | Path) -> Challenge:
         name=name,
         expect=expect,
         expect_sha256=expect_sha256,
+        flag=flag,
         title=str(raw.get("title") or ""),
         description=str(raw.get("description") or ""),
         kp_resistant=bool(raw.get("kp_resistant", False)),

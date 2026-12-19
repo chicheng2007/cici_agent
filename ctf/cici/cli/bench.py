@@ -169,7 +169,7 @@ def bench(
                     tag = f"{tag_prefix}-{ch.name}-{model}-{hint_name}" + (f"-r{i}" if repeats > 1 else "")
                     try:
                         s = runner.run_once(runner.RunSpec(
-                            pty=ch.pty, secret_files=ch.secret_files, expect_sha256=ch.expect_sha256,
+                            pty=ch.pty, secret_files=ch.secret_files, expect_sha256=ch.expect_sha256, flag=ch.flag,
                             challenge_dir=ch.path, expect=ch.expect, model=model,
                             hint=hint_text, hint_name=hint_name, tag=tag,
                             steps=ch.budget.steps, cost=ch.budget.cost,

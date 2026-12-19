@@ -2,6 +2,25 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本约定见 `VERSIONING.md`。
 
+## [0.15.0] - 2026-12-19
+
+**challenge.yaml 新增 `flag` 字段：只存 `expect_sha256` 的题也能给 PTY 注入 `CICI_FLAG`。**
+unittest 293 → 294，pytest 373 不变。
+
+### 修：misc11 拿不到 flag
+
+- 背景：misc11 只存 `expect_sha256`（`expect` 为空），而 runner 原来是
+  `if spec.expect: os.environ["CICI_FLAG"] = spec.expect` → 没注入，`vuln` 的 `win()` 只能打印
+  `no flag in env`。
+- 新增 `challenge.yaml` 字段 **`flag`**：明文 flag，**只用于运行时注入 `CICI_FLAG`**
+  （`runner.flag_plain = spec.flag or spec.expect`；`session_env` 同步），
+  不进 workspace、不用于判据（判据仍是 `expect` / `expect_sha256`）。
+- `config.Challenge.flag` / `runner.RunSpec.flag` 新增字段；`main.py`（run/batch）与
+  `bench.py` 构造 `RunSpec` 时传 `flag=ch.flag`；`make_misc11.py` 生成的 yaml 同步带 `flag:`。
+- `scan_for_leak` 改为扫 `flag_plain`（flag 字段写进 workspace 也会被抓到）。
+- 回归测试：`TestConfig.test_flag_field`；`TestAllChallenges` 加不变式——
+  「只存 sha256 的题必须写 `flag` 字段」。
+
 ## [0.14.0] - 2026-12-19
 
 **web 起步：`http` 工具（cookie 持久）+ web1 题（未签名 cookie + X-Forwarded-For 伪造）。**
