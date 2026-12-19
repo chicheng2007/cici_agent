@@ -1,10 +1,12 @@
 """P1-5 流式调用：SSE 解析与组装、非流式回退、空闲超时。"""
 from __future__ import annotations
 
+import io
 import json
 import os
 import time
 import unittest
+import urllib.error
 from unittest import mock
 
 from cici.core.llm import LLMError, OpenAILLM
@@ -132,6 +134,42 @@ class TestStreaming(unittest.TestCase):
             else:
                 os.environ["CICI_STREAM"] = old
         self.assertFalse(llm.stream)
+
+    def test_stream_400_falls_back_to_non_stream(self):
+        calls = []
+
+        class FakeFull:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def read(self):
+                return json.dumps({
+                    "choices": [{"message": {"role": "assistant", "content": "ok"},
+                                 "finish_reason": "stop"}],
+                    "usage": {"prompt_tokens": 1, "completion_tokens": 1},
+                }).encode()
+
+        def fake_urlopen(req, timeout=None):
+            payload = json.loads(req.data.decode("utf-8"))
+            calls.append(payload)
+            if payload.get("stream"):
+                raise urllib.error.HTTPError(
+                    req.full_url, 400, "Bad Request", {},
+                    io.BytesIO(b'{"error":"stream_options not supported"}'))
+            return FakeFull()
+
+        llm = OpenAILLM(base_url="http://example.test/v1", api_key="k",
+                        model="m", stream=True)
+        with mock.patch("cici.core.llm.urllib.request.urlopen", fake_urlopen):
+            msg = llm._chat_once([{"role": "user", "content": "hi"}], [])
+        self.assertEqual(len(calls), 2)
+        self.assertTrue(calls[0].get("stream"))
+        self.assertNotIn("stream", calls[1])
+        self.assertFalse(llm.stream)
+        self.assertEqual(msg["content"], "ok")
 
     def test_idle_timeout_raises_llm_error(self):
         class SlowStream(FakeStream):

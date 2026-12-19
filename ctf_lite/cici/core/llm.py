@@ -593,6 +593,10 @@ class OpenAILLM:
                 data = json.loads(r.read().decode("utf-8"))
         except urllib.error.HTTPError as e:
             body = e.read().decode("utf-8", "replace")[:800]
+            if self.stream and e.code == 400:
+                # 端点不认 stream / stream_options：降级非流式重试一次（后续调用也不再流式）
+                self.stream = False
+                return self._chat_once(messages, tools)
             raise LLMError(f"HTTP {e.code}: {body}") from e
         except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError) as e:
             raise LLMError(f"{type(e).__name__}: {e}") from e
