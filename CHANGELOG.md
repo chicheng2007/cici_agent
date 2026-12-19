@@ -1,11 +1,12 @@
 # 版本索引（全版本一览）
 
-两条版本线：**Cici-core**（Python 内核，`core/`）与 **CTF 版 Cici**（`ctf/`）。
+三条版本线：**Cici-core**（Python 内核，`core/`）、**CTF 版 Cici**（`ctf/`）与 **AgentUI**（`cici_agentui/`）。
 每个版本的完整更新说明见对应变更日志：
 
 - core：[`core/Cici-core-v1.7.1/CHANGELOG.md`](core/Cici-core-v1.7.1/CHANGELOG.md)（收录 0.1.0 → 1.7.1 全部条目）
   各历史版本目录下也有独立 CHANGELOG（`core/history/Cici-core-vX.Y.Z/`）
 - ctf：[`docs/ctf/CHANGELOG.md`](docs/ctf/CHANGELOG.md)；版本约定见 [`docs/ctf/VERSIONING.md`](docs/ctf/VERSIONING.md)
+- agentui：[`cici_agentui/README.md`](cici_agentui/README.md)；版本号在 `cici_agentui/pyproject.toml` 与 `agentui/__init__.py`
 
 本文件只列每个版本的一句话摘要，细节以变更日志为准。
 
@@ -49,10 +50,15 @@
 | `0.2.0` | 2026-12-08 | 内核评审（Cici内核评审意见与可行方案.md）落地。骨架未动，只修正确性、返回顺序、 |
 | `0.1.0` | 2026-12-08 | - 内核 cici/core/kernel.py：单线程多轮循环，run(Task) / resume(path) / request_stop() 三个入口。 |
 
-## CTF 版 Cici（agent 线，当前 v0.10.0）
+## CTF 版 Cici（agent 线，当前 v0.15.0）
 
 | 版本 | 日期 | 更新说明 |
 |---|---|---|
+| `0.15.0` | 2026-12-19 | challenge.yaml 新增 `flag` 字段（只用于 CICI_FLAG 注入）；修 misc11 只存 sha256 拿不到 flag。 |
+| `0.14.0` | 2026-12-19 | `http` 工具（cookie 跨调用持久）+ web1 题（未签名 cookie + X-Forwarded-For 伪造）；修 misc11 YAML 引号 + 全题 load 回归。 |
+| `0.13.0` | 2026-12-18 | 工具按题型启用（基础 4 个 + challenge.yaml `tools:`）；`session_*`→`session(action)`、`list_skills`/`use_skill`→`skill(name)`。 |
+| `0.12.0` | 2026-12-18 | `elf_evidence` ELF 静态证据采集（vendored pwnkit evidence 层）；修 is_binary UTF-8 边界误判、evidence target 路径泄漏。 |
+| `0.11.0` | 2026-12-17 | `py` 常驻解释器工具（跨调用保状态）；修哨兵 bytes 比对 / 读线程早退 / 驱动丢行三个 bug。 |
 | `0.10.0` | 2026-12-17 | MCP 接线回归 + Windows 全绿 + 仓库结构重组。 |
 | `0.9.1` | 2026-12-09 | 为桌面端交付做的打包适配。测试仍 262。 |
 | `0.9.0` | 2026-12-09 | 技能系统 + 工具层重构为注册表。测试 229 → 236。 |
@@ -105,16 +111,23 @@
 | `0.2.0` | 2026-12-08 | 内核评审（Cici内核评审意见与可行方案.md）落地。骨架未动，只修正确性、返回顺序、 |
 | `0.1.0` | 2026-12-08 | - 内核 cici/core/kernel.py：单线程多轮循环，run(Task) / resume(path) / request_stop() 三个入口。 |
 
+## AgentUI（TUI 线，当前 v0.2.0）
+
+| 版本 | 日期 | 更新说明 |
+|---|---|---|
+| `0.2.0` | 2026-12-19 | 通用终端聊天前端 `cici_agentui/`（Textual，淡蓝×淡紫）：protocol / Backend 接口 / 适配器（demo、通用 JSONL、cici bridge）/ app / widgets；23 测试。含审核修复：ask 解锁、cici 字段翻译、↑↓ 历史、ERROR 清理、挂载竞态。 |
+
 ---
 
 ## 仓库结构（2026-12-17 重组）
 
-全部项目文件迁入 `ccagent/` 子目录；仓库根只留 `.git` / `.gitignore` 与入口 README。
+仓库根即 `ccagent/`（`.git` 迁入）；项目按目录分。
 
 | 目录 | 内容 |
 |---|---|
 | `core/` | 内核源码 + 20 个历史版本 + 补丁 + 审核文档 |
-| `ctf/` | CTF 版 Cici（当前 v0.10.0） |
+| `ctf/` | CTF 版 Cici（当前 v0.15.0） |
 | `forensics-kit/` | 取证版工程包（MCP 工具层 + 提示词 + 校验器） |
-| `tests/` | ctf 测试（627 通过 / 8 skipped）+ fuzz + 出题脚本 |
+| `cici_agentui/` | 通用终端聊天前端（Textual，当前 v0.2.0） |
+| `tests/` | ctf 测试（294 unittest + 373 pytest）+ fuzz + 出题脚本 |
 | `docs/` | 工程文档（KERNEL / TOOLS / CLI / CHANGELOG / GAPS / 观察 / 报告） |

@@ -7,9 +7,10 @@
 | 目录 | 是什么 | 版本 |
 |---|---|---|
 | **`core/`** | **Cici-core：Python 内核**（engine / providers / storage / tools / runtime，277 用例；`history/` 20 个历史版本、`patches/` 20 个补丁、`docs/` 设计说明与 19 份审核） | **v1.7.1** |
-| `ctf/` | **CTF 版 Cici**：完整解题 agent —— `cici/`（内核 + 工具 + 驱动 + CLI）+ 11 道题目 + 技能 + MCP 接线 | **v0.10.0** |
+| `ctf/` | **CTF 版 Cici**：完整解题 agent —— `cici/`（内核 + 工具 + 驱动 + CLI）+ 12 道题（11 misc + web1）+ 技能 + MCP 接线 | **v0.15.0** |
 | `forensics-kit/` | **取证版 Cici 用的工程包**（美亚杯 / 数证杯电子取证赛道）：MCP 工具层（6 profile / 31 工具）+ 四角色提示词 + 答案格式校验器 | — |
-| `tests/` | **ctf 的测试工具**：262 unittest + 373 pytest + fuzz + 出题/验收脚本 + bench 基线 | — |
+| `cici_agentui/` | **通用终端聊天前端**（Textual，淡蓝×淡紫）：protocol / Backend 接口 / 适配器（demo、通用 JSONL、cici bridge）/ app / widgets | v0.2.0 |
+| `tests/` | **ctf 的测试工具**：294 unittest + 373 pytest + fuzz + 出题/验收脚本 + bench 基线 | — |
 | `docs/` | **工程文档**：CTF 版 Cici 的 KERNEL / TOOLS / CLI / CHANGELOG / 观察 / 报告 / 审核 | — |
 
 ```
@@ -17,9 +18,10 @@
 ├── core/            内核开发（源码 / 历史版本 / 补丁 / 文档）
 ├── ctf/             CTF 版 Cici（完整 agent，可直接跑）
 ├── forensics-kit/   取证版 Cici 的工具层 + 提示词层
+├── cici_agentui/    通用终端聊天前端（Textual）
 ├── tests/           ctf 的测试工具
 ├── docs/            工程文档
-└── CHANGELOG.md     两条版本线的全版本索引
+└── CHANGELOG.md     三条版本线的全版本索引
 ```
 
 ---
@@ -58,12 +60,26 @@ python3 scripts/validate_submit.py data/submit.jsonl
 工具层（`tools/forensics_mcp.py`，MCP server，6 profile / 31 工具）+ 提示词层（`prompts/` 四个角色）
 + 校验层（`scripts/validate_submit.py`）。接入方式见 [`forensics-kit/README.md`](forensics-kit/README.md)。
 
+## cici_agentui/ —— 通用终端聊天前端
+
+```bash
+cd cici_agentui
+pip install -r requirements.txt
+python3 -m agentui --demo                       # 内置演示适配器
+# 接 cici bridge（--cwd 指向 ctf/ 以便 import cici）
+python3 -m agentui --adapter cici --cwd ../ctf \
+  --backend "python -m cici bridge --workdir ./work --model deepseek-flash"
+```
+
+Textual TUI（淡蓝 × 淡紫）。核心只认 protocol 规范化事件，后端经适配器接入
+（`demo` / 通用 `jsonl` / `cici bridge`）。详细：[`cici_agentui/README.md`](cici_agentui/README.md)。
+
 ## tests/ —— ctf 的测试工具
 
 ```bash
 pip install pytest
 cd ctf
-python3 -m unittest discover -s ../tests/ctf/unit    # 262 用例
+python3 -m unittest discover -s ../tests/ctf/unit    # 294 用例
 python3 -m pytest ../tests/ctf/legacy -q            # 373 用例
 ```
 
