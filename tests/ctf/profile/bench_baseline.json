@@ -1,16 +1,28 @@
 {
+  "crypto1": {
+    "deepseek-flash": {
+      "A": {
+        "cost": 0.0087,
+        "n": 1,
+        "ok_rate": 1.0,
+        "steps": 3.0
+      }
+    }
+  },
+  "crypto2": {
+    "deepseek-flash": {
+      "A": {
+        "cost": 0.0101,
+        "n": 1,
+        "ok_rate": 1.0,
+        "steps": 3.0
+      }
+    }
+  },
   "misc1": {
     "deepseek-flash": {
       "A": {
-        "cost": 0.0049,
-        "n": 3,
-        "ok_rate": 0.33,
-        "steps": 2.67
-      }
-    },
-    "glm-5.4": {
-      "A": {
-        "cost": 0.027,
+        "cost": 0.0093,
         "n": 2,
         "ok_rate": 1.0,
         "steps": 5.0
@@ -59,6 +71,16 @@
       }
     }
   },
+  "misc11": {
+    "deepseek-flash": {
+      "B": {
+        "cost": 0.0837,
+        "n": 2,
+        "ok_rate": 0.5,
+        "steps": 14.0
+      }
+    }
+  },
   "misc2": {
     "deepseek-flash": {
       "A": {
@@ -66,14 +88,6 @@
         "n": 2,
         "ok_rate": 1.0,
         "steps": 4.0
-      }
-    },
-    "glm-5.4": {
-      "A": {
-        "cost": 0.0438,
-        "n": 2,
-        "ok_rate": 1.0,
-        "steps": 5.5
       }
     }
   },
@@ -84,14 +98,6 @@
         "n": 1,
         "ok_rate": 1.0,
         "steps": 14.0
-      }
-    },
-    "glm-5.4": {
-      "A": {
-        "cost": 0.2143,
-        "n": 1,
-        "ok_rate": 0.0,
-        "steps": 25.0
       }
     },
     "qwen4-max": {
@@ -240,6 +246,16 @@
         "n": 2,
         "ok_rate": 1.0,
         "steps": 5.5
+      }
+    }
+  },
+  "web1": {
+    "deepseek-flash": {
+      "B": {
+        "cost": 0.0113,
+        "n": 1,
+        "ok_rate": 1.0,
+        "steps": 3.0
       }
     }
   }

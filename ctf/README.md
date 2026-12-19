@@ -37,7 +37,7 @@ python3 -m cici chat --workdir /tmp/work
 - 验证：`python3 -m cici probe deepseek`（真发一个小请求）；不花钱先看计划用 `--dry`。
 - 常见报错：
   - `模型 X 走 Y，但缺 key（.env 里加 …_API_KEY）` → 对应变量没填 / 不在 `ctf/.env`
-  - `HTTP 401` → key 不对；**注意别把 `.env.example` 的 `CICI_API_KEY=TOKEN` 原样留在 .env**（它是全局覆盖，会盖掉你填的真 key）
+  - `HTTP 401` → key 不对；**手动填了 `CICI_API_KEY` 时它会顶掉 `DEEPSEEK_API_KEY`**（`.env.example` 里已默认注释掉）
 
 ---
 

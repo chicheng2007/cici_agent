@@ -2,6 +2,25 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本约定见 `VERSIONING.md`。
 
+## [0.17.2] - 2026-12-19
+
+**bench 基线 v2：删掉已弃用的 `glm-5.4`、补上 misc11 / web1 / crypto1 / crypto2 的基线、更新 misc1-A。**
+只改数据（`tests/ctf/profile/bench_baseline.json`），unittest 302 / pytest 373 不变。
+
+### 变更
+
+- 删除 `glm-5.4` 三处（0.6.3 起不用；没有百炼 key 的机器上会让 bench 报「缺 key → 退化」）；
+  **没有百炼 key 时 `cici bench` 请加 `--model deepseek-flash`**（qwen4-max 的旧行保留）
+- 新题基线（数据来自 v0.15.1 回归 + v0.16 实跑，分母如实标 n）：
+  - `misc11` B：steps 14.0 / cost 0.0837 / ok_rate 0.5 / n=2（r1 suspicious=true 按口径失败）
+  - `web1` B：3.0 / 0.0113 / 1.0 / n=1
+  - `crypto1` A：3.0 / 0.0087 / 1.0 / n=1
+  - `crypto2` A：3.0 / 0.0101 / 1.0 / n=1
+- `misc1` A 更新为最近两次（5 步 / 0.0116、0.0070）：steps 5.0 / cost 0.0093 / ok_rate 1.0 / n=2
+  （原 2.67 步均值会把正常的 5 步解判成「退化」）
+- 手工合并（不用 `--save`，避免 `collect_from_runs()` 用空 `runs/` 重算把旧数据丢光）；
+  `qwen4-max` 旧行保留
+
 ## [0.17.1] - 2026-12-19
 
 **文档修复：补「API key 设置」说明 + 修 `.env.example` 的 `CICI_API_KEY=TOKEN` 有效行坑。**
