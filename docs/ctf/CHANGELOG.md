@@ -2,6 +2,32 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本约定见 `VERSIONING.md`。
 
+## [0.29.0] - 2026-12-19
+
+**压 reasoning 实验基建：`--steps 0` 真正不限 + `--reasoning-effort` 正式参数 + summary 思考长度指标 + 题目级 `thinking_hint`。**
+unittest 396 → 409（+13），pytest 373 不变，cici_agentui 55 不变；ctf_lite 同步（36 条不变）。
+
+### 新增
+
+- `--steps 0` / 负数 = 不限（`ctf` + `ctf_lite`）：`cmd_run` 归一为 `None`；`challenge.yaml` 的
+  `budget.steps <= 0` 也归一为 `None`；`--dry --steps 0` 打印 `budget=steps 不限`；help 文案更新
+- `reasoning_effort` 一等参数：`OpenAILLM(..., reasoning_effort=None)` 取值优先级 **参数 > 环境变量
+  `CICI_REASONING_EFFORT` > `high`**（`resolve_reasoning_effort`）；`RunSpec.reasoning_effort`；
+  `cici run / batch / chat / bridge` 新增 `--reasoning-effort {low,high,max}`（不传 = 默认 high）；
+  `summary.json` 记录生效值 `reasoning_effort`
+- summary 新增思考长度指标：`emit` 累加 `reasoning` 事件的 `chars` 与段数 →
+  `reasoning_chars_total`、`reasoning_chars_avg`（无思考时 0）；`ctf_lite` 同步
+- 题目级 `thinking_hint`：`challenge.yaml` 给了才作为 `<rules>` 最后一条追加到 `system_prompt()`
+  （不改默认提示）；`Challenge` / `RunSpec` / runner / bench 透传；`ctf_lite` 同步
+- 测试（`+13`）：`--steps 0`/负数/正数/`--dry`/config 0 与负数/`Kernel(Budget(steps=None))` 3 步、
+  `reasoning_effort` 参数>env>high 与 `thinking=False` 均不发、summary 思考字符总数/均值/生效值、
+  CLI 透传 `--reasoning-effort` 与 `thinking_hint`、`thinking_hint` 配置解析与 `<rules>` 最后一条
+
+### 保持不变
+
+- `replay_reasoning` 默认仍关（`CICI_REPLAY_REASONING=1` 可回滚实验）；thinking 开关保留；
+  判据 / hide 隔离 / bench 语义未改
+
 ## [0.28.2] - 2026-12-19
 
 **按《v0.27 对齐后实测》回退：`replay_reasoning` 默认关（开关保留）；修越界特征误报（自己的 workspace 路径不算）。**

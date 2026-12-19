@@ -51,6 +51,8 @@ def cmd_run(args) -> int:
         hints = {k: v for k, v in hints.items() if k.upper() in names}
 
     steps = args.steps if args.steps is not None else ch.budget.steps
+    if steps is not None and steps <= 0:
+        steps = None                      # 0 / 负数 = 不限
     cost = args.cost if args.cost is not None else ch.budget.cost
     seconds = args.seconds if args.seconds is not None else ch.budget.seconds
 
@@ -93,6 +95,8 @@ def cmd_run(args) -> int:
                     stagnation_window=ch.stagnation_window,
                     pty=ch.pty, secret_files=ch.secret_files, tools=ch.tools,
                     steps=steps, cost=cost, seconds=seconds,
+                    reasoning_effort=args.reasoning_effort,
+                    thinking_hint=ch.thinking_hint,
                     mcp_servers=_load_mcp(args.mcp_config),
                 ), on_event=None if args.quiet else _print_event)
             except runner.RunnerError as e:
@@ -141,6 +145,8 @@ def cmd_batch(args) -> int:
                         stagnation_window=ch.stagnation_window,
                         pty=ch.pty, secret_files=ch.secret_files, tools=ch.tools,
                         steps=ch.budget.steps, cost=ch.budget.cost, seconds=ch.budget.seconds,
+                        reasoning_effort=args.reasoning_effort,
+                        thinking_hint=ch.thinking_hint,
                     ), on_event=None if args.quiet else _print_event)
                 except runner.RunnerError as e:
                     print(f"  ! {e}")
@@ -288,9 +294,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("challenge")
     p.add_argument("--model", action="append", help="覆盖 challenge.yaml 的 models")
     p.add_argument("--hint", help="只跑指定 hint（A/B/C，逗号分隔）")
-    p.add_argument("--steps", type=int, default=None, help="覆盖步数上限（默认不限）")
+    p.add_argument("--steps", type=int, default=None,
+                   help="步数上限（默认用 challenge.yaml；0 或负数 = 不限）")
     p.add_argument("--cost", type=float, default=None, help="覆盖成本上限，元（默认不限）")
     p.add_argument("--seconds", type=float, default=None, help="覆盖时间上限，秒（默认不限）")
+    p.add_argument("--reasoning-effort", choices=["low", "high", "max"], default=None,
+                   help="推理强度（默认 high；环境变量 CICI_REASONING_EFFORT 可覆盖）")
     p.add_argument("--tag", help="run 目录名前缀")
     p.add_argument("--dry", action="store_true", help="只打印计划不真跑")
     p.add_argument("--repeats", type=int, default=None,
@@ -315,6 +324,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--steps", type=int, default=None, help="步数上限（默认不限）")
     p.add_argument("--cost", type=float, default=None, help="成本上限，元（默认不限）")
     p.add_argument("--seconds", type=float, default=None, help="时间上限，秒（默认不限）")
+    p.add_argument("--reasoning-effort", choices=["low", "high", "max"], default=None,
+                   help="推理强度（默认 high；环境变量 CICI_REASONING_EFFORT 可覆盖）")
     p.add_argument("--force", action="store_true")
     p.add_argument("--quiet", action="store_true")
     p.add_argument("--allow-project-dir", action="store_true")
@@ -330,12 +341,16 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--steps", type=int, default=None, help="步数上限（默认不限）")
     p.add_argument("--cost", type=float, default=None, help="成本上限，元（默认不限）")
     p.add_argument("--seconds", type=float, default=None, help="时间上限，秒（默认不限）")
+    p.add_argument("--reasoning-effort", choices=["low", "high", "max"], default=None,
+                   help="推理强度（默认 high；环境变量 CICI_REASONING_EFFORT 可覆盖）")
     p.set_defaults(func=cmd_bridge)
 
     p = sub.add_parser("batch", help="扫目录跑所有 challenge")
     p.add_argument("root")
     p.add_argument("--model", action="append")
     p.add_argument("--out", help="汇总 md 路径")
+    p.add_argument("--reasoning-effort", choices=["low", "high", "max"], default=None,
+                   help="推理强度（默认 high；环境变量 CICI_REASONING_EFFORT 可覆盖）")
     p.add_argument("--allow-loose", action="store_true")
     p.add_argument("--quiet", action="store_true")
     p.set_defaults(func=cmd_batch)

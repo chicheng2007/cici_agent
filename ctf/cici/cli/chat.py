@@ -108,7 +108,8 @@ def chat_once(args) -> int:
                             tools=["py", "elf_evidence", "skills"],
                             skills=skill_book if len(skill_book) else None)
     llm = OpenAILLM(base_url=runner.base_url_for(provider, env), api_key=key,
-                    model=model, timeout=300, thinking=runner.thinking_supported(provider))
+                    model=model, timeout=300, thinking=runner.thinking_supported(provider),
+                    reasoning_effort=getattr(args, "reasoning_effort", None))
     rec = Recorder(run_dir / "transcript.jsonl", model=model)
     inbox: queue.Queue[str | None] = queue.Queue()
 

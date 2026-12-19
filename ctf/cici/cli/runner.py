@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from ..core import Budget, Kernel, OpenAILLM, Recorder, Task
+from ..core.llm import resolve_reasoning_effort
 from ..drivers import (annotate_tool_result, compact, make_check, make_escape,
                          system_prompt, write_writeup)
 from ..mcp import McpHub, McpServerConfig, load_config
@@ -229,6 +230,10 @@ class RunSpec:
     #: 想重开：RunSpec(replay_reasoning=True) 或环境变量 CICI_REPLAY_REASONING=1。
     replay_reasoning: bool = False
     thinking: bool = True
+    #: 推理强度（low/high/max）；None = 读 CICI_REASONING_EFFORT，再退回 high
+    reasoning_effort: str | None = None
+    #: 题目级思考长度提示（challenge.yaml 的 thinking_hint；空 = 不改默认提示）
+    thinking_hint: str = ""
 
 
 #: 越界访问的命令特征（模型试图翻答案 / 别的 run / 环境变量）
@@ -316,7 +321,8 @@ def run_once(spec: RunSpec, on_event=None) -> dict:
                             mcp=(McpHub(spec.mcp_servers, cwd=ws)
                                  if ("mcp" in enabled and spec.mcp_servers) else None))
     llm = OpenAILLM(base_url=base_url_for(provider, env), api_key=key, model=spec.model,
-                    timeout=300, thinking=bool(spec.thinking and thinking_supported(provider)))
+                    timeout=300, thinking=bool(spec.thinking and thinking_supported(provider)),
+                    reasoning_effort=spec.reasoning_effort)
     rec = Recorder(run_dir / "transcript.jsonl", model=spec.model)
     compactor = compact.Compactor(
         llm, context_tokens=CONTEXT_TOKENS.get(spec.model, 128_000))
@@ -326,10 +332,21 @@ def run_once(spec: RunSpec, on_event=None) -> dict:
     hints_used: list[dict] = []
     escaped: list[int] = []
     suspicious: list[dict] = []
+    reasoning_chars_total = 0
+    reasoning_segments = 0
 
     def emit(e) -> None:
+        nonlocal reasoning_chars_total, reasoning_segments
         if on_event:
             on_event(e)
+        if getattr(e, "kind", "") == "reasoning":
+            data = getattr(e, "data", None) or {}
+            try:
+                n = int(data.get("chars") or 0)
+            except (TypeError, ValueError):
+                n = 0
+            reasoning_chars_total += n
+            reasoning_segments += 1
         if getattr(e, "kind", "") == "escape":
             escaped.append(e.step)
         if getattr(e, "kind", "") == "tool_start" and (e.data or {}).get("name") == "get_hint":
@@ -349,7 +366,8 @@ def run_once(spec: RunSpec, on_event=None) -> dict:
                              (list(spec.hints_library) or None) if "hint" in enabled else None,
                              has_skills=("skills" in enabled and bool(len(skill_book))),
                              tools=specs, model=spec.model, provider=provider,
-                             wsl=(os.name == "nt")),
+                             wsl=(os.name == "nt"),
+                             thinking_hint=spec.thinking_hint),
         escape_after=(make_escape(esc, after_steps=spec.escape_after) if esc else None),
         after_dispatch=annotate_tool_result,
         before_call=compactor,
@@ -391,6 +409,10 @@ def run_once(spec: RunSpec, on_event=None) -> dict:
     from ..drivers import find_flag
     summary = {
         "run": tag, "provider": provider, "model": spec.model,
+        "reasoning_effort": resolve_reasoning_effort(spec.reasoning_effort),
+        "reasoning_chars_total": reasoning_chars_total,
+        "reasoning_chars_avg": (reasoning_chars_total / reasoning_segments
+                                if reasoning_segments else 0),
         "flag": find_flag(result, spec.expect or None),
         "hints_used": hints_used,
         "hints_count": len(hints_used),

@@ -62,7 +62,7 @@ class TestSanitize(unittest.TestCase):
 
 
 class TestOpenAIPayload(unittest.TestCase):
-    def _call_once(self, thinking, env_effort=None):
+    def _call_once(self, thinking, env_effort=None, reasoning_effort=None):
         captured = {}
 
         class FakeResp:
@@ -92,7 +92,8 @@ class TestOpenAIPayload(unittest.TestCase):
             os.environ["CICI_REASONING_EFFORT"] = env_effort
         try:
             llm = OpenAILLM(base_url="http://example.test/v1", api_key="k",
-                            model="deepseek-flash", thinking=thinking)
+                            model="deepseek-flash", thinking=thinking,
+                            reasoning_effort=reasoning_effort)
             with mock.patch("cici.core.llm.urllib.request.urlopen", fake_urlopen):
                 msg = llm._chat_once([{"role": "user", "content": "hi"}], [])
         finally:
@@ -115,6 +116,19 @@ class TestOpenAIPayload(unittest.TestCase):
 
     def test_thinking_none_omits_fields(self):
         payload, _ = self._call_once(None)
+        self.assertNotIn("thinking", payload)
+        self.assertNotIn("reasoning_effort", payload)
+
+    def test_param_overrides_env(self):
+        payload, _ = self._call_once(True, env_effort="high", reasoning_effort="low")
+        self.assertEqual(payload.get("reasoning_effort"), "low")
+
+    def test_env_overrides_default(self):
+        payload, _ = self._call_once(True, env_effort="low")
+        self.assertEqual(payload.get("reasoning_effort"), "low")
+
+    def test_thinking_false_omits_both_fields(self):
+        payload, _ = self._call_once(False, env_effort="max")
         self.assertNotIn("thinking", payload)
         self.assertNotIn("reasoning_effort", payload)
 

@@ -143,7 +143,8 @@ def bridge(args) -> int:
 
     specs, dispatch = build(ws, run_dir / "artifacts", tools=["py", "elf_evidence"])
     llm = OpenAILLM(base_url=runner.base_url_for(provider, env), api_key=key,
-                    model=model, timeout=300, thinking=runner.thinking_supported(provider))
+                    model=model, timeout=300, thinking=runner.thinking_supported(provider),
+                    reasoning_effort=getattr(args, "reasoning_effort", None))
     rec = Recorder(run_dir / "transcript.jsonl", model=model)
     inbox: queue.Queue[str | None] = queue.Queue()
     budget = Budget(steps=args.steps, cost=args.cost, seconds=args.seconds,

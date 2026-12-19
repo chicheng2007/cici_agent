@@ -42,6 +42,8 @@ class Challenge:
     stagnation_threshold: int = 0
     #: 原地打转观测窗口（同命令同结果重复计数；<=1 等于关闭）
     stagnation_window: int = 0
+    #: 题目级思考长度提示（yaml 给了才追加为 <rules> 最后一条；空 = 不改默认提示）
+    thinking_hint: str = ""
     #: 是否需要 PTY 会话工具（pwn 交互题）
     pty: bool = False
     #: 按题型启用的可选工具（challenge.yaml 的 tools:）：py / elf_evidence / pty / mcp
@@ -106,8 +108,11 @@ def load(path: str | Path) -> Challenge:
     b = raw.get("budget") or {}
     if not isinstance(b, dict):
         raise ConfigError("budget 应为映射")
+    steps_cfg = int(b["steps"]) if b.get("steps") else None
+    if steps_cfg is not None and steps_cfg <= 0:
+        steps_cfg = None
     budget = BudgetCfg(
-        steps=int(b["steps"]) if b.get("steps") else None,
+        steps=steps_cfg,
         cost=float(b["cost"]) if b.get("cost") else None,
         seconds=float(b["seconds"]) if b.get("seconds") else None,
         tokens=int(b["tokens"]) if b.get("tokens") else None,
@@ -140,6 +145,7 @@ def load(path: str | Path) -> Challenge:
         models=models,
         stagnation_threshold=int(raw.get("stagnation_threshold", 0) or 0),
         stagnation_window=int(raw.get("stagnation_window", 0) or 0),
+        thinking_hint=str(raw.get("thinking_hint") or "").strip(),
         pty=pty_flag,
         tools=tools,
         secret_files=[str(x) for x in (raw.get("secret_files") or [])],

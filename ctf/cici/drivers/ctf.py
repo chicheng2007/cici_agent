@@ -102,7 +102,8 @@ def system_prompt(workspace: Path, hint: str | None = None,
                   tools: list[dict] | None = None,
                   model: str | None = None,
                   provider: str | None = None,
-                  wsl: bool = False) -> str:
+                  wsl: bool = False,
+                  thinking_hint: str | None = None) -> str:
     """系统提示：分段结构（<tools>/<rules>/<model>/<cwd>），规则只来自工具自带的 guideline。
 
     ctf 特有：hint / hint_scopes / has_skills / mcp_tools 只有在对应能力开启时才追加。
@@ -131,6 +132,9 @@ def system_prompt(workspace: Path, hint: str | None = None,
     for g in guidelines:
         if g not in rules:
             rules.append(g)
+    th = str(thinking_hint or "").strip()
+    if th and th not in rules:
+        rules.append(th)          # 题目级开关：只在 yaml 给了才追加为 <rules> 最后一条
 
     model_name = str(model).strip() if model else "unknown"
     provider_name = str(provider).strip() if provider else "unknown"

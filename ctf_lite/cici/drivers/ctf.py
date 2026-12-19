@@ -93,7 +93,7 @@ def _tool_lines(specs: list[dict] | None,
 
 def system_prompt(workspace: Path, *, tools: list[dict] | None = None,
                   model: str | None = None, provider: str | None = None,
-                  wsl: bool = False) -> str:
+                  wsl: bool = False, thinking_hint: str | None = None) -> str:
     specs = tools or []
     names: list[str] = []
     for spec in specs:
@@ -118,6 +118,9 @@ def system_prompt(workspace: Path, *, tools: list[dict] | None = None,
     for g in guidelines:
         if g not in rules:
             rules.append(g)
+    th = str(thinking_hint or "").strip()
+    if th and th not in rules:
+        rules.append(th)          # 题目级开关：只在 yaml 给了才追加为 <rules> 最后一条
 
     model_name = str(model).strip() if model else "unknown"
     provider_name = str(provider).strip() if provider else "unknown"

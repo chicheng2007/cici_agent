@@ -116,6 +116,7 @@
 | `0.28.0` | 交互式会话命中 success 只标记并广播 `solved` 不结束；bridge 仅 `--check` 时设判据；TUI 子进程退出带 code 并显示会话结束 |
 | `0.28.1` | 修 TUI process-exit 提示（`/new` → `/restart`、不再禁用输入框）；`events.KINDS` 补 `solved` |
 | `0.28.2` | 按 v0.27 实测回退：`replay_reasoning` 默认关（`CICI_REPLAY_REASONING=1` 可开）；越界特征 `sensitive_hits` 抹掉自己的 workspace 路径（修 /runs/ 误报） |
+| `0.29.0` | `--steps 0`/负数 = 不限；`reasoning_effort` 正式参数（参数 > env > high，CLI `--reasoning-effort`）；summary 加 `reasoning_chars_total/avg`；题目级 `thinking_hint` |
 
 **未来工作不预分配版本号。** 下一版叫什么、是 MINOR 还是 PATCH，等做完、看它到底动了什么再定。
 预先写 `0.x.0` 会让文档出现一堆实际不存在的版本，对着它核对只会误导。

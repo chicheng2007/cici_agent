@@ -29,6 +29,11 @@ class LLMError(Exception):
     """模型调用失败（网络、429、5xx、超长）。内核据此决定重试。"""
 
 
+def resolve_reasoning_effort(value: str | None = None) -> str:
+    """推理强度生效值：显式参数 > 环境变量 CICI_REASONING_EFFORT > 默认 high。"""
+    return str(value or os.environ.get("CICI_REASONING_EFFORT") or "high").strip()
+
+
 # ---------------------------------------------------------------- 宽松解析
 _FENCE = re.compile(r"^\s*```(?:json|JSON)?\s*(.*?)\s*```\s*$", re.S)
 _TEXT_CALL = re.compile(r"<tool_call>\s*(\{.*?\})\s*</tool_call>", re.S)
@@ -369,6 +374,7 @@ class OpenAILLM:
         timeout: int = 180,
         thinking: bool | None = None,
         stream: bool | None = None,
+        reasoning_effort: str | None = None,
     ) -> None:
         self.base_url = (base_url or os.environ.get("CICI_BASE_URL", "https://api.deepseek.com")).rstrip("/")
         self.api_key = api_key or os.environ.get("CICI_API_KEY", "")
@@ -378,6 +384,8 @@ class OpenAILLM:
         self.timeout = timeout
         #: None = 不发 thinking 字段（默认，行为不变）；True = 显式开 thinking/effort。
         self.thinking = thinking
+        #: None = 读 CICI_REASONING_EFFORT，再退回 high；显式参数优先。
+        self.reasoning_effort = reasoning_effort
         #: 默认流式（CICI_STREAM=0 可关回非流式）；显式参数优先。
         if stream is None:
             raw_stream = os.environ.get("CICI_STREAM")
@@ -565,8 +573,8 @@ class OpenAILLM:
             payload["temperature"] = self.temperature
         if self.thinking:
             payload["thinking"] = {"type": "enabled"}
-            # 对齐 Pi：deepseek 默认发 reasoning_effort=high（thinkingLevelMap.high = "high"）
-            eff = (os.environ.get("CICI_REASONING_EFFORT") or "high").strip()
+            # 对齐 Pi：参数 > CICI_REASONING_EFFORT > high（thinkingLevelMap.high = "high"）
+            eff = resolve_reasoning_effort(self.reasoning_effort)
             if eff:
                 payload["reasoning_effort"] = eff
         if tools:
