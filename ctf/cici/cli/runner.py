@@ -182,6 +182,8 @@ class RunSpec:
     escape_after: int = 14
     pty: bool = False
     secret_files: list[str] = field(default_factory=list)
+    #: 按题型启用的可选工具（challenge.yaml 的 tools:）
+    tools: list[str] = field(default_factory=list)
     force: bool = False
     quiet: bool = False
     #: MCP server 配置列表（为空则不接 MCP）

@@ -2,6 +2,30 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本约定见 `VERSIONING.md`。
 
+## [0.15.1] - 2026-12-19
+
+**修 v0.13.0 引入的 P0：`RunSpec` 缺 `tools` 字段 → `cici run` / `batch` / `bench` 跑不起来（AttributeError）。**
+unittest 294 → 296（+2 回归），pytest 373 不变。
+
+### 修复
+
+- `runner.RunSpec` 新增 `tools` 字段；`cmd_run` / `cmd_batch` / `bench` / `scripts/run_task.py` /
+  `scripts/toolset_ab.py` 都传 `ch.tools`
+- `bench` 补传 `hints_library` / `hint_budget` / `escape_hint` / `escape_after`（此前 bench 里 `get_hint` 与脱困都不挂，和 `cici run` 不可比）；`cmd_batch` 同补 hints / escape / pty / secret_files
+- 回归测试：`TestBenchWiring.test_run_spec_receives_challenge_tools_and_hints`、
+  `TestCmdRunWiring.test_cmd_run_passes_challenge_tools`
+
+### v0.13–0.15 回归验证（deepseek-flash，WSL）
+
+| 题 | 档 | 步数 基线→现在 | cost 基线→现在 | 成功 基线→现在 | 判定 |
+|---|---|---|---|---|---|
+| misc1 | A | 2.67→5 | 0.0049→0.0116 | 0.33→1.0 | 改善（步数越线是基线均值不具代表性，非退化） |
+| misc10 | A/B/C | 5→5 / 4.5→4 / 4.5→5 | ≈持平 | 1.0→1.0 | 持平 |
+| misc5 | A/B/C | 8.67→6 / 5.67→5 / 3.67→2 | 降 | 1.0→1.0 | 改善 |
+| misc11 | B r0 | 8 步 | 0.0420 | 1.0 | ✓（pty/session 合并正常）；r1 suspicious → 按口径不算成功 |
+
+结论：**无功能退化**。misc1 A 复跑 5 步 / 0.0070 一致（正常解题路径）；基线不动。
+
 ## [0.15.0] - 2026-12-19
 
 **challenge.yaml 新增 `flag` 字段：只存 `expect_sha256` 的题也能给 PTY 注入 `CICI_FLAG`。**

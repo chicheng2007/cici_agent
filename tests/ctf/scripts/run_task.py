@@ -14,7 +14,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[3] / "ctf"
 sys.path.insert(0, str(ROOT))
 
-from cici.cli import runner
+from cici.cli import config, runner
 
 
 def _print_event(e) -> None:
@@ -43,12 +43,15 @@ def main() -> int:
     args = ap.parse_args()
 
     print(f"== {args.challenge} / {args.model}")
+    ch_dir = ROOT / args.challenge
+    tools = config.load(ch_dir).tools if (ch_dir / "challenge.yaml").exists() else []
     s = runner.run_once(runner.RunSpec(
-        challenge_dir=ROOT / args.challenge,
+        challenge_dir=ch_dir,
         expect=args.expect or "",
         model=args.model,
         hint=args.hint,
         tag=args.tag,
+        tools=tools,
         steps=args.steps,
         cost=args.cost,
         seconds=args.seconds,

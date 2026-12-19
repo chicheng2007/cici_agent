@@ -80,7 +80,7 @@ def main() -> int:
                     seconds=ch.budget.seconds,
                     hints_library=ch.hint_library, hint_budget=ch.hint_budget,
                     escape_hint="",              # 关掉脱困，只比工具集
-                    pty=ch.pty, secret_files=ch.secret_files,
+                    pty=ch.pty, secret_files=ch.secret_files, tools=ch.tools,
                     force=True,
                 ))
             except runner.RunnerError as e:

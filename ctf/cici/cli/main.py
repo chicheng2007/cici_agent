@@ -79,7 +79,7 @@ def cmd_run(args) -> int:
                     hints_library=ch.hint_library, hint_budget=ch.hint_budget,
                     escape_hint="" if args.no_escape else ch.escape_hint,
                     escape_after=ch.escape_after,
-                    pty=ch.pty, secret_files=ch.secret_files,
+                    pty=ch.pty, secret_files=ch.secret_files, tools=ch.tools,
                     steps=ch.budget.steps, cost=ch.budget.cost, seconds=ch.budget.seconds,
                     mcp_servers=_load_mcp(args.mcp_config),
                 ), on_event=None if args.quiet else _print_event)
@@ -125,6 +125,9 @@ def cmd_batch(args) -> int:
                         challenge_dir=ch.path, expect=ch.expect, expect_sha256=ch.expect_sha256, flag=ch.flag,
                     model=m, hint=v,
                         hint_name=k, tag=tag,
+                        hints_library=ch.hint_library, hint_budget=ch.hint_budget,
+                        escape_hint=ch.escape_hint, escape_after=ch.escape_after,
+                        pty=ch.pty, secret_files=ch.secret_files, tools=ch.tools,
                         steps=ch.budget.steps, cost=ch.budget.cost, seconds=ch.budget.seconds,
                     ), on_event=None if args.quiet else _print_event)
                 except runner.RunnerError as e:

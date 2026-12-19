@@ -172,6 +172,9 @@ def bench(
                             pty=ch.pty, secret_files=ch.secret_files, expect_sha256=ch.expect_sha256, flag=ch.flag,
                             challenge_dir=ch.path, expect=ch.expect, model=model,
                             hint=hint_text, hint_name=hint_name, tag=tag,
+                            hints_library=ch.hint_library, hint_budget=ch.hint_budget,
+                            escape_hint=ch.escape_hint, escape_after=ch.escape_after,
+                            tools=ch.tools,
                             steps=ch.budget.steps, cost=ch.budget.cost,
                             seconds=ch.budget.seconds,
                         ), on_event=None)

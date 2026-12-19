@@ -76,5 +76,43 @@ class TestRegress(unittest.TestCase):
         self.assertIn("8.7→12", out)
 
 
+class TestBenchWiring(unittest.TestCase):
+    def test_run_spec_receives_challenge_tools_and_hints(self):
+        """回归：v0.13 加了 spec.tools 但 RunSpec 没这个字段，bench 直接 AttributeError。"""
+        from cici.cli import runner
+        with tempfile.TemporaryDirectory() as d:
+            ch_dir = Path(d) / "t1"
+            ch_dir.mkdir()
+            (ch_dir / "challenge.yaml").write_text(
+                "name: t1\nexpect: flag{x}\ntools: [py, hint]\n"
+                "hint_library:\n  a: hi\nhint_budget: 3\n"
+                "escape_hint: 脱困\nbudget:\n  steps: 3\n  cost: 0.1\n  seconds: 30\n",
+                encoding="utf-8")
+            seen = []
+            orig = runner.run_once
+
+            def fake(spec, on_event=None):
+                seen.append(spec)
+                return {"flag": "flag{x}", "reason": "success", "steps": 1, "cost": 0.01}
+
+            runner.run_once = fake
+            try:
+                rows = bench.bench(
+                    Path(d),
+                    {"t1": {"m": {"A": {"steps": 1, "cost": 0.01, "ok_rate": 1.0}}}},
+                    models=["m"], repeats=1)
+            finally:
+                runner.run_once = orig
+        self.assertEqual(len(seen), 1)
+        spec = seen[0]
+        self.assertEqual(spec.tools, ["py", "hint"])
+        self.assertEqual(spec.hints_library, {"a": "hi"})
+        self.assertEqual(spec.hint_budget, 3)
+        self.assertEqual(spec.escape_hint, "脱困")
+        self.assertEqual(spec.steps, 3)
+        self.assertEqual(rows[0].now_ok, 1.0)
+        self.assertFalse(rows[0].regressed)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
