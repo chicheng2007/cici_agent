@@ -71,6 +71,19 @@ class TestConfig(unittest.TestCase):
         self.assertIsNone(c.budget.seconds)
         self.assertIsNone(c.budget.tokens)
 
+    def test_stagnation_config(self):
+        (self.dir / "challenge.yaml").write_text(
+            "name: t5\nexpect: flag{x}\nstagnation_threshold: 3\nstagnation_window: 5\n",
+            encoding="utf-8")
+        c = config.load(self.dir)
+        self.assertEqual(c.stagnation_threshold, 3)
+        self.assertEqual(c.stagnation_window, 5)
+        (self.dir / "challenge.yaml").write_text(
+            "name: t6\nexpect: flag{x}\n", encoding="utf-8")
+        c = config.load(self.dir)
+        self.assertEqual(c.stagnation_threshold, 0)
+        self.assertEqual(c.stagnation_window, 0)
+
 
 class TestRepeatsPerHint(unittest.TestCase):
     def test_int_repeats(self):
@@ -438,6 +451,44 @@ class TestCmdRunWiring(unittest.TestCase):
         self.assertEqual(seen[0].steps, 3)
         self.assertIsNone(seen[0].cost)
         self.assertIsNone(seen[0].seconds)
+
+    def test_cmd_run_stagnation_config_and_override(self):
+        """--stagnation 不传 = 用 challenge.yaml；传 0 = 显式关闭。"""
+        import contextlib
+        import io
+        from cici.cli import main as cli_main
+
+        seen = []
+        orig = runner.run_once
+
+        def fake(spec, on_event=None):
+            seen.append(spec)
+            return {"run": "r", "model": spec.model, "hint_name": spec.hint_name,
+                    "reason": "success", "steps": 1, "elapsed_s": 0.0, "cost": 0.0,
+                    "cache_hit_rate": 0.0, "ok": True}
+
+        runner.run_once = fake
+        try:
+            with tempfile.TemporaryDirectory() as d:
+                p = Path(d) / "t1"
+                p.mkdir()
+                (p / "challenge.yaml").write_text(
+                    "name: t1\nexpect: flag{x}\nstagnation_threshold: 4\n"
+                    "stagnation_window: 6\nhints:\n  A: null\nmodels: [deepseek-flash]\n",
+                    encoding="utf-8")
+                with contextlib.redirect_stdout(io.StringIO()):
+                    rc = cli_main(["run", str(p), "--model", "deepseek-flash", "--hint", "A",
+                                   "--tag", "_unittest_run_stag1"])
+                    rc2 = cli_main(["run", str(p), "--model", "deepseek-flash", "--hint", "A",
+                                    "--stagnation", "0", "--tag", "_unittest_run_stag2"])
+        finally:
+            runner.run_once = orig
+        self.assertEqual((rc, rc2), (0, 0))
+        self.assertEqual(len(seen), 2)
+        self.assertEqual(seen[0].stagnation_threshold, 4)
+        self.assertEqual(seen[0].stagnation_window, 6)
+        self.assertEqual(seen[1].stagnation_threshold, 0)
+        self.assertEqual(seen[1].stagnation_window, 6)
 
 
 if __name__ == "__main__":

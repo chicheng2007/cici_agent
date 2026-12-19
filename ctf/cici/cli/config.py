@@ -44,6 +44,10 @@ class Challenge:
     #: 脱困：步数超阈值 / 无进展时注入的一段提示（空 = 不启用）
     escape_hint: str = ""
     escape_after: int = 14
+    #: 停滞判定：连续多少步命令特征相似（0 = 关闭；运行时 --stagnation 可覆盖）
+    stagnation_threshold: int = 0
+    #: 原地打转观测窗口（同命令同结果重复计数；<=1 等于关闭）
+    stagnation_window: int = 0
     #: 是否需要 PTY 会话工具（pwn 交互题）
     pty: bool = False
     #: 按题型启用的可选工具（challenge.yaml 的 tools:）：py / elf_evidence / pty / skills / hint / mcp
@@ -149,6 +153,8 @@ def load(path: str | Path) -> Challenge:
         hint_budget=int(raw.get("hint_budget", 2) or 2),
         escape_hint=str(raw.get("escape_hint") or ""),
         escape_after=int(raw.get("escape_after", 14) or 14),
+        stagnation_threshold=int(raw.get("stagnation_threshold", 0) or 0),
+        stagnation_window=int(raw.get("stagnation_window", 0) or 0),
         pty=pty_flag,
         tools=tools,
         secret_files=[str(x) for x in (raw.get("secret_files") or [])],

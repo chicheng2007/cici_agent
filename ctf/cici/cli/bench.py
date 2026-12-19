@@ -174,6 +174,8 @@ def bench(
                             hint=hint_text, hint_name=hint_name, tag=tag,
                             hints_library=ch.hint_library, hint_budget=ch.hint_budget,
                             escape_hint=ch.escape_hint, escape_after=ch.escape_after,
+                            stagnation_threshold=ch.stagnation_threshold,
+                            stagnation_window=ch.stagnation_window,
                             tools=ch.tools,
                             steps=ch.budget.steps, cost=ch.budget.cost,
                             seconds=ch.budget.seconds,

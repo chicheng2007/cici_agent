@@ -87,7 +87,9 @@ def cmd_run(args) -> int:
                     challenge_dir=ch.path, expect=ch.expect, expect_sha256=ch.expect_sha256, flag=ch.flag,
                     model=m, hint=v,
                     hint_name=k, tag=tag, force=args.force,
-                    stagnation_threshold=args.stagnation,
+                    stagnation_threshold=(args.stagnation if args.stagnation is not None
+                                          else ch.stagnation_threshold),
+                    stagnation_window=ch.stagnation_window,
                     hints_library=ch.hint_library, hint_budget=ch.hint_budget,
                     escape_hint="" if args.no_escape else ch.escape_hint,
                     escape_after=ch.escape_after,
@@ -139,6 +141,8 @@ def cmd_batch(args) -> int:
                         hint_name=k, tag=tag,
                         hints_library=ch.hint_library, hint_budget=ch.hint_budget,
                         escape_hint=ch.escape_hint, escape_after=ch.escape_after,
+                        stagnation_threshold=ch.stagnation_threshold,
+                        stagnation_window=ch.stagnation_window,
                         pty=ch.pty, secret_files=ch.secret_files, tools=ch.tools,
                         steps=ch.budget.steps, cost=ch.budget.cost, seconds=ch.budget.seconds,
                     ), on_event=None if args.quiet else _print_event)
@@ -295,8 +299,8 @@ def build_parser() -> argparse.ArgumentParser:
                    help="允许追加到已存在的 run 目录（默认撞车报错）")
     p.add_argument("--no-escape", action="store_true",
                    help="关闭脱困注入（默认按 challenge.yaml 的 escape_hint）")
-    p.add_argument("--stagnation", type=int, default=0,
-                   help="连续多少步命令相似判定停滞（0 = 关闭）")
+    p.add_argument("--stagnation", type=int, default=None,
+                   help="不指定 = 用 challenge.yaml 的 stagnation_threshold；0 = 关闭")
     p.add_argument("--allow-loose", action="store_true", help="允许没有 expect 的宽松判据")
     p.add_argument("--quiet", action="store_true")
     p.add_argument("--mcp-config", default=None,

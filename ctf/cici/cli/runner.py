@@ -194,6 +194,7 @@ class RunSpec:
     cost: float | None = None
     seconds: float | None = None
     stagnation_threshold: int = 0
+    stagnation_window: int = 0
     hints_library: dict[str, str] | None = None
     hint_budget: int = 2
     escape_hint: str = ""
@@ -296,6 +297,7 @@ def run_once(spec: RunSpec, on_event=None) -> dict:
         escape_after=(make_escape(spec.escape_hint, after_steps=spec.escape_after)
                       if spec.escape_hint else None),
         stagnation_threshold=spec.stagnation_threshold,
+        stagnation_window=spec.stagnation_window,
         recorder=rec, on_event=emit,   # 永远挂：emit 内部再决定要不要转发给调用方
     )
 

@@ -2,6 +2,31 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本约定见 `VERSIONING.md`。
 
+## [0.20.0] - 2026-12-19
+
+**脱困/停滞配置进 `challenge.yaml` + 提示词松绑（允许多工具、卡住换思路）+ 新逆向技能 `packed-riscv-re`。**
+unittest 310 → 312（+config、+cmd_run 覆盖），pytest 373 不变。
+
+### 变更
+
+- `challenge.yaml` 新增 `stagnation_threshold`（连续多少步命令特征相似，0 = 关闭）与
+  `stagnation_window`（原地打转观测窗口，<=1 = 关闭）；`config.Challenge` 解析、`RunSpec` 透传、
+  `Kernel(stagnation_window=...)` 生效
+- `cici run --stagnation` 默认 `0` → `None`：不指定用 `challenge.yaml` 的 `stagnation_threshold`；
+  显式 `--stagnation 0` 仍可覆盖为关闭；`cmd_batch` / `bench` 同步传 `stagnation_threshold` / `stagnation_window`
+  （修 bench 与 run 行为不一致）
+- 提示词松绑：
+  - `Kernel.DEFAULT_SYSTEM`：简单问题一次一个；复杂问题（逆向、长链推理）允许一次调用多个独立工具批量取证，
+    并要求写「当前假设 → 已排除 → 下一步」；同一方法连续两次没进展就换工具或换思路
+  - `drivers/ctf.py SYSTEM_PROMPT`「工作方式」改为 5 条（先看再动手 / 两次没进展换工具 / 截断看 artifacts /
+    失败修正 / 拿到 flag 直接回答）；`docs/ctf/TOOLS.md` 草稿同步
+- 新技能 `ctf/skills/packed-riscv-re.md`（自解码 ELF + Unicorn + 内嵌 RISC-V 字节码；capstone 报 Misaligned
+  就直接换 llvm-objdump/llvm-mc）；技能 5 → 6 条
+- 测试：stagnation 配置解析（有/无默认 0）、`--stagnation` 不传用 yaml / 传 0 覆盖、`TestBenchWiring` 断言透传
+- 回归验证（deepseek-flash，WSL，misc1/misc5/misc10）：7 组首跑 misc10 B 因单次采样成本
+  0.0172→0.0294（+71%）被标退化；删该组复跑一次 4 步 / 0.0218 / 成功 1.0 → 无退化。其余各组无退化
+  （misc1 A 5→4；misc5 A/B/C 8.67→7、5.67→5、3.67→4；misc10 A/C 5→4、4.5→5，成功率均 1.0）
+
 ## [0.19.0] - 2026-12-19
 
 **多平台直连（GLM/Kimi/MiniMax 有官方 key 才直连）+ `CICI_BASE_URL`/`CICI_MODEL` 生效 + TUI `/login` 配套。**

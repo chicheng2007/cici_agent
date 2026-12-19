@@ -86,7 +86,8 @@ class TestBenchWiring(unittest.TestCase):
             (ch_dir / "challenge.yaml").write_text(
                 "name: t1\nexpect: flag{x}\ntools: [py, hint]\n"
                 "hint_library:\n  a: hi\nhint_budget: 3\n"
-                "escape_hint: 脱困\nbudget:\n  steps: 3\n  cost: 0.1\n  seconds: 30\n",
+                "escape_hint: 脱困\nstagnation_threshold: 3\nstagnation_window: 5\n"
+                "budget:\n  steps: 3\n  cost: 0.1\n  seconds: 30\n",
                 encoding="utf-8")
             seen = []
             orig = runner.run_once
@@ -109,6 +110,8 @@ class TestBenchWiring(unittest.TestCase):
         self.assertEqual(spec.hints_library, {"a": "hi"})
         self.assertEqual(spec.hint_budget, 3)
         self.assertEqual(spec.escape_hint, "脱困")
+        self.assertEqual(spec.stagnation_threshold, 3)
+        self.assertEqual(spec.stagnation_window, 5)
         self.assertEqual(spec.steps, 3)
         self.assertEqual(rows[0].now_ok, 1.0)
         self.assertFalse(rows[0].regressed)
