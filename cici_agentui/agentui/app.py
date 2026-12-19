@@ -35,7 +35,7 @@ COMMANDS = [
     ("step", "<N|off>", "临时设步数上限（本会话）"),
     ("update", "", "git pull 更新仓库（重启 TUI 生效）"),
     ("login", "[平台]", "配置 API key / 设默认 API"),
-    ("quit", "", "退出"),
+    ("quit", "", "退出（Ctrl+Q / 空闲 esc×2）"),
 ]
 
 LOGIN_PLATFORMS = [
@@ -136,7 +136,7 @@ class AgentUI(App):
     TITLE = "Agent TUI"
     BINDINGS = [
         Binding("escape", "esc", "esc", priority=True, show=False),
-        Binding("ctrl+c", "force_quit", "quit", priority=True, show=False),
+        Binding("ctrl+q", "force_quit", "quit", priority=True, show=False),
         Binding("tab", "complete", "补全", show=False, priority=True),
         Binding("ctrl+s", "set_default", show=False, priority=True),
     ]
@@ -173,7 +173,7 @@ class AgentUI(App):
             yield HistoryInput(placeholder="输入消息，Enter 发送…", id="entry")
         with Horizontal(id="footer"):
             yield Static(
-                "enter 发送 · ↑↓ 历史 · esc 中断 · ctrl+c 退出 · /help 命令",
+                "enter 发送 · ↑↓ 历史 · esc 中断 · ctrl+q 退出 · /help 命令",
                 id="hints", classes="hints",
             )
 
@@ -669,7 +669,12 @@ class AgentUI(App):
                 self._esc_armed = now
                 self._sys(f"[{DIM}]再按一次 esc 取消当前回合[/]")
         else:
-            self._sys("[dim]按 ctrl+c 退出[/]")
+            if now - self._esc_armed < 1.5:
+                self._esc_armed = 0.0
+                self.action_force_quit()
+            else:
+                self._esc_armed = now
+                self._sys("[dim]再按一次 esc 退出（或 ctrl+q / /quit）[/]")
 
     def action_force_quit(self) -> None:
         try:

@@ -58,6 +58,7 @@ class ScriptedBackend(Backend):
         self._on_event = None
         self.sent: list[str] = []
         self.budgets: list[tuple] = []
+        self.shutdowns = 0
 
     def start(self, on_event) -> None:
         self._on_event = on_event
@@ -83,7 +84,7 @@ class ScriptedBackend(Backend):
         self.budgets.append((steps, cost, seconds))
 
     def shutdown(self) -> None:
-        pass
+        self.shutdowns += 1
 
     def _emit(self, evt: dict) -> None:
         cb = self._on_event
@@ -571,6 +572,59 @@ def test_step_command_shows_current_and_usage():
             assert backend.budgets == []
             texts = [str(s.content) for s in app.query(Static)]
             assert any("用法：/step <N|off>" in t for t in texts)
+
+    _run(run())
+
+
+def test_ctrl_c_does_not_quit():
+    """ctrl+c 还给输入框（复制选中文字），空闲按它不再退出。"""
+    backend = ScriptedBackend()
+    app = AgentUI(backend=backend)
+
+    async def run():
+        async with app.run_test(size=(100, 30)) as pilot:
+            await pilot.pause()
+            app.query_one("#entry", HistoryInput).focus()
+            await pilot.press("ctrl+c")
+            await pilot.pause()
+            assert backend.shutdowns == 0
+            assert app.is_running
+
+    _run(run())
+
+
+def test_ctrl_q_quits():
+    backend = ScriptedBackend()
+    app = AgentUI(backend=backend)
+
+    async def run():
+        async with app.run_test(size=(100, 30)) as pilot:
+            await pilot.pause()
+            await pilot.press("ctrl+q")
+            assert backend.shutdowns == 1
+            assert not app.is_running
+
+    _run(run())
+
+
+def test_idle_double_esc_quits():
+    backend = ScriptedBackend()
+    app = AgentUI(backend=backend)
+
+    async def run():
+        async with app.run_test(size=(100, 30)) as pilot:
+            await pilot.pause()
+            await pilot.press("escape")
+            await pilot.pause()
+            assert backend.shutdowns == 0
+            assert app.is_running
+            texts = [str(s.content) for s in app.query(Static)]
+            assert any("再按一次 esc 退出" in t for t in texts)
+
+            await pilot.press("escape")
+            await pilot.pause()
+            assert backend.shutdowns == 1
+            assert not app.is_running
 
     _run(run())
 
