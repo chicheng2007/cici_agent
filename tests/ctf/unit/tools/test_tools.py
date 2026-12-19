@@ -9,6 +9,7 @@ from pathlib import Path
 from cici.tools import TOOL_NAMES, build
 from cici.tools.files import PathError, resolve
 from cici.tools.output import clean_env, is_binary, render
+from cici.tools.shell import win_to_wsl
 
 
 class ToolCase(unittest.TestCase):
@@ -40,6 +41,24 @@ class TestSpecs(ToolCase):
         for s in self.specs:
             desc = s["function"]["description"]
             self.assertTrue(any("\u4e00" <= ch <= "\u9fff" for ch in desc), desc)
+
+    def test_exec_schema_has_wsl(self):
+        spec = next(s for s in self.specs if s["function"]["name"] == "exec")
+        props = spec["function"]["parameters"]["properties"]
+        self.assertEqual(props["wsl"]["type"], "boolean")
+        self.assertIn("wsl: true", spec["function"]["description"])
+
+
+class TestWinToWsl(unittest.TestCase):
+    def test_drive_path(self):
+        self.assertEqual(win_to_wsl("D:\\a\\b"), "/mnt/d/a/b")
+
+    def test_drive_root(self):
+        self.assertEqual(win_to_wsl("C:\\"), "/mnt/c/")
+
+    def test_relative_unchanged(self):
+        self.assertEqual(win_to_wsl("abc"), "abc")
+        self.assertEqual(win_to_wsl("a/b"), "a/b")
 
 
 class TestExec(ToolCase):
@@ -116,6 +135,26 @@ class TestExec(ToolCase):
         self.assertNotIn("postgres://", out)
         self.assertNotIn("BEGIN KEY", out)
         self.assertIn("PATH=", out)          # 白名单变量保留
+
+    @unittest.skipIf(os.name == "nt", "仅在非 Windows 测试环境验证")
+    def test_wsl_true_on_non_windows(self):
+        out = self.dispatch("exec", {"command": "uname -a", "wsl": True})
+        self.assertIn("exit=1", out)
+        self.assertIn("只在 Windows 上有意义", out)
+
+    def test_wsl_argv_and_missing_exe(self):
+        """Windows 分支：直接 list 调 wsl.exe（不套 cmd），找不到 exe 返回可读错误。"""
+        from unittest import mock
+
+        with mock.patch("cici.tools.shell.os.name", "nt"), \
+             mock.patch("cici.tools.shell.subprocess.Popen") as popen:
+            popen.side_effect = FileNotFoundError("wsl.exe")
+            out = self.dispatch("exec", {"command": "uname -a", "wsl": True})
+        argv = popen.call_args[0][0]
+        self.assertEqual(argv, ["wsl.exe", "--cd", win_to_wsl(str(self.work)),
+                                "-e", "sh", "-lc", "uname -a"])
+        self.assertIn("exit=1", out)
+        self.assertIn("找不到 wsl.exe", out)
 
 
 class TestFiles(ToolCase):

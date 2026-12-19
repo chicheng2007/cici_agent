@@ -20,6 +20,14 @@ DEFAULT_TIMEOUT = 120
 MAX_TIMEOUT = 600
 
 
+def win_to_wsl(path: str) -> str:
+    """D:\\a\\b → /mnt/d/a/b；非盘符路径原样（反斜杠换正斜杠）。"""
+    p = str(path)
+    if len(p) >= 2 and p[1] == ":":
+        return "/mnt/" + p[0].lower() + p[2:].replace("\\", "/")
+    return p.replace("\\", "/")
+
+
 def _shell_prefix(command: str) -> list[str] | str:
     if os.name == "nt":
         # Windows 必须整条返回字符串：Popen 拿到 str 就原样交给 CreateProcess；
@@ -37,20 +45,52 @@ def run_command(
     workspace: Path,
     timeout: float = DEFAULT_TIMEOUT,
     art_sink: Callable[[str, bytes], str] | None = None,
+    wsl: bool = False,
 ) -> str:
-    """执行命令并渲染结果。art_sink 由 build() 注入，负责落盘并返回显示路径。"""
+    """执行命令并渲染结果。art_sink 由 build() 注入，负责落盘并返回显示路径。
+
+    wsl=True（仅 Windows）：直接走 `wsl.exe --cd <映射路径> -e sh -lc <command>`，
+    不套 _shell_prefix——绕开 cmd /s /c 把引号毁掉的问题。
+    """
     timeout = max(1.0, min(float(timeout or DEFAULT_TIMEOUT), float(MAX_TIMEOUT)))
     started = time.monotonic()
+    call = command if len(command) <= 200 else command[:200] + "…"
 
-    proc = subprocess.Popen(
-        _shell_prefix(command),
-        cwd=str(workspace),
-        env=clean_env(dict(os.environ)),
+    if wsl:
+        if os.name != "nt":
+            return render(
+                tool="exec", call=call, exit_code=1,
+                data="[wsl] wsl=true 只在 Windows 上有意义（当前系统本身就是 Linux/macOS）".encode(),
+            )
+        argv: list[str] | str = [
+            "wsl.exe", "--cd", win_to_wsl(str(workspace)), "-e", "sh", "-lc", command,
+        ]
+    else:
+        argv = _shell_prefix(command)
+
+    env = clean_env(dict(os.environ))
+    if wsl and "SYSTEMROOT" in os.environ:
+        # wsl.exe 依赖 SYSTEMROOT 才能连上 WSL 服务；clean_env 白名单里没有它，
+        # 缺了会报「RPC 服务器不可用」（exit=-1，UTF-16 错误页）。
+        env["SYSTEMROOT"] = os.environ["SYSTEMROOT"]
+    popen_kwargs: dict = dict(
+        env=env,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         stdin=subprocess.DEVNULL,
         bufsize=0,
     )
+    if not wsl:
+        popen_kwargs["cwd"] = str(workspace)
+    try:
+        proc = subprocess.Popen(argv, **popen_kwargs)
+    except FileNotFoundError:
+        if wsl:
+            return render(
+                tool="exec", call=call, exit_code=1,
+                data="[wsl] 找不到 wsl.exe —— 这台机器没装 WSL".encode(),
+            )
+        raise
 
     buf = bytearray()
     overflow = threading.Event()
@@ -109,7 +149,7 @@ def run_command(
 
     return render(
         tool="exec",
-        call=command if len(command) <= 200 else command[:200] + "…",
+        call=call,
         data=data,
         exit_code=exit_code,
         elapsed_ms=elapsed_ms,
@@ -125,6 +165,7 @@ EXEC_SPEC = {
         "description": (
             "在工作区为 cwd 执行 shell 命令（宿主权限，不是沙箱）。"
             "适合跑 nmap/sqlmap/binwalk/strings/grep/python 等。"
+            "需要 Linux 工具链 → wsl: true。"
             "读大文件原文请用 read_file，不要用 cat。"
         ),
         "parameters": {
@@ -133,6 +174,9 @@ EXEC_SPEC = {
                 "command": {"type": "string", "description": "要执行的命令"},
                 "timeout": {"type": "integer",
                             "description": "超时秒数，默认 120，上限 600"},
+                "wsl": {"type": "boolean",
+                        "description": "Windows 上：在 WSL(Ubuntu) 的 sh -lc 里跑这条命令（自动把工作区映射成 /mnt/...，"
+                                       "可用 objdump / gdb / llvm-objdump / 7z 等 Linux 工具）。非 Windows 无效。"},
             },
             "required": ["command"],
         },
@@ -148,5 +192,6 @@ def register(reg: Registry, ctx: BuildContext) -> None:
             workspace=ctx.workspace,
             timeout=args.get("timeout") or DEFAULT_TIMEOUT,
             art_sink=ctx.dump,
+            wsl=bool(args.get("wsl")),
         ),
     )

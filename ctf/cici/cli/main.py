@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -233,7 +234,7 @@ def cmd_resume(args) -> int:
     llm = OpenAILLM(base_url=runner.base_url_for(provider, env), api_key=key, model=model, timeout=300)
     rec = Recorder(run_dir / "transcript.jsonl", model=model)
     kernel = Kernel(llm=llm, dispatch=dispatch, tools=specs,
-                    system=system_prompt(ws, s.get("hint")), recorder=rec,
+                    system=system_prompt(ws, s.get("hint"), wsl=(os.name == "nt")), recorder=rec,
                     on_event=None if args.quiet else _print_event)
     result = kernel.resume(
         run_dir / "transcript.jsonl",

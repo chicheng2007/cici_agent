@@ -12,6 +12,7 @@
 """
 from __future__ import annotations
 
+import os
 import queue
 import sys
 import threading
@@ -114,7 +115,7 @@ def chat_once(args) -> int:
     kernel = Kernel(
         llm=llm, dispatch=dispatch, tools=specs,
         system=system_prompt(ws, has_skills=bool(len(skill_book)),
-                                                          tools=specs),
+                             tools=specs, wsl=(os.name == "nt")),
         recorder=rec,
         on_event=_event_printer(args.quiet),
         inbox=inbox,

@@ -5,11 +5,22 @@ import unittest
 from pathlib import Path
 
 from cici.core import Result
-from cici.drivers import find_flag, make_check, write_writeup
+from cici.drivers import find_flag, make_check, system_prompt, write_writeup
 
 
 def msg(role, content):
     return {"role": role, "content": content}
+
+
+class TestSystemPrompt(unittest.TestCase):
+    def test_wsl_hint_on(self):
+        text = system_prompt(Path("/tmp/ws"), wsl=True)
+        self.assertIn("wsl=true", text)
+        self.assertIn("py 工具仍跑在 Windows", text)
+
+    def test_wsl_hint_off(self):
+        text = system_prompt(Path("/tmp/ws"), wsl=False)
+        self.assertNotIn("wsl=true", text)
 
 
 class TestCheck(unittest.TestCase):

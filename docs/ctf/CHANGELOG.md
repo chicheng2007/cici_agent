@@ -2,6 +2,27 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本约定见 `VERSIONING.md`。
 
+## [0.22.0] - 2026-12-19
+
+**Windows 上调 WSL：`exec` 新增 `wsl: true`（自动映射工作区路径）+ Windows 时 system prompt 告知。**
+unittest 313 → 321（+8：wsl 路径映射、非 Windows 返回、argv/缺 exe、schema、prompt），pytest 373 不变。
+
+### 新增
+
+- `exec` 新增布尔参数 `wsl`（仅 Windows）：绕过 `cmd /s /c`，直接用 list 调
+  `wsl.exe --cd <win_to_wsl(workspace)> -e sh -lc <command>`；`win_to_wsl` 把 `D:\a\b` →
+  `/mnt/d/a/b`（盘符路径），相对路径保持相对（反斜杠转正斜杠）；非 Windows 返回「只在 Windows 上有意义」，
+  找不到 `wsl.exe`（FileNotFoundError）返回可读错误
+- `wsl` 分支保留 `SYSTEMROOT` 环境变量：`clean_env` 白名单会剔除它，缺了 `wsl.exe` 连不上 WSL 服务
+  （报 RPC 服务器不可用，UTF-16 错误页已被 hexdump）
+- `drivers/ctf.system_prompt(..., wsl=False)`：Windows 时追加说明——要跑 Linux 工具链（objdump / gdb /
+  llvm-objdump / strings 等）用 `exec(wsl=true)`，工作区映射成 `/mnt/<盘符>/…`；并说明 `py` 工具仍跑在
+  Windows Python 里（7z 等工具未必已装，可先 `command -v` 查）
+- `runner` / `chat` / `bridge` / `main.cmd_resume` 4 个 `system_prompt` 调用点均传 `wsl=(os.name == "nt")`
+- 测试：`win_to_wsl` 盘符/根/相对路径、`exec(wsl=true)` 非 Windows 提示（跳过 Windows）、Windows 分支 argv
+  （断言 list 形式 `wsl.exe --cd ... -e sh -lc ...`）与缺 exe 错误、`EXEC_SPEC` 含 `wsl` 参数、
+  `system_prompt` 的 `wsl=True/False` 开关
+
 ## [0.21.0] - 2026-12-19
 
 **精选收编 `ljagiello/ctf-skills` 的 3 条技能（MIT）：`ctf-web` / `ctf-forensics` / `ctf-pwn`。**

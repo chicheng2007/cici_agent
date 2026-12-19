@@ -24,7 +24,7 @@
 
 | 工具 | 用途 | 关键参数 |
 |---|---|---|
-| `exec` | 执行 shell 命令 | `command`, `timeout` |
+| `exec` | 执行 shell 命令 | `command`, `timeout`, `wsl`（v0.22.0，仅 Windows） |
 | `read_file` | 带行号读文件，可分段 | `path`, `start_line`, `limit` |
 | `write_file` | 写/追加文件，自动建目录 | `path`, `content`, `mode` |
 | `list_dir` | 列目录，区分文件/目录与大小 | `path` |
@@ -55,18 +55,25 @@ misc11 交互 pwn = + `session`（9 个）；web1 = 基础 + `py` `http` `sessio
   "type": "function",
   "function": {
     "name": "exec",
-    "description": "在工作区执行 shell 命令。适合跑 nmap/sqlmap/binwalk/strings/grep 等。不要用它读大文件原文，用 read_file。",
+    "description": "在工作区执行 shell 命令。适合跑 nmap/sqlmap/binwalk/strings/grep 等。需要 Linux 工具链 → wsl: true。不要用它读大文件原文，用 read_file。",
     "parameters": {
       "type": "object",
       "properties": {
         "command": {"type": "string", "description": "要执行的命令"},
-        "timeout": {"type": "integer", "description": "超时秒数，默认 120，上限 600"}
+        "timeout": {"type": "integer", "description": "超时秒数，默认 120，上限 600"},
+        "wsl": {"type": "boolean", "description": "Windows 上：在 WSL(Ubuntu) 的 sh -lc 里跑这条命令（自动把工作区映射成 /mnt/...，可用 objdump / gdb / llvm-objdump / 7z 等 Linux 工具）。非 Windows 无效。"}
       },
       "required": ["command"]
     }
   }
 }
 ```
+
+**`wsl: true`（v0.22.0，仅 Windows）**：不走 `cmd /s /c`（引号会被 cmd 毁掉），直接以 argv list 调
+`wsl.exe --cd <win_to_wsl(workspace)> -e sh -lc <command>`；`win_to_wsl` 把 `D:\a\b` 映射为 `/mnt/d/a/b`。
+WSL 分支会保留 `SYSTEMROOT`（`clean_env` 会剔除它，没它 `wsl.exe` 连不上 WSL 服务）。非 Windows 返回可读提示，
+找不到 `wsl.exe` 返回错误而不是抛异常；Windows 上 `system_prompt(..., wsl=True)` 会告知模型这条路径，
+并说明 `py` 工具仍跑在 Windows Python 里。
 
 ```json
 {
@@ -324,6 +331,9 @@ kernel = Kernel(llm=llm, dispatch=dispatch, tools=specs, ...)
 | 超时 | `exec("sleep 5", timeout=1)` → 标记超时，进程被杀 |
 | 路径越界 | `read_file("../etc/passwd")` → 拒绝 |
 | 环境脱敏 | `exec("env")` → 不含 `CICI_` / `*_API_KEY` |
+| WSL 路径映射 | `win_to_wsl("D:\\a\\b")` → `/mnt/d/a/b`；`C:\` → `/mnt/c/`；相对路径不动 |
+| WSL 非 Windows | `exec(wsl=true)` 在 Linux 测试环境返回「只在 Windows 上有意义」 |
+| WSL argv / 缺 exe | Windows 分支断言 `wsl.exe --cd ... -e sh -lc ...` list；`FileNotFoundError` → 可读错误 |
 | 追加写 | `write_file(mode="a")` 两次 → 内容拼接 |
 | 目录 | `list_dir(".")` → 区分 DIR / FILE |
 
@@ -347,7 +357,7 @@ kernel = Kernel(llm=llm, dispatch=dispatch, tools=specs, ...)
 |---|---|
 | `cici/tools/__init__.py` | `build(workspace, artifacts_dir) -> (specs, dispatch)`，中文 schema |
 | `cici/tools/output.py` | 截断（头 6KB + 尾 2KB）、二进制 hexdump、环境脱敏、渲染格式 |
-| `cici/tools/shell.py` | `exec`：逐块读、2MB 上限 kill、超时 kill、artifacts 落盘 |
+| `cici/tools/shell.py` | `exec`：逐块读、2MB 上限 kill、超时 kill、artifacts 落盘；`win_to_wsl` + Windows `wsl: true`（v0.22.0） |
 | `cici/tools/files.py` | `read_file` / `write_file` / `list_dir`，路径越界拒绝 |
 | `cici/tools/registry.py` | 注册表 + `BuildContext`（workspace/deny/dump），`exec` 在此注册 |
 | `cici/tools/py_session.py` | `py`：子进程常驻解释器，跨调用保状态，超时 kill 自动重启（v0.11.0） |

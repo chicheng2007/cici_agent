@@ -1,6 +1,6 @@
 # CTF agent 缺口清单
 
-> 记录：2026-12-19 · 对照 `ctf/`（v0.21.0）现状盘点；测试 313 unittest + 373 pytest
+> 记录：2026-12-19 · 对照 `ctf/`（v0.22.0）现状盘点；测试 321 unittest + 373 pytest
 > 现有：多步循环（预算 / 停滞 / 脱困 / 压缩 / 交互）+ 工具（`exec`、`read_file`、`write_file`、`list_dir`、`session` PTY 会话工具、`py` 常驻解释器、`elf_evidence` ELF 静态证据采集、`http` HTTP 工具、MCP 工具、`get_hint`、`skill`）+ 14 道题（11 misc + web1 + 2 crypto，flag 判据自动判）+ writeup / compare / bench / resume / probe。
 
 ## 缺口（按重要度）
@@ -15,6 +15,7 @@
 
 ## 已补（近期落地，均有 commit / CHANGELOG 佐证）
 
+- **Windows 上调 WSL 的 Linux 工具链** → v0.22.0（`exec` 新增 `wsl: true`：`wsl.exe --cd <win_to_wsl(workspace)> -e sh -lc <cmd>`，绕开 cmd 引号问题；Windows 时 system prompt 告知；`win_to_wsl` 映射 `/mnt/<盘符>/…`）
 - **收编 ljagiello/ctf-skills 的 3 条技能（`ctf-web` / `ctf-forensics` / `ctf-pwn`，MIT）** → v0.21.0（附 `import_skills.py` 转换脚本 + `THIRD_PARTY_NOTICES.md` + 全技能加载测试；技能 6 → 9 条）
 - **crypto 题 ×2 + crypto 技能 ×2** → v0.16.0（crypto1 = RSA 小公钥 e=3 整数立方根；crypto2 = two-time pad；`tools: [py, skills, hint]`；`rsa-small-e.md` / `stream-reuse.md`）
 - **`http` 工具 + web1 题** → v0.14.0（cookie 跨调用持久；web1 = 未签名 cookie + X-Forwarded-For 伪造；`tools: [http, py, hint, pty]`）

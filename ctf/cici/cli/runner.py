@@ -293,7 +293,7 @@ def run_once(spec: RunSpec, on_event=None) -> dict:
         system=system_prompt(ws, spec.hint,
                              (list(spec.hints_library) or None) if "hint" in enabled else None,
                              has_skills=("skills" in enabled and bool(len(skill_book))),
-                             tools=specs),
+                             tools=specs, wsl=(os.name == "nt")),
         escape_after=(make_escape(spec.escape_hint, after_steps=spec.escape_after)
                       if spec.escape_hint else None),
         stagnation_threshold=spec.stagnation_threshold,

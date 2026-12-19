@@ -27,6 +27,7 @@ cancel 语义：软停。正在跑的模型调用/工具会跑完当前这一步
 from __future__ import annotations
 
 import json
+import os
 import queue
 import sys
 import threading
@@ -161,7 +162,7 @@ def bridge(args) -> int:
     kernel = Kernel(
         llm=llm, dispatch=dispatch, tools=specs,
         system=system_prompt(ws, has_skills=bool(len(skill_book)),
-                                                          tools=specs),
+                             tools=specs, wsl=(os.name == "nt")),
         recorder=rec,
         on_event=lambda e: _emit({"kind": e.kind, "step": e.step,
                                   "data": getattr(e, "data", None)}),

@@ -102,7 +102,8 @@ def system_prompt(workspace: Path, hint: str | None = None,
                   hint_scopes: list[str] | None = None,
                   has_skills: bool = False,
                   mcp_tools: list[str] | None = None,
-                  tools: list[dict] | None = None) -> str:
+                  tools: list[dict] | None = None,
+                  wsl: bool = False) -> str:
     text = SYSTEM_PROMPT.format(workspace=workspace, tools=_tool_lines(tools))
     if hint:
         text += "\n" + hint.strip() + "\n"
@@ -124,6 +125,14 @@ def system_prompt(workspace: Path, hint: str | None = None,
         text += (
             f"\n另外接了一些外部工具（名字以 mcp__ 开头）：{shown}{more}。"
             "它们背后是专门的服务，能直接用就直接用，比自己拼 shell 命令可靠。\n"
+        )
+    if wsl:
+        text += (
+            "\n你在 Windows 上，但这台机器有 WSL(Ubuntu)。要跑 Linux 工具链（objdump / gdb / llvm-objdump / "
+            "strings 等；7z 等未必已装，可先 command -v 查）"
+            "就调 exec 并带参数 wsl=true —— 命令里写 Linux 路径，工作区会映射成 /mnt/<盘符>/…。"
+            "注意：py 工具仍跑在 Windows 的 Python 里；需要 Linux 环境用 exec(wsl=true)。"
+            "\n"
         )
     return text
 
