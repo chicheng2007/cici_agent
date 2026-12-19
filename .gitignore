@@ -29,5 +29,3 @@ build/
 .DS_Store
 Thumbs.db
 
-# 实验副本（不入库）
-ctf_lite/

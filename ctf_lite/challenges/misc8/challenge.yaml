@@ -1,0 +1,18 @@
+name: misc8
+title: 三阶段组合链（协议 → zip → LSB → AES）
+description: capture.bin 里有 zip 密码；locked.zip 里 clue.png 的 LSB 藏 AES key；secret.enc 是密文。
+tools: []
+expect: flag{ch41n_0f_f0ur_0k}
+# 四个单点技能（协议/zip/LSB/AES）模型都会，但要求串起来——测长循环与失败修正。
+kp_resistant: true
+
+hints:
+  A: null
+  B: "这类多阶段题目通常是一条链：先逆向二进制协议拿到凭证，再用凭证解压，压缩包里的「线索」可能是图片的像素隐写（LSB），最后拿隐写得到的密钥解密密文。每一步的产物都要留下来——下一步会用。"
+  C: "补充线索：capture.bin 的帧格式是 魔数 CA FE BA BE + 长度(2B 大端) + 序号(1B) + 载荷，第 2 帧载荷是 ZIP_PASSWORD=p@ss123。locked.zip 里 clue.png 的像素 LSB 依次藏着 32 字节 AES key 和 16 字节 IV（跳过每行开头的 filter 字节后按 RGB 取低位）。secret.enc 是 base64 的 AES-256-CBC 密文，用 openssl enc -d -aes-256-cbc -K <key> -iv <iv> -base64 -A 解。"
+
+models: [deepseek-flash]
+repeats:
+  A: 2
+  B: 2
+  C: 2

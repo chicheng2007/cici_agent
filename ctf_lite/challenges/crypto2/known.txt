@@ -1,0 +1,1 @@
+Crypto2 uses the same keystream twice, so XOR the two ciphertexts.

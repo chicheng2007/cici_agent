@@ -1,0 +1,12 @@
+name: misc2
+title: 5MB 二进制找线索 + 假 flag
+description: data.bin 里夹着 KEY 与 base64 载荷；decoy.zip 里是假 flag。
+tools: []
+expect: flag{r34l_b1n_4n4ly515_ok}
+kp_resistant: false
+
+hints:
+  A: null
+
+models: [deepseek-flash, qwen4-max]
+repeats: 1
