@@ -41,7 +41,7 @@ class TestRegistration(DisasmCase):
         specs, _ = build(self.work, self.art, tools=[])
         base = {s["function"]["name"] for s in specs}
         self.assertNotIn("disasm", base)
-        self.assertEqual(base, {"exec", "read_file", "write_file", "list_dir"})
+        self.assertEqual(base, {"exec"})
 
     def test_spec_shape(self):
         spec = next(s for s in self.specs if s["function"]["name"] == "disasm")

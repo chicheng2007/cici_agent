@@ -114,6 +114,6 @@ def register(reg: Registry, ctx: BuildContext) -> None:
                 f"{_summary(ev)}\n完整 JSON 过大已落盘：{ref}（用 read_file 读取）",
                 call=rel,
             )
-        return render_text("elf_evidence", payload, call=rel)
+        return render_text("elf_evidence", payload, call=rel, art_sink=ctx.dump)
 
     reg.add("elf_evidence", SPEC, handler)

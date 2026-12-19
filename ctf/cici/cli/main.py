@@ -252,7 +252,8 @@ def cmd_resume(args) -> int:
     result = kernel.resume(
         run_dir / "transcript.jsonl",
         Task(instruction="", success=make_check(s.get("expect")),
-             budget=Budget(steps=args.steps, cost=args.cost,
+             budget=Budget(steps=(args.steps if (args.steps or 0) > 0 else None),
+                           cost=args.cost,
                            **runner.MODEL_PRICES.get(model, runner.FALLBACK_PRICE))),
     )
     kernel.close()
@@ -331,7 +332,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--model", default=None,
                    help="模型（默认取 .env 的 CICI_MODEL，再退回 deepseek-flash）")
     p.add_argument("--tag", help="run 目录名")
-    p.add_argument("--steps", type=int, default=None, help="步数上限（默认不限）")
+    p.add_argument("--steps", type=int, default=None,
+                   help="步数上限（默认不限；0 或负数 = 不限）")
     p.add_argument("--cost", type=float, default=None, help="成本上限，元（默认不限）")
     p.add_argument("--seconds", type=float, default=None, help="时间上限，秒（默认不限）")
     p.add_argument("--reasoning-effort", choices=["low", "high", "max"], default=None,
@@ -348,7 +350,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--tag")
     p.add_argument("--task", default="")
     p.add_argument("--check")
-    p.add_argument("--steps", type=int, default=None, help="步数上限（默认不限）")
+    p.add_argument("--steps", type=int, default=None,
+                   help="步数上限（默认不限；0 或负数 = 不限）")
     p.add_argument("--cost", type=float, default=None, help="成本上限，元（默认不限）")
     p.add_argument("--seconds", type=float, default=None, help="时间上限，秒（默认不限）")
     p.add_argument("--reasoning-effort", choices=["low", "high", "max"], default=None,
@@ -395,7 +398,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("resume", help="断点续跑")
     p.add_argument("run_dir")
-    p.add_argument("--steps", type=int, default=10)
+    p.add_argument("--steps", type=int, default=10,
+                   help="步数上限（默认 10；0 或负数 = 不限）")
     p.add_argument("--cost", type=float, default=0.5)
     p.add_argument("--quiet", action="store_true")
     p.set_defaults(func=cmd_resume)

@@ -10,16 +10,18 @@
 
 分层：
 
-    基础四个（永远挂）  exec / read_file / write_file / list_dir
-    按题型启用（可选）  py / elf_evidence / disasm / http / pty（session）/ mcp
+    基础（永远挂）      exec
+    按题型启用（可选）  files（挂 read_file / write_file / list_dir）/ py / elf_evidence /
+                        disasm / http / pty（session）/ mcp
                         —— 由 challenge.yaml 的 `tools:` 决定（build(tools=[...])），
-                        没写就只挂基础四个。工具越少，模型选错的概率越低。
+                        没写就只挂 exec。工具越少，模型选错的概率越低；
+                        想保留文件三件套就写 tools: [..., files]。
 
 结构：
 
     registry.py    Tool / Registry / BuildContext —— 组装机制
     shell.py       exec
-    files.py       read_file / write_file / list_dir
+    files.py       read_file / write_file / list_dir（tools 含 files 时才挂）
     py_session.py  py（常驻 Python 解释器，跨平台）
     http_tool.py   http（HTTP 请求，cookie 持久）
     pty_session.py session（action=start/send/recv/close，仅 POSIX）
@@ -42,11 +44,11 @@ from typing import Any, Callable, Iterable
 from . import disasm, evidence, files, py_session, shell
 from .registry import BuildContext, Registry
 
-#: 基础四件：永远挂
-BASE_TOOL_NAMES = ("exec", "read_file", "write_file", "list_dir")
+#: 基础：永远挂（对齐 Pi 的 bash——读写文件用 exec 就够）
+BASE_TOOL_NAMES = ("exec",)
 
 #: challenge.yaml `tools:` 里可写的可选开关
-OPTIONAL_TOOLS = ("py", "elf_evidence", "disasm", "http", "pty", "mcp")
+OPTIONAL_TOOLS = ("files", "py", "elf_evidence", "disasm", "http", "pty", "mcp")
 
 
 def _next_seq(artifacts_dir: Path) -> int:
@@ -72,8 +74,9 @@ def build(
 ) -> tuple[list[dict], Callable[[str, dict], str]]:
     """绑定工作区，返回 (specs, dispatch)。dispatch 永远返回字符串，不抛异常。
 
-    tools: 可选开关列表（challenge.yaml 的 `tools:`）。基础四个永远挂；
-            ``py`` / ``elf_evidence`` / ``pty`` 看这个名字开，
+    tools: 可选开关列表（challenge.yaml 的 `tools:`）。基础只有 ``exec``；
+           ``files``（或旧的 ``read_file`` / ``write_file`` / ``list_dir`` 任一个）
+           才挂文件三件套；``py`` / ``elf_evidence`` / ``pty`` 看这个名字开，
            ``mcp`` 看对应对象传没传（传了才挂）。
            ``pty=True`` 是旧写法，等价于 tools 里带 ``pty``。
     """
@@ -113,9 +116,10 @@ def build(
 
     reg = Registry(ctx)
 
-    # ---- 基础四个：永远挂 ----
+    # ---- 基础：exec 永远挂；文件三件套按需（tools 含 files 或旧名字）----
     shell.register(reg, ctx)
-    files.register(reg, ctx)
+    if enabled & {"files", "read_file", "write_file", "list_dir"}:
+        files.register(reg, ctx)
 
     # ---- 按题型启用（tools=[...]）----
     if "py" in enabled:

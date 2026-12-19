@@ -117,6 +117,7 @@
 | `0.28.1` | 修 TUI process-exit 提示（`/new` → `/restart`、不再禁用输入框）；`events.KINDS` 补 `solved` |
 | `0.28.2` | 按 v0.27 实测回退：`replay_reasoning` 默认关（`CICI_REPLAY_REASONING=1` 可开）；越界特征 `sensitive_hits` 抹掉自己的 workspace 路径（修 /runs/ 误报） |
 | `0.29.0` | `--steps 0`/负数 = 不限；`reasoning_effort` 正式参数（参数 > env > high，CLI `--reasoning-effort`）；summary 加 `reasoning_chars_total/avg`；题目级 `thinking_hint` |
+| `0.30.0` | 根因三改：py 解释器 `CICI_PY > which python3 > which python > sys.executable`（探活）；默认工具只挂 `exec`（`files` 可选挂文件三件套）；工具输出硬上限 1500+500 字符（env 可调）+ evidence 落 artifact；补 chat/bridge/resume `--steps<=0` 一律不限与 summary `reasoning_effort` 仅思考供应商记录 |
 
 **未来工作不预分配版本号。** 下一版叫什么、是 MINOR 还是 PATCH，等做完、看它到底动了什么再定。
 预先写 `0.x.0` 会让文档出现一堆实际不存在的版本，对着它核对只会误导。

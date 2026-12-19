@@ -151,7 +151,8 @@ def bridge(args) -> int:
                     reasoning_effort=getattr(args, "reasoning_effort", None))
     rec = Recorder(run_dir / "transcript.jsonl", model=model)
     inbox: queue.Queue[str | None] = queue.Queue()
-    budget = Budget(steps=args.steps, cost=args.cost, seconds=args.seconds,
+    budget = Budget(steps=(args.steps if (args.steps or 0) > 0 else None),
+                    cost=args.cost, seconds=args.seconds,
                     **runner.MODEL_PRICES.get(model, runner.FALLBACK_PRICE))
 
     def _on_budget(d: dict) -> None:

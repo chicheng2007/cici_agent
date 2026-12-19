@@ -171,6 +171,47 @@ class TestReasoningEffortSummary(unittest.TestCase):
         self.assertEqual(s["reasoning_chars_avg"], 3.0)
         self.assertEqual(captures[0].get("reasoning_effort"), "low")
 
+    def test_steps_help_mentions_zero_negative_unlimited(self):
+        from cici.cli.main import build_parser
+        parser = build_parser()
+        sub = next(a for a in parser._actions
+                   if isinstance(getattr(a, "choices", None), dict) and "chat" in a.choices)
+        for cmd in ("chat", "bridge", "resume"):
+            act = next(a for a in sub.choices[cmd]._actions
+                       if "--steps" in a.option_strings)
+            self.assertIn("0 或负数 = 不限", act.help or "", cmd)
+
+    def test_summary_reasoning_effort_none_when_thinking_unsupported(self):
+        class FakeLLM:
+            def __init__(self, **kw):
+                pass
+
+            def chat(self, messages, tools):
+                return {
+                    "role": "assistant", "content": "flag{abcd}",
+                    "reasoning_content": "ab",
+                    "_usage": {"prompt_tokens": 10, "completion_tokens": 5},
+                }
+
+        orig_root, orig_llm, orig_env = runner.ROOT, runner.OpenAILLM, runner.load_env
+        try:
+            with tempfile.TemporaryDirectory() as d:
+                root = Path(d) / "root"
+                root.mkdir()
+                ch = Path(d) / "ch"
+                ch.mkdir()
+                (ch / "README.md").write_text("题目", encoding="utf-8")
+                runner.ROOT = root
+                runner.OpenAILLM = FakeLLM
+                runner.load_env = lambda: {"QWEN_API_KEY": "fake"}
+                s = runner.run_once(runner.RunSpec(
+                    challenge_dir=ch, expect="flag{abcd}", model="qwen4-max",
+                    hint_name="A", tag="t1", reasoning_effort="low"))
+        finally:
+            runner.ROOT, runner.OpenAILLM, runner.load_env = orig_root, orig_llm, orig_env
+        self.assertEqual(s["provider"], "bailian")
+        self.assertIsNone(s["reasoning_effort"])
+
 
 class TestThinkingHint(unittest.TestCase):
     def test_config_parse_and_default(self):

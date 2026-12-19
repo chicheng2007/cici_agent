@@ -95,12 +95,12 @@ class TestBuildAssembly(unittest.TestCase):
     """组装：哪些工具开、哪些不开。"""
 
     def test_base_tools_always(self):
-        """不带 tools 参数时只挂基础四个。"""
+        """不带 tools 参数时只挂 exec（对齐 Pi 的 bash）。"""
         from cici.tools import build
         with tempfile.TemporaryDirectory() as td:
             specs, dispatch = build(td)
             names = [s["function"]["name"] for s in specs]
-        self.assertEqual(names, ["exec", "read_file", "write_file", "list_dir"])
+        self.assertEqual(names, ["exec"])
         self.assertTrue(callable(getattr(dispatch, "cleanup", None)))
 
     def test_optional_tools_by_flag(self):
@@ -118,8 +118,25 @@ class TestBuildAssembly(unittest.TestCase):
             self.assertNotIn("py", n2)
 
             s3, _ = build(td, tools=[])
-            self.assertEqual([s["function"]["name"] for s in s3],
-                             ["exec", "read_file", "write_file", "list_dir"])
+            self.assertEqual([s["function"]["name"] for s in s3], ["exec"])
+
+    def test_default_only_exec_and_files_optional(self):
+        """默认只挂 exec；tools=["files"] 才挂 read_file/write_file/list_dir。"""
+        from cici.tools import OPTIONAL_TOOLS, build
+        self.assertIn("files", OPTIONAL_TOOLS)
+        with tempfile.TemporaryDirectory() as td:
+            default_specs, default_dispatch = build(td)
+            self.assertEqual(
+                [s["function"]["name"] for s in default_specs], ["exec"])
+            self.assertIn("未知工具", default_dispatch("read_file", {"path": "x"}))
+
+            for flag in ("files", "read_file", "write_file", "list_dir"):
+                file_specs, _ = build(td, tools=[flag])
+                self.assertEqual(
+                    {s["function"]["name"] for s in file_specs},
+                    {"exec", "read_file", "write_file", "list_dir"},
+                    flag,
+                )
 
     def test_hints_only_when_given(self):
         from cici.tools import build

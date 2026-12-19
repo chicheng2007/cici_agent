@@ -83,8 +83,10 @@ class Registry:
                           data=f"工具内部错误: {type(e).__name__}: {e}".encode())
 
 
-def render_text(tool: str, text: str, *, call: str = "", exit_code: int = 0) -> str:
+def render_text(tool: str, text: str, *, call: str = "", exit_code: int = 0,
+                art_sink=None) -> str:
     """小工具：按统一格式渲染一段文本。"""
     from .output import render
 
-    return render(tool=tool, call=call, data=text.encode(), exit_code=exit_code)
+    return render(tool=tool, call=call, data=text.encode(), exit_code=exit_code,
+                  art_sink=art_sink)

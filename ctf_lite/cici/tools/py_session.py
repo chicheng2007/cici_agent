@@ -22,6 +22,7 @@ session_env（如 CICI_FLAG）刻意不给——flag 只属于 PTY 会话工具�
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import sys
 import threading
@@ -64,6 +65,33 @@ _DRIVER = (
 )
 
 
+def _resolve_python() -> str:
+    """挑一个能跑的解释器，让 py 和 exec 里的 python3 对齐。
+
+    顺序：CICI_PY（给了直接用，不再探）→ PATH 的 python3 → PATH 的 python
+    → sys.executable。所有 PATH 候选先跑 `-c "import sys"` 探活：Windows 的
+    WindowsApps/python3 是 Store 存根，which 找得到但一跑就失败（rc != 0）。
+    全都不通时退回 sys.executable（当前进程总在跑 Python）。
+    """
+    override = (os.environ.get("CICI_PY") or "").strip()
+    if override:
+        return override
+    candidates: list[str] = []
+    for cand in (shutil.which("python3"), shutil.which("python"), sys.executable):
+        if cand and cand not in candidates:
+            candidates.append(cand)
+    for cand in candidates:
+        try:
+            probe = subprocess.run(
+                [cand, "-c", "import sys"], capture_output=True, timeout=5
+            )
+        except (OSError, subprocess.SubprocessError):
+            continue
+        if probe.returncode == 0:
+            return cand
+    return sys.executable
+
+
 class PySession:
     """一个常驻解释器。run() 永远返回渲染后的字符串，不抛异常。"""
 
@@ -81,7 +109,7 @@ class PySession:
     def _spawn(self) -> None:
         env = clean_env(dict(os.environ))
         self.proc = subprocess.Popen(
-            [sys.executable, "-u", "-c", _DRIVER],
+            [_resolve_python(), "-u", "-c", _DRIVER],
             cwd=str(self.ws),
             env=env,
             stdin=subprocess.PIPE,
@@ -230,6 +258,7 @@ SPEC = {
             "适合 z3 求解、pwntools、迭代跑数据分析脚本。代码原样执行，"
             "要看到输出必须 print()；报错不会弄死解释器，traceback 会返回给你。"
             "reset=true 重启解释器并清空状态。"
+            "解释器 = PATH 里的 python3（CICI_PY 可指定）。"
         ),
         "parameters": {
             "type": "object",

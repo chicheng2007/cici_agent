@@ -55,15 +55,17 @@ class TestProbe(EvidenceCase):
         self.bin_path = self.work / "mini"
         self.bin_path.write_bytes(_mini_elf64())
 
-    def _payload(self, out: str) -> dict:
-        # render 输出形如 "$ elf_evidence: mini\nexit=0 | ...\n<payload>"
-        # render 会在 payload 后追加 "═══ end ═══"，raw_decode 只取 JSON 本体
-        start = out.find("{")
-        return json.JSONDecoder().raw_decode(out, start)[0]
+    def _artifact_json(self, out: str) -> dict:
+        # 硬上限约 2000 字符：JSON 截断时全量落 artifact，模型按提示路径回溯
+        self.assertIn("已截断", out)
+        arts = list(self.art.glob("*elf_evidence*"))
+        self.assertEqual(len(arts), 1)
+        self.assertIn(arts[0].name, out)
+        return json.loads(arts[0].read_text(encoding="utf-8"))
 
     def test_facts(self):
         out = self.dispatch("elf_evidence", {"path": "mini"})
-        data = self._payload(out)
+        data = self._artifact_json(out)
         facts = {f["key"]: f for f in data["facts"]}
         self.assertEqual(data["target"], "mini")
         self.assertEqual(facts["elf.kind"]["value"], "executable")

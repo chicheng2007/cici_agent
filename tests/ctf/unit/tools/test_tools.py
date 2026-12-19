@@ -19,7 +19,7 @@ class ToolCase(unittest.TestCase):
         self.work = self.root / "work"
         self.art = self.work / ".cici-artifacts"
         self.work.mkdir()
-        self.specs, self.dispatch = build(self.work, self.art)
+        self.specs, self.dispatch = build(self.work, self.art, tools=["files"])
 
     def tearDown(self) -> None:
         self._tmp.cleanup()
@@ -30,7 +30,9 @@ class ToolCase(unittest.TestCase):
 
 class TestSpecs(ToolCase):
     def test_four_tools(self):
-        self.assertEqual(set(TOOL_NAMES), {"exec", "read_file", "write_file", "list_dir"})
+        self.assertEqual(set(TOOL_NAMES), {"exec"})
+        names = {s["function"]["name"] for s in self.specs}
+        self.assertEqual(names, {"exec", "read_file", "write_file", "list_dir"})
         for s in self.specs:
             fn = s["function"]
             self.assertIn("description", fn)
@@ -93,6 +95,41 @@ class TestExec(ToolCase):
         out = self.ex("seq 1 200000")
         self.assertIn("0001-exec.txt", out)
         self.assertNotIn(str(self.root), out)
+
+    def test_hard_cap_2000_chars(self):
+        """改法 3：进历史的输出硬上限约 2000 字符，全量落 artifact。"""
+        out = self.ex("seq 1 5000")
+        self.assertLess(len(out), 2500)
+        self.assertIn("已截断", out)
+        arts = list(self.art.glob("*-exec.txt"))
+        self.assertEqual(len(arts), 1)
+        self.assertIn(arts[0].name, out)
+        full = arts[0].read_text(encoding="utf-8")
+        self.assertGreater(len(full), 10000)
+        self.assertTrue(full.startswith("1\n2\n"))
+        self.assertIn("5000\n", full)
+
+    def test_env_override_truncation_limits(self):
+        from unittest import mock
+        with mock.patch.dict(os.environ, {
+            "CICI_TOOL_HEAD_CHARS": "300",
+            "CICI_TOOL_TAIL_CHARS": "100",
+        }):
+            out = self.ex("seq 1 5000")
+        self.assertIn("已截断", out)
+        self.assertLess(len(out), 1000)
+        self.assertIn("1\n2", out)
+        self.assertIn("5000", out)
+
+    def test_invalid_env_truncation_falls_back(self):
+        from unittest import mock
+        with mock.patch.dict(os.environ, {
+            "CICI_TOOL_HEAD_CHARS": "abc",
+            "CICI_TOOL_TAIL_CHARS": "-5",
+        }):
+            out = self.ex("seq 1 5000")
+        self.assertIn("已截断", out)
+        self.assertLess(len(out), 2500)
 
     def test_binary_output_hexdumped(self):
         # 用当前解释器，不假设 PATH 里有 python3（Windows 上那是 Store 存根）
@@ -373,7 +410,8 @@ class TestDenySegments(ToolCase):
         self.assertIn("pw", self.dispatch("read_file", {"path": "secrets/db.txt"}))
 
         from cici.tools.files import DEFAULT_DENY
-        _, strict = build(self.work, self.art, deny=DEFAULT_DENY + ("secrets",))
+        _, strict = build(self.work, self.art, tools=["files"],
+                          deny=DEFAULT_DENY + ("secrets",))
         self.assertIn("拒绝", strict("read_file", {"path": "secrets/db.txt"}))
 
     def test_deny_is_case_insensitive(self):
@@ -406,7 +444,7 @@ class TestDenySegments(ToolCase):
 
     def test_build_deny_can_be_relaxed(self):
         """N-D：build(deny=()) 之后 .env 也能读——证明参数真的生效。"""
-        _, dispatch = build(self.work, self.art, deny=())
+        _, dispatch = build(self.work, self.art, tools=["files"], deny=())
         (self.work / ".env").write_text("ALLOWED=1", encoding="utf-8")
         out = dispatch("read_file", {"path": ".env"})
         self.assertIn("ALLOWED=1", out)

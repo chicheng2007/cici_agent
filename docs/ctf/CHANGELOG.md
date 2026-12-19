@@ -2,6 +2,47 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本约定见 `VERSIONING.md`。
 
+## [0.30.0] - 2026-12-19
+
+**按《为什么打不过 Pi——真正根因》改三件事：py 解释器与 exec 对齐、默认工具集收到 exec、工具结果进历史硬上限约 2000 字符。**
+unittest 409 → 421（+12），pytest 373 不变，cici_agentui 55 不变；ctf_lite 同步（36 条不变）。
+（原方案写的版本号 v0.29.0 已被上一轮占用并推远端，本轮按 MINOR 顺延为 v0.30.0。）
+
+### 变更
+
+- **py 解释器统一（改法 1）**：`py_session._resolve_python()` 按 **`CICI_PY`（给了直接用、不探）
+  → `shutil.which("python3")` → `shutil.which("python")` → `sys.executable`** 选解释器；
+  PATH 候选先跑 `-c "import sys"` 探活（timeout 5s，失败/异常顺延，避开 Windows Store 存根），
+  全部探不通回退 `sys.executable`；`_spawn()` 使用该结果；SPEC 描述补
+  「解释器 = PATH 里的 python3（CICI_PY 可指定）」
+- **默认工具集收到 exec 一个（改法 2）**：`BASE_TOOL_NAMES = ("exec",)`；`OPTIONAL_TOOLS` 加
+  `"files"`；`files.register()` 仅在 `enabled & {"files", "read_file", "write_file", "list_dir"}`
+  非空时挂载（旧 challenge.yaml 写旧名字仍兼容）；`_tool_lines` 兜底文案改
+  `- exec（外加按需挂载的工具）`；仓库 14 题 challenge.yaml 未改，想保留旧体验加 `files`
+- **工具结果硬上限约 2000 字符（改法 3）**：`output.HEAD_CHARS = 1500`、`TAIL_CHARS = 500`；
+  支持正整数环境变量 `CICI_TOOL_HEAD_CHARS` / `CICI_TOOL_TAIL_CHARS` 在 `render()` 里覆盖
+  （未设/非法/<=0 回退默认）；截断文案与 `art_sink` 机制不变；`render_text` 透传 `art_sink`，
+  `elf_evidence` 截断时自动落全量 artifact
+
+### 修复（上一轮复核）
+
+- `chat` / `bridge` / `resume` 的 `--steps <= 0` 也归一为 `None`（不限）；三处 `--steps` 帮助文案
+  补「0 或负数 = 不限」（`ctf` + `ctf_lite`）
+- `summary.json` 的 `reasoning_effort` 仅在 `thinking_supported(provider)` 为真时记录，
+  非 deepseek/glm 记 `null`（实际未发送该字段）
+- legacy `test_multiple_calls_in_one_step` 按并行工具语义改为不计执行顺序（修偶发 flake）
+
+### 测试（+12）
+
+- `test_py.py` 新增 `TestResolvePython` 6 条：`which python3` 优先 / `CICI_PY` 跳过探针 /
+  全 `which` 为空回退 `sys.executable` / 探针失败顺延 / 全失败回退 / SPEC 描述
+- `test_tools.py`：ToolCase 改 `tools=["files"]` 保住文件工具覆盖；新增硬上限 <2500 字符 +
+  artifact 全量内容、env 300/100 覆盖、非法 env 回退 3 条
+- `test_registry.py`：默认只挂 `exec`；`tools=["files"|"read_file"|"write_file"|"list_dir"]`
+  挂三件套
+- `test_evidence.py`：截断后从 artifact 解析完整 JSON
+- `test_round2.py`：chat/bridge/resume `--steps` 帮助文案、非思考供应商 summary `reasoning_effort=None`
+
 ## [0.29.0] - 2026-12-19
 
 **压 reasoning 实验基建：`--steps 0` 真正不限 + `--reasoning-effort` 正式参数 + summary 思考长度指标 + 题目级 `thinking_hint`。**

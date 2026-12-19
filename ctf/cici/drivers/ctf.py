@@ -76,7 +76,7 @@ def _tool_lines(specs: list[dict] | None,
                 meta_by_name: dict[str, dict] | None = None) -> str:
     """工具清单：优先用工具模块自带的 snippet，没有再从 description 切第一句兜底。"""
     if not specs:
-        return "- exec / read_file / write_file / list_dir（外加按需挂载的工具）"
+        return "- exec（外加按需挂载的工具）"
     meta_by_name = meta_by_name or {}
     lines: list[str] = []
     for spec in specs:

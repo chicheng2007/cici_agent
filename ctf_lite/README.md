@@ -74,7 +74,7 @@ TUI 里也可以直接 `/login` 选平台粘贴 key（写进 `ctf/.env`，`Ctrl+
 ctf/
 ├── cici/                    agent 本体（40 个 .py）
 │   ├── core/                内核：循环、预算、事件、记录、压缩、停滞、交互
-│   ├── tools/               工具：exec / read_file / write_file / list_dir / PTY 会话
+│   ├── tools/               工具：exec（基础）；files / py / elf_evidence / disasm / http / PTY 按需
 │   ├── drivers/             CTF 驱动：flag 判据（含 sha256）、system prompt、writeup
 │   └── cli/                 9 个命令
 ├── challenges/              11 道示例题（misc1 – misc11，含 challenge.yaml）

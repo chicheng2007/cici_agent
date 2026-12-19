@@ -2,10 +2,13 @@
 from __future__ import annotations
 
 import os
+import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from cici.tools import build
+from cici.tools import py_session
 
 
 class TestPySession(unittest.TestCase):
@@ -100,3 +103,62 @@ class TestPySession(unittest.TestCase):
         cleanup = self.dispatch.cleanup
         cleanup()
         cleanup()          # 二次调用不炸
+
+
+class TestResolvePython(unittest.TestCase):
+    """改法 1：py 解释器解析顺序与探活（mock，不真起进程）。"""
+
+    def _env(self, **overrides):
+        env = dict(os.environ)
+        env.pop("CICI_PY", None)
+        env.update(overrides)
+        return mock.patch.dict(os.environ, env, clear=True)
+
+    def test_prefers_which_python3(self):
+        which = lambda name: "/usr/bin/python3" if name == "python3" else "/usr/bin/python"
+        with self._env(), \
+             mock.patch.object(py_session.shutil, "which", side_effect=which), \
+             mock.patch.object(py_session.subprocess, "run",
+                               return_value=mock.Mock(returncode=0)) as run:
+            self.assertEqual(py_session._resolve_python(), "/usr/bin/python3")
+        self.assertEqual(run.call_args[0][0], ["/usr/bin/python3", "-c", "import sys"])
+        self.assertEqual(run.call_args[1].get("timeout"), 5)
+
+    def test_cici_py_override_skips_probe(self):
+        with self._env(CICI_PY="/opt/python/bin/python3"), \
+             mock.patch.object(py_session.subprocess, "run") as run, \
+             mock.patch.object(py_session.shutil, "which") as which:
+            self.assertEqual(py_session._resolve_python(), "/opt/python/bin/python3")
+        run.assert_not_called()
+        which.assert_not_called()
+
+    def test_which_none_falls_back_to_sys_executable(self):
+        with self._env(), \
+             mock.patch.object(py_session.shutil, "which", return_value=None), \
+             mock.patch.object(py_session.subprocess, "run",
+                               return_value=mock.Mock(returncode=0)):
+            self.assertEqual(py_session._resolve_python(), sys.executable)
+
+    def test_probe_failure_moves_to_next_candidate(self):
+        which = lambda name: {"python3": "/usr/bin/python3",
+                              "python": "/usr/bin/python"}[name]
+        with self._env(), \
+             mock.patch.object(py_session.shutil, "which", side_effect=which), \
+             mock.patch.object(py_session.subprocess, "run",
+                               side_effect=[mock.Mock(returncode=9009),
+                                            mock.Mock(returncode=0)]) as run:
+            self.assertEqual(py_session._resolve_python(), "/usr/bin/python")
+        self.assertEqual(run.call_count, 2)
+
+    def test_all_probes_fail_falls_back_to_sys_executable(self):
+        which = lambda name: {"python3": "/bad/python3",
+                              "python": "/bad/python"}[name]
+        with self._env(), \
+             mock.patch.object(py_session.shutil, "which", side_effect=which), \
+             mock.patch.object(py_session.subprocess, "run",
+                               return_value=mock.Mock(returncode=1)):
+            self.assertEqual(py_session._resolve_python(), sys.executable)
+
+    def test_spec_mentions_interpreter(self):
+        desc = py_session.SPEC["function"]["description"]
+        self.assertIn("解释器 = PATH 里的 python3（CICI_PY 可指定）", desc)

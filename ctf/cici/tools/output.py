@@ -5,16 +5,31 @@
 from __future__ import annotations
 
 import codecs
+import os
 from pathlib import Path
 from typing import Callable
 
 #: 单次命令留在内存里的上限，超过就 kill（防 yes / cat /dev/urandom 打爆内存）
 MAX_MEM_BYTES = 2 * 1024 * 1024
 #: 返回给模型的头 / 尾**字符数**。尾很重要：traceback、编译错误、最终结果都在尾部
-HEAD_CHARS = 6000
-TAIL_CHARS = 2000
+#: 硬上限约 2000 字符；环境变量 CICI_TOOL_HEAD_CHARS / CICI_TOOL_TAIL_CHARS 可覆盖
+HEAD_CHARS = 1500
+TAIL_CHARS = 500
 #: 二进制输出转 hexdump 的长度
 HEXDUMP_BYTES = 2048
+
+
+def _env_chars(name: str, default: int) -> int:
+    """读正整数环境变量覆盖值；没设 / 非法 / <=0 都用默认值。"""
+    raw = os.environ.get(name)
+    if not raw:
+        return default
+    try:
+        val = int(str(raw).strip())
+    except (TypeError, ValueError):
+        return default
+    return val if val > 0 else default
+
 
 #: 分隔线。刻意不用 `----`（diff / grep / man 输出里到处都是，
 #: 模型做正则或分段时容易误判工具输出结束）
@@ -125,10 +140,12 @@ def render(
     parts.append(" | ".join(status))
     parts.append(_SEPARATOR)
 
+    head_chars = _env_chars("CICI_TOOL_HEAD_CHARS", HEAD_CHARS)
+    tail_chars = _env_chars("CICI_TOOL_TAIL_CHARS", TAIL_CHARS)
     text = None if binary else data.decode("utf-8", "replace")
     truncated = binary and total > HEXDUMP_BYTES
     if not binary:
-        truncated = total > len((text or "")[: HEAD_CHARS + TAIL_CHARS].encode("utf-8"))
+        truncated = total > len((text or "")[: head_chars + tail_chars].encode("utf-8"))
 
     # 没有现成 artifact 时，超限就自动落一份，保证模型总有路可回溯
     if truncated and artifact is None and art_sink is not None:
@@ -151,8 +168,8 @@ def render(
     elif not truncated:
         parts.append(text or "")
     else:
-        head = (text or "")[:HEAD_CHARS]
-        tail = (text or "")[-TAIL_CHARS:]
+        head = (text or "")[:head_chars]
+        tail = (text or "")[-tail_chars:]
         omitted = max(total - len(head.encode("utf-8")) - len(tail.encode("utf-8")), 0)
         tip = f"...[已截断 {omitted:,} 字节"
         if artifact:

@@ -409,7 +409,8 @@ def run_once(spec: RunSpec, on_event=None) -> dict:
     from ..drivers import find_flag
     summary = {
         "run": tag, "provider": provider, "model": spec.model,
-        "reasoning_effort": resolve_reasoning_effort(spec.reasoning_effort),
+        "reasoning_effort": (resolve_reasoning_effort(spec.reasoning_effort)
+                             if thinking_supported(provider) else None),
         "reasoning_chars_total": reasoning_chars_total,
         "reasoning_chars_avg": (reasoning_chars_total / reasoning_segments
                                 if reasoning_segments else 0),

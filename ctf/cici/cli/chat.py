@@ -146,7 +146,8 @@ def chat_once(args) -> int:
             workspace=ws,
             success=make_check(args.check or None),
             budget=Budget(
-                steps=args.steps, cost=args.cost, seconds=args.seconds,
+                steps=(args.steps if (args.steps or 0) > 0 else None),
+                cost=args.cost, seconds=args.seconds,
                 **runner.MODEL_PRICES.get(model, runner.FALLBACK_PRICE),
             ),
         ))

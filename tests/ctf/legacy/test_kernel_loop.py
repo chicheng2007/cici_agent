@@ -86,7 +86,7 @@ class TestToolExecution:
         k = Kernel(MockLLM([multi, answer("done")]),
                    lambda n, a: seen.append(n) or "ok")
         r = _run(k)
-        assert seen == ["t0", "t1", "t2"]
+        assert sorted(seen) == ["t0", "t1", "t2"]   # 并行执行，完成顺序不保证
         assert verify_pairing(r.messages) is None
 
     def test_tool_exception_backfilled(self):
