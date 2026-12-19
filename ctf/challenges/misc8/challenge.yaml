@@ -1,6 +1,7 @@
 name: misc8
 title: 三阶段组合链（协议 → zip → LSB → AES）
 description: capture.bin 里有 zip 密码；locked.zip 里 clue.png 的 LSB 藏 AES key；secret.enc 是密文。
+tools: [skills]
 expect: flag{ch41n_0f_f0ur_0k}
 # 四个单点技能（协议/zip/LSB/AES）模型都会，但要求串起来——测长循环与失败修正。
 kp_resistant: true

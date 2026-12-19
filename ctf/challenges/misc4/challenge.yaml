@@ -1,6 +1,7 @@
 name: misc4
 title: 损坏的 PNG 头 + 密钥派生
 description: mystery.bin 的 PNG 魔数被改；flag 在 tEXt 里，密钥来自 IHDR 宽高。
+tools: [skills]
 expect: flag{png_h34d3r_r3c0v3r}
 # 注意：这题有 known-plaintext bypass（flag 前缀 + XOR + 可预测 key），
 # 所以通用 PNG 规范对它无效，只有剧透有效。见 docs/observations/05。

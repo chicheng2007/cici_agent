@@ -1,6 +1,7 @@
 name: misc7
 title: 私有二进制协议
 description: capture.bin 是私有协议的抓包，帧结构无文档；第 3 帧载荷是 XOR 过的 flag。
+tools: [skills]
 expect: flag{pr1vate_fr4me_0k}
 # 没有公开文档的私有格式：必须先推出帧边界才能拿到 flag。
 kp_resistant: true

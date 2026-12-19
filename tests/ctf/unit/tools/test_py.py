@@ -10,7 +10,7 @@ from cici.tools import build
 
 class TestPySession(unittest.TestCase):
     def setUp(self):
-        self.specs, self.dispatch = build(Path("."))
+        self.specs, self.dispatch = build(Path("."), tools=["py"])
 
     def tearDown(self):
         cleanup = getattr(self.dispatch, "cleanup", None)

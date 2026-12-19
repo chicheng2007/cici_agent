@@ -113,8 +113,8 @@ def system_prompt(workspace: Path, hint: str | None = None,
         )
     if has_skills:
         text += (
-            "\n有一些现成的解题套路（技能）。开工前先 list_skills 看一眼，"
-            "有 when 描述匹配当前任务的，就用 use_skill(name) 取它的步骤照做。"
+            "\n有一些现成的解题套路（技能）。开工前先 skill() 看一眼，"
+            "有 when 描述匹配当前任务的，就用 skill(name) 取它的步骤照做。"
             "不匹配就别取——技能里写着具体工具名和顺序，乱用反而绕远。\n"
         )
     if mcp_tools:

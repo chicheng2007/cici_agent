@@ -95,12 +95,31 @@ class TestBuildAssembly(unittest.TestCase):
     """组装：哪些工具开、哪些不开。"""
 
     def test_base_tools_always(self):
+        """不带 tools 参数时只挂基础四个。"""
         from cici.tools import build
         with tempfile.TemporaryDirectory() as td:
             specs, dispatch = build(td)
             names = [s["function"]["name"] for s in specs]
-        self.assertEqual(names, ["exec", "read_file", "write_file", "list_dir", "py", "elf_evidence"])
+        self.assertEqual(names, ["exec", "read_file", "write_file", "list_dir"])
         self.assertTrue(callable(getattr(dispatch, "cleanup", None)))
+
+    def test_optional_tools_by_flag(self):
+        """可选工具按 tools=[...] 启（按题型启用）；没写就不挂。"""
+        from cici.tools import build
+        with tempfile.TemporaryDirectory() as td:
+            s1, _ = build(td, tools=["py"])
+            n1 = [s["function"]["name"] for s in s1]
+            self.assertIn("py", n1)
+            self.assertNotIn("elf_evidence", n1)
+
+            s2, _ = build(td, tools=["elf_evidence"])
+            n2 = [s["function"]["name"] for s in s2]
+            self.assertIn("elf_evidence", n2)
+            self.assertNotIn("py", n2)
+
+            s3, _ = build(td, tools=[])
+            self.assertEqual([s["function"]["name"] for s in s3],
+                             ["exec", "read_file", "write_file", "list_dir"])
 
     def test_hints_only_when_given(self):
         from cici.tools import build
@@ -119,16 +138,16 @@ class TestBuildAssembly(unittest.TestCase):
             book = SkillBook([Skill(name="alpha", when="场景", body="步骤")])
             specs, dispatch = build(td, Path(td) / "art", skills=book)
             names = [x["function"]["name"] for x in specs]
-            self.assertIn("list_skills", names)
-            self.assertIn("alpha", dispatch("list_skills", {}))
-            self.assertIn("步骤", dispatch("use_skill", {"name": "alpha"}))
+            self.assertIn("skill", names)
+            self.assertIn("alpha", dispatch("skill", {}))
+            self.assertIn("步骤", dispatch("skill", {"name": "alpha"}))
 
     def test_empty_book_does_not_mount(self):
         from cici.skills import SkillBook
         from cici.tools import build
         with tempfile.TemporaryDirectory() as td:
             specs, _ = build(td, Path(td) / "art", skills=SkillBook([]))
-            self.assertNotIn("list_skills", [x["function"]["name"] for x in specs])
+            self.assertNotIn("skill", [x["function"]["name"] for x in specs])
 
     def test_artifact_seq_continues_across_builds(self):
         """同一目录再 build 一次，artifact 序号接着往下，不覆盖旧的。"""

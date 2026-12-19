@@ -31,7 +31,7 @@ PROFILES: dict[str, set[str] | None] = {
     "full": None,                                   # 不过滤
     "execonly": {"exec"},
     "filesonly": {"read_file", "write_file", "list_dir"},
-    "nocore": {"session_start", "session_send", "session_recv", "session_close"},
+    "nocore": {"session"},
 }
 
 _orig_build = runner.build

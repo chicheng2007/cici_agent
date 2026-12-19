@@ -1,6 +1,7 @@
 name: misc6
 title: LSB 隐写
 description: 32×32 PNG，flag 的比特分散在像素 RGB 的最低位；元数据里没有东西。
+tools: [skills]
 expect: flag{lsb_st3g_0k}
 # 标准 LSB steg：知道手法才解得开，不知道就只能徒劳 grep。
 # 与 misc5 的区别：key 不在 IDAT 前缀（那是「猜布局」），而是规范内的像素数据。

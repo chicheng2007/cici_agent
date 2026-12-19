@@ -224,15 +224,19 @@ def run_once(spec: RunSpec, on_event=None) -> dict:
 
     # 技能目录：引擎根下的 skills/（没有就空）
     skill_book = SkillBook(load_skills(skills_dir()))
+    # 按题型启用：基础四个永远有，其余看 challenge.yaml 的 tools:
+    enabled = set(spec.tools)
 
     specs, dispatch = build(ws, run_dir / "artifacts",
-                            hints=spec.hints_library, hint_budget=spec.hint_budget,
-                            pty=spec.pty,
+                            tools=enabled, hint_budget=spec.hint_budget,
+                            hints=spec.hints_library if "hint" in enabled else None,
+                            pty="pty" in enabled,
                             # flag 只进 PTY 子进程的环境：不污染 runner 的 os.environ，
                             # 模型读 /proc/<runner>/environ 就拿不到
                             session_env={"CICI_FLAG": spec.expect} if spec.expect else None,
-                            skills=skill_book if len(skill_book) else None,
-                            mcp=McpHub(spec.mcp_servers, cwd=ws) if spec.mcp_servers else None)
+                            skills=(skill_book if ("skills" in enabled and len(skill_book)) else None),
+                            mcp=(McpHub(spec.mcp_servers, cwd=ws)
+                                 if ("mcp" in enabled and spec.mcp_servers) else None))
     llm = OpenAILLM(base_url=BASES[provider], api_key=key, model=spec.model, timeout=300)
     rec = Recorder(run_dir / "transcript.jsonl", model=spec.model)
 
@@ -262,9 +266,10 @@ def run_once(spec: RunSpec, on_event=None) -> dict:
 
     kernel = Kernel(
         llm=llm, dispatch=dispatch, tools=specs,
-        system=system_prompt(ws, spec.hint, list(spec.hints_library or {}) or None,
-                             has_skills=bool(len(skill_book)),
-                                                          tools=specs),
+        system=system_prompt(ws, spec.hint,
+                             (list(spec.hints_library) or None) if "hint" in enabled else None,
+                             has_skills=("skills" in enabled and bool(len(skill_book))),
+                             tools=specs),
         escape_after=(make_escape(spec.escape_hint, after_steps=spec.escape_after)
                       if spec.escape_hint else None),
         stagnation_threshold=spec.stagnation_threshold,

@@ -1,11 +1,11 @@
 """交互式会话：给 pwn / 需要 stdin-stdout 双向的题用。
 
-基于 POSIX pty（标准库），不依赖 pwntools。四个工具：
+基于 POSIX pty（标准库），不依赖 pwntools。一个工具 session，action 选动作：
 
-    session_start  command  -> sid
-    session_send   sid, text|hex
-    session_recv   sid, timeout, wait
-    session_close  sid
+    session(action="start", command=...)                 -> sid
+    session(action="send",  sid=..., text=... | hex=...)
+    session(action="recv",  sid=..., timeout=..., wait=...)
+    session(action="close", sid=...)
 
 为什么要 PTY 而不是 exec：
     `printf 'A'*72 | ./vuln` 是一次性的、拿不到提示符、没法读回「程序在等输入」这件事。
@@ -132,77 +132,35 @@ class Session:
             pass
 
 
-SPECS: list[dict] = [
-    {
-        "type": "function",
-        "function": {
-            "name": "session_start",
-            "description": (
-                "在 PTY 里启动一个交互式子进程（如 ./vuln），返回会话 id。"
-                "用于需要双向交互的题（pwn / 菜单程序）。命令按 shell 规则分词，不经过 shell。"
-            ),
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "command": {"type": "string", "description": "如 ./vuln 或 python3 exp.py"},
-                    "argv": {"type": "array", "items": {"type": "string"},
-                             "description": "可选的显式参数列表（优先于 command）"},
-                },
-                "required": ["command"],
+SPEC: dict = {
+    "type": "function",
+    "function": {
+        "name": "session",
+        "description": (
+            "PTY 交互会话（pwn / 菜单程序用）。action: "
+            "start（启动，给 command / argv）｜ send（发数据，给 sid + text 或 hex）｜ "
+            "recv（读输出，给 sid，可带 timeout / wait）｜ close（结束，给 sid）。"
+            "二进制载荷（含 \\x00）用 hex 发；text 不会自动加换行，需要就自己写 \\n。"
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": ["start", "send", "recv", "close"],
+                           "description": "要做什么"},
+                "command": {"type": "string",
+                            "description": "start: 如 ./vuln 或 python3 exp.py（按 shell 规则分词）"},
+                "argv": {"type": "array", "items": {"type": "string"},
+                         "description": "start: 可选的显式参数列表（优先于 command）"},
+                "sid": {"type": "string", "description": "会话 id（start 返回，如 s1）"},
+                "text": {"type": "string", "description": "send: 按 UTF-8 发送"},
+                "hex": {"type": "string", "description": "send: 十六进制串，如 41414141"},
+                "timeout": {"type": "number", "description": "recv: 秒，默认 1，上限 30"},
+                "wait": {"type": "string", "description": "recv: 等到这个子串出现就返回"},
             },
+            "required": ["action"],
         },
     },
-    {
-        "type": "function",
-        "function": {
-            "name": "session_send",
-            "description": (
-                "向会话写数据。二进制载荷（含 \\x00）请用 hex，例如 hex=\"41...\"。"
-                "text 和 hex 二选一；text 不会自动加换行，需要就自己写 \\n。"
-            ),
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "sid": {"type": "string"},
-                    "text": {"type": "string", "description": "按 UTF-8 发送"},
-                    "hex": {"type": "string", "description": "十六进制串，如 41414141"},
-                },
-                "required": ["sid"],
-            },
-        },
-    },
-    {
-        "type": "function",
-        "function": {
-            "name": "session_recv",
-            "description": (
-                "读会话输出，最多等 timeout 秒（默认 1，上限 30）。"
-                "给了 wait 就在出现该子串时提前返回。非文本字节以 hexdump 显示。"
-            ),
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "sid": {"type": "string"},
-                    "timeout": {"type": "number", "description": "秒，默认 1"},
-                    "wait": {"type": "string", "description": "等到这个子串出现就返回"},
-                },
-                "required": ["sid"],
-            },
-        },
-    },
-    {
-        "type": "function",
-        "function": {
-            "name": "session_close",
-            "description": "结束会话并回收子进程。用完请调用（否则工作区结束时会自动清理）。",
-            "parameters": {
-                "type": "object",
-                "properties": {"sid": {"type": "string"}},
-                "required": ["sid"],
-            },
-        },
-    },
-]
+}
 
 
 class Manager:
@@ -248,7 +206,7 @@ class Manager:
 
 
 def register(reg: Registry, ctx: BuildContext) -> None:
-    """挂上四个会话工具。没有 PTY（Windows）时什么都不做。"""
+    """挂上 session 工具（一个工具，action 选动作）。没有 PTY（Windows）时什么都不做。"""
     if not HAS_PTY:
         return
 
@@ -257,55 +215,60 @@ def register(reg: Registry, ctx: BuildContext) -> None:
     mgr = Manager(ctx.workspace, ctx.extras.get("session_env"))
     ctx.extras["pty_manager"] = mgr         # build 结束时由调用方 cleanup
 
-    for spec in SPECS:
-        name = spec["function"]["name"]
-        reg.add(name, spec, lambda args, _n=name: _dispatch(mgr, _n, args, render))
+    def handler(args: dict) -> str:
+        return _dispatch(mgr, str((args or {}).get("action") or ""), args or {}, render)
+
+    reg.add("session", SPEC, handler)
 
 
-def _dispatch(mgr: Manager, name: str, args: dict, render) -> str:
+def _dispatch(mgr: Manager, action: str, args: dict, render) -> str:
+    action = action.strip().lower()
     sid = str(args.get("sid") or "")
-    if name == "session_start":
+
+    if action == "start":
         new_sid, err = mgr.start(str(args.get("command") or ""), args.get("argv") or None)
         if err:
-            return render(tool=name, call=str(args.get("command") or "")[:60],
+            return render(tool="session", call=f"start {str(args.get('command') or '')[:50]}",
                           data=err.encode(), exit_code=1)
         cmd = " ".join(mgr.sessions[new_sid].argv)
-        return render(tool=name, call=cmd[:80], exit_code=0,
+        return render(tool="session", call=f"start {cmd[:70]}", exit_code=0,
                       data=(f"已启动 {new_sid}：{cmd}" + chr(10)
-                            + f"（用 session_recv {new_sid} 读输出）").encode())
+                            + f"（用 session(action=recv, sid={new_sid}) 读输出）").encode())
+
+    if action not in ("send", "recv", "close"):
+        return render(tool="session", call=action[:40], exit_code=1,
+                      data=f"未知 action：{action}（可选 start / send / recv / close）".encode())
 
     sess = mgr.get(sid)
     if not sess:
-        return render(tool=name, call=sid, exit_code=1,
+        return render(tool="session", call=sid, exit_code=1,
                       data=f"没有会话 {sid}（可用的：{', '.join(mgr.sessions) or '无'}）".encode())
 
-    if name == "session_send":
+    if action == "send":
         if args.get("hex"):
             try:
                 data = bytes.fromhex(str(args["hex"]))
             except ValueError as e:
-                return render(tool=name, call=sid, exit_code=1,
+                return render(tool="session", call=sid, exit_code=1,
                               data=f"hex 解析失败：{e}".encode())
         else:
             data = str(args.get("text") or "").encode()
         if not data:
-            return render(tool=name, call=sid, exit_code=1, data="没有要发送的内容".encode())
+            return render(tool="session", call=sid, exit_code=1, data="没有要发送的内容".encode())
         try:
             n = sess.send(data)
         except OSError as e:
-            return render(tool=name, call=sid, exit_code=1,
+            return render(tool="session", call=sid, exit_code=1,
                           data=f"写入失败（可能已退出）：{e}".encode())
-        return render(tool=name, call=f"{sid} ({n} 字节)", data=b"", exit_code=0)
+        return render(tool="session", call=f"{sid} ({n} 字节)", data=b"", exit_code=0)
 
-    if name == "session_recv":
+    if action == "recv":
         body = sess.recv(float(args.get("timeout") or 1.0), args.get("wait") or None)
         state = "运行中" if sess.alive() else f"已退出（{sess.proc.returncode}）"
-        return render(tool=name, call=f"{sid} {state}",
+        return render(tool="session", call=f"{sid} {state}",
                       data=body or "（无输出）".encode(), exit_code=0)
 
-    if name == "session_close":
-        ok = mgr.close(sid)
-        return render(tool=name, call=sid, exit_code=0 if ok else 1,
-                      data=(f"{sid} 已结束" if ok else f"没有会话 {sid}").encode())
-
-    return render(tool=name, call=sid, exit_code=1, data=f"未知会话工具：{name}".encode())
+    # action == "close"
+    ok = mgr.close(sid)
+    return render(tool="session", call=sid, exit_code=0 if ok else 1,
+                  data=(f"{sid} 已结束" if ok else f"没有会话 {sid}").encode())

@@ -203,7 +203,14 @@ def cmd_resume(args) -> int:
         print(f"{provider} 没有 key")
         return 2
     ws = run_dir / "workspace"
-    specs, dispatch = build(ws, run_dir / "artifacts")
+    tools: list[str] = []
+    ch_path = runner.ROOT / "challenges" / str(s.get("challenge") or "")
+    if (ch_path / "challenge.yaml").exists():
+        try:
+            tools = config.load(ch_path).tools
+        except Exception:
+            tools = []
+    specs, dispatch = build(ws, run_dir / "artifacts", tools=tools)
     llm = OpenAILLM(base_url=runner.BASES[provider], api_key=key, model=model, timeout=300)
     rec = Recorder(run_dir / "transcript.jsonl", model=model)
     kernel = Kernel(llm=llm, dispatch=dispatch, tools=specs,

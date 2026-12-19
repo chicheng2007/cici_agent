@@ -44,6 +44,9 @@ class Challenge:
     escape_after: int = 14
     #: 是否需要 PTY 会话工具（pwn 交互题）
     pty: bool = False
+    #: 按题型启用的可选工具（challenge.yaml 的 tools:）：py / elf_evidence / pty / skills / hint / mcp
+    #: 基础四个（exec/read_file/write_file/list_dir）永远挂；这里没写就只挂基础四个
+    tools: list[str] = field(default_factory=list)
     #: 不复制进 workspace 的文件（如 pwn 题的 flag.txt：复制进去就能直接 cat）
     secret_files: list[str] = field(default_factory=list)
     #: int（全局）或 dict（按 hint 档分：A 要 5、C 只要 2）
@@ -122,6 +125,11 @@ def load(path: str | Path) -> Challenge:
     else:
         repeats = max(int(repeats_raw or 1), 1)
 
+    tools = _as_str_list(raw.get("tools"))
+    pty_flag = bool(raw.get("pty") or False)
+    if pty_flag and "pty" not in tools:   # 旧写法 pty: true == tools 里带 pty
+        tools.append("pty")
+
     return Challenge(
         path=p.parent,
         name=name,
@@ -137,7 +145,8 @@ def load(path: str | Path) -> Challenge:
         hint_budget=int(raw.get("hint_budget", 2) or 2),
         escape_hint=str(raw.get("escape_hint") or ""),
         escape_after=int(raw.get("escape_after", 14) or 14),
-        pty=bool(raw.get("pty") or False),
+        pty=pty_flag,
+        tools=tools,
         secret_files=[str(x) for x in (raw.get("secret_files") or [])],
         repeats=repeats,
     )

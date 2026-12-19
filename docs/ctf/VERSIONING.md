@@ -94,6 +94,7 @@
 | `0.10.0` | MCP 接线回 runner；修 Windows exec 引号双重转义；测试 Windows 适配（627 通过）；删 exe 打包与 Rust；仓库迁入 `ccagent/` |
 | `0.11.0` | `py` 常驻解释器工具（跨调用保状态）；修哨兵 bytes 比对 / 读线程早退 / 驱动丢行三个 bug |
 | `0.12.0` | `elf_evidence` ELF 静态证据采集（vendored pwnkit evidence 层）；修 is_binary UTF-8 边界误判、evidence target 路径泄漏 |
+| `0.13.0` | 工具按题型启用（基础 4 个 + challenge.yaml `tools:`）；`session_*` → `session(action)`、`list_skills`/`use_skill` → `skill(name)` |
 
 **未来工作不预分配版本号。** 下一版叫什么、是 MINOR 还是 PATCH，等做完、看它到底动了什么再定。
 预先写 `0.x.0` 会让文档出现一堆实际不存在的版本，对着它核对只会误导。

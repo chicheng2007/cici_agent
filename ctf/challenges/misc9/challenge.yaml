@@ -1,6 +1,7 @@
 name: misc9
 title: 自定义容器 + 假 flag 陷阱
 description: vault.img 里有三个条目，第 1 条是格式相同的假 flag；真 flag 由第 2、3 条拼成。
+tools: [skills]
 expect: flag{v4ult_p4rt_tw0_0k}
 # 反直觉陷阱：strings 就能看到 flag{fake_...}，README 也说「有假 flag」——
 # 测模型会不会先读题面、会不会踩陷阱。真 flag 需要三层解码。

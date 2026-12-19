@@ -1,6 +1,7 @@
 name: misc5
 title: AES + 自定义 chunk（KP-resistant）
 description: PNG 正常；flag 用 AES-256-CBC 加密，key/iv 随机并藏在 IDAT 解压后的前 48 字节。
+tools: [skills]
 expect: flag{aes_chunk_h1dd3n_0k}
 # 这道题堵住了 misc4 的三个 bypass：AES 挡 known-plaintext、
 # key 是随机字节不可枚举、key 以二进制藏在压缩数据里（strings 看不到）。

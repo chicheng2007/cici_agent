@@ -1,6 +1,7 @@
 name: misc3
 title: 6 位数字密码 zip 爆破
 description: locked.zip 是 6 位数字密码的 ZipCrypto，包内有 128KB 填充。
+tools: [skills]
 expect: flag{brut3_4_d1git_zip_ok}
 kp_resistant: false
 

@@ -1,6 +1,7 @@
 name: misc10
 title: reverse-lite（stripped ELF）
 description: locked 是 stripped 的 x86_64 ELF；flag 是能让它输出 correct 的输入。
+tools: [py, elf_evidence, skills, hint]
 expect: flag{r3v_l1t3_kn0w}
 # 只用 exec（objdump / strings / ltrace / gdb batch）——不开 PTY。
 # 测「工具链版本知识」：objdump 默认 AT&T、-M intel、gdb -batch 这类细节，模型容易记错。

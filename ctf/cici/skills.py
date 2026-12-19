@@ -11,16 +11,16 @@
     2. `.rodata` 里找常量表
     3. 反算
 
-模型通过两个工具用它：
+模型通过一个 `skill` 工具用它（不带 name 列目录，带 name 取正文）：
 
-    list_skills()        -> 名字 + when + tags（不返回正文，省 token）
-    use_skill(name)      -> 正文（注入上下文一次）
+    skill()              -> 名字 + when + tags（不返回正文，省 token）
+    skill(name)          -> 正文（注入上下文一次）
 
 设计取舍：
 
 - **不自动注入**。技能是"模型自己判断用不用"的，而不是每次都塞进 prompt——
   否则 20 个技能会把上下文吃光（misc5–8 的 hint 实验已经证明：静态给方向没有收益）。
-- **正文只在调用时进上下文**，且用 `use_skill` 的返回值带进去，天然留在历史里。
+- **正文只在调用时进上下文**，且用 `skill(name)` 的返回值带进去，天然留在历史里。
 - 技能目录可以是引擎根下的 `skills/`，也可以由 `--skills-dir` 指定。
 """
 from __future__ import annotations
@@ -120,7 +120,7 @@ class SkillBook:
         """只给名字/场景/标签——绝不给正文。"""
         if not self.skills:
             return "（没有可用的技能）"
-        lines = [f"共 {len(self.skills)} 个技能（用 use_skill(name) 取正文）："]
+        lines = [f"共 {len(self.skills)} 个技能（用 skill(name) 取正文）："]
         for s in self.skills.values():
             lines.append(f"- {s.summary()}")
         return "\n".join(lines)
@@ -136,29 +136,3 @@ class SkillBook:
         return f"{head}\n\n{s.body}"
 
 
-#: 两个工具的 schema（由 tools.build 挂上）
-SKILL_SPECS: list[dict] = [
-    {
-        "type": "function",
-        "function": {
-            "name": "list_skills",
-            "description": "列出可用的技能（只给名字和适用场景，不含正文）。",
-            "parameters": {"type": "object", "properties": {}, "required": []},
-        },
-    },
-    {
-        "type": "function",
-        "function": {
-            "name": "use_skill",
-            "description": (
-                "取一个技能的完整步骤。先 list_skills 看有哪些，"
-                "只在当前任务确实匹配它的 when 时调用。"
-            ),
-            "parameters": {
-                "type": "object",
-                "properties": {"name": {"type": "string", "description": "技能名"}},
-                "required": ["name"],
-            },
-        },
-    },
-]

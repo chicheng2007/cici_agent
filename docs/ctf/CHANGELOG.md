@@ -2,6 +2,34 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本约定见 `VERSIONING.md`。
 
+## [0.13.0] - 2026-12-18
+
+**工具按题型启用（tool gating）：基础只留四个，其余看 challenge.yaml 的 `tools:`；顺手把
+`session_*` 四个并成一个 `session(action=…)`、`list_skills` / `use_skill` 并成一个 `skill(name=…)`。**
+unittest 281 → 283（+2 条 gating 测试），pytest 373 不变。
+
+### 基础四个 + `tools:` 开关
+
+- `cici/tools/__init__.py`：`build(..., tools=[...])` 新增开关 `py` / `elf_evidence` / `pty`
+  （`skills` / `hint` / `mcp` 仍是「传了对象才挂」）。不传 `tools` 就只挂基础四个：
+  `exec` / `read_file` / `write_file` / `list_dir`。
+- `challenge.yaml` 新增 `tools:` 字段（`cici/cli/config.py` 解析；旧写法 `pty: true` 等价于
+  `tools` 里带 `pty`）。11 道题按题型标好：misc1–9 `[skills]`；misc10
+  `[py, elf_evidence, skills, hint]`；misc11 `[py, elf_evidence, pty, skills, hint]`。
+- `runner.py` 按 `spec.tools` 传对象（不给就不传 hints / skills），`system_prompt` 的
+  `has_skills` / hint scopes 也只看是否真的挂了对应工具。
+- 实测工具数：misc1–9 8 → 5；misc10 9 → 8；misc11 13 → 9。
+- `chat` / `bridge` 固定挂 `py` + `elf_evidence` + `skills`；`resume` 按原 challenge 的 `tools` 恢复。
+
+### 合并同类工具
+
+- `pty_session.py`：`session_start/send/recv/close` 四个并成一个 `session`，`action` 选
+  `start | send | recv | close`（参数并到一个 schema：`command` / `argv` / `sid` / `text` /
+  `hex` / `timeout` / `wait`）。
+- `skills_tool.py`：`list_skills` + `use_skill` 并成 `skill` —— 不带 `name` 列技能，
+  带 `name` 取正文。`skills.py` 里重复的 `SKILL_SPECS` 删除（只剩 `skills_tool.SKILL_SPEC`）。
+- `drivers/ctf.py` 的 system prompt 文案同步（`skill()` / `skill(name)`）。
+
 ## [0.12.0] - 2026-12-18
 
 **新增 `elf_evidence` 工具：ELF 二进制静态证据采集（vendored pwnkit evidence 层）。**

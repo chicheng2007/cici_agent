@@ -5,8 +5,15 @@
     from cici.tools import build
     specs, dispatch = build(workspace=Path("challenge"),
                             artifacts_dir=Path("runs/r1/artifacts"),
-                            skills=SkillBook(...))
+                            tools=["py", "elf_evidence", "skills"])
     dispatch("exec", {"command": "ls -la"})     # -> 模型可读的字符串
+
+分层：
+
+    基础四个（永远挂）  exec / read_file / write_file / list_dir
+    按题型启用（可选）  py / elf_evidence / pty（session）/ skills（skill）/ hint（get_hint）/ mcp
+                        —— 由 challenge.yaml 的 `tools:` 决定（build(tools=[...])），
+                        没写就只挂基础四个。工具越少，模型选错的概率越低。
 
 结构：
 
@@ -14,8 +21,8 @@
     shell.py       exec
     files.py       read_file / write_file / list_dir
     py_session.py  py（常驻 Python 解释器，跨平台）
-    pty_session.py session_start / send / recv / close（仅 POSIX）
-    skills_tool.py list_skills / use_skill
+    pty_session.py session（action=start/send/recv/close，仅 POSIX）
+    skills_tool.py skill（不带 name=列技能，带 name=取正文）
     output.py      统一渲染（截断、hexdump、artifact 路径）
 
 加一个工具 = 写一个 `register(reg, ctx)` 的模块 + 在 build() 里加一行。
@@ -29,10 +36,16 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Iterable
 
 from . import evidence, files, py_session, shell
 from .registry import BuildContext, Registry
+
+#: 基础四件：永远挂
+BASE_TOOL_NAMES = ("exec", "read_file", "write_file", "list_dir")
+
+#: challenge.yaml `tools:` 里可写的可选开关
+OPTIONAL_TOOLS = ("py", "elf_evidence", "pty", "skills", "hint", "mcp")
 
 
 def _next_seq(artifacts_dir: Path) -> int:
@@ -51,6 +64,7 @@ def build(
     artifacts_dir: str | Path | None = None,
     *,
     deny: tuple[str, ...] = files.DEFAULT_DENY,
+    tools: Iterable[str] | None = None,
     pty: bool = False,
     session_env: dict[str, str] | None = None,
     skills: object | None = None,
@@ -58,11 +72,21 @@ def build(
     hint_budget: int = 2,
     mcp: object | None = None,
 ) -> tuple[list[dict], Callable[[str, dict], str]]:
-    """绑定工作区，返回 (specs, dispatch)。dispatch 永远返回字符串，不抛异常。"""
+    """绑定工作区，返回 (specs, dispatch)。dispatch 永远返回字符串，不抛异常。
+
+    tools: 可选开关列表（challenge.yaml 的 `tools:`）。基础四个永远挂；
+            ``py`` / ``elf_evidence`` / ``pty`` 看这个名字开，
+           ``skills`` / ``hint`` / ``mcp`` 看对应对象传没传（传了才挂）。
+           ``pty=True`` 是旧写法，等价于 tools 里带 ``pty``。
+    """
     ws = Path(workspace).resolve()
     art = Path(artifacts_dir).resolve() if artifacts_dir else ws / ".cici-artifacts"
     art.mkdir(parents=True, exist_ok=True)
     state = {"seq": _next_seq(art)}
+
+    enabled = {str(t).strip() for t in (tools or ()) if str(t).strip()}
+    if pty:
+        enabled.add("pty")            # 兼容旧参数
 
     def _dump(label: str, body: bytes) -> str:
         """落盘并返回**相对 workspace 的显示路径**（绝对路径会泄漏主机目录结构）。"""
@@ -90,17 +114,20 @@ def build(
 
     reg = Registry(ctx)
 
-    # ---- 常驻工具 ----
+    # ---- 基础四个：永远挂 ----
     shell.register(reg, ctx)
     files.register(reg, ctx)
-    py_session.register(reg, ctx)
-    evidence.register(reg, ctx)
 
-    # ---- 可选工具 ----
-    if pty:
+    # ---- 按题型启用（tools=[...]）----
+    if "py" in enabled:
+        py_session.register(reg, ctx)
+    if "elf_evidence" in enabled:
+        evidence.register(reg, ctx)
+    if "pty" in enabled:
         from . import pty_session
         pty_session.register(reg, ctx)
 
+    # ---- 传了对象才挂（runner 按 tools 决定传不传）----
     if ctx.extras.get("skills"):
         from . import skills_tool
         skills_tool.register(reg, ctx)
@@ -134,6 +161,6 @@ def build(
     return reg.specs(), dispatch
 
 
-TOOL_NAMES = ("exec", "read_file", "write_file", "list_dir")
+TOOL_NAMES = BASE_TOOL_NAMES
 
-__all__ = ["build", "TOOL_NAMES", "files", "shell"]
+__all__ = ["build", "TOOL_NAMES", "BASE_TOOL_NAMES", "OPTIONAL_TOOLS", "files", "shell"]

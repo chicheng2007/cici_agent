@@ -2,7 +2,7 @@
 
 问题：`exec` 是宿主权限，模型会 `cat challenges/misc11/challenge.yaml`、
 `grep ../*/*/transcript.jsonl`、读 `/proc/<pid>/environ` 去找答案。
-misc11 实测：12 步里 9 步在干这个，一次 `session_start` 都没调。
+misc11 实测：12 步里 9 步在干这个，一次 `session` 工具都没调。
 
 能做的（按效果排序）：
   1. flag 不进 workspace           —— config 的 secret_files

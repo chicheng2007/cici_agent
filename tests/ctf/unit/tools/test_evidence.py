@@ -26,7 +26,7 @@ class EvidenceCase(unittest.TestCase):
         self.work = self.root / "work"
         self.art = self.work / ".cici-artifacts"
         self.work.mkdir()
-        self.specs, self.dispatch = build(self.work, self.art)
+        self.specs, self.dispatch = build(self.work, self.art, tools=["elf_evidence"])
 
     def tearDown(self) -> None:
         self._tmp.cleanup()

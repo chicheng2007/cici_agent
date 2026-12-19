@@ -126,6 +126,7 @@ def bridge(args) -> int:
 
     skill_book = SkillBook(load_skills(runner.skills_dir()))
     specs, dispatch = build(ws, run_dir / "artifacts",
+                            tools=["py", "elf_evidence", "skills"],
                             skills=skill_book if len(skill_book) else None)
     llm = OpenAILLM(base_url=runner.BASES[provider], api_key=key,
                     model=args.model, timeout=300)

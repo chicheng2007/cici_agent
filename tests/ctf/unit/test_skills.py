@@ -100,17 +100,16 @@ class TestTools(unittest.TestCase):
         from cici.tools import build
         with tempfile.TemporaryDirectory() as td:
             specs, _ = build(td)
-            self.assertNotIn("use_skill", [s["function"]["name"] for s in specs])
+            self.assertNotIn("skill", [s["function"]["name"] for s in specs])
 
             d = Path(td) / "skills"
             d.mkdir()
             write(d, "a.md", "---\nname: a\n---\n正文\n")
             specs2, dispatch = build(td, Path(td) / "art", skills=SkillBook(load_skills(d)))
             names = [s["function"]["name"] for s in specs2]
-            self.assertIn("list_skills", names)
-            self.assertIn("use_skill", names)
-            self.assertIn("a", dispatch("list_skills", {}))
-            self.assertIn("正文", dispatch("use_skill", {"name": "a"}))
+            self.assertIn("skill", names)
+            self.assertIn("a", dispatch("skill", {}))
+            self.assertIn("正文", dispatch("skill", {"name": "a"}))
 
 
 if __name__ == "__main__":

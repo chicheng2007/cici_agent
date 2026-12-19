@@ -20,15 +20,28 @@
 
 | 工具 | 用途 | 关键参数 |
 |---|---|---|
+**基础四个（永远挂）**
+
+| 工具 | 用途 | 关键参数 |
+|---|---|---|
 | `exec` | 执行 shell 命令 | `command`, `timeout` |
 | `read_file` | 带行号读文件，可分段 | `path`, `start_line`, `limit` |
 | `write_file` | 写/追加文件，自动建目录 | `path`, `content`, `mode` |
 | `list_dir` | 列目录，区分文件/目录与大小 | `path` |
-| `py` | 常驻 Python 解释器，变量/import 跨调用保留（v0.11.0） | `code`, `timeout` |
-| `elf_evidence` | ELF 静态证据采集：保护检测/seccomp 解码/PLT-GOT/libc 推断（v0.12.0） | `path`, `libc` |
 
-另有按需接线的能力：4 个 PTY 会话工具（`pty=True`）、MCP 工具（`mcp=hub`）、
-`get_hint` / `list_skills` / `use_skill`（技能与提示系统）。
+**按题型启用（`challenge.yaml` 的 `tools:`，缺省 = 只有基础四个）**
+
+| 工具 | 用途 | 开关 |
+|---|---|---|
+| `py` | 常驻 Python 解释器，变量/import 跨调用保留（v0.11.0） | `py` |
+| `elf_evidence` | ELF 静态证据采集：保护检测/seccomp 解码/PLT-GOT/libc 推断（v0.12.0） | `elf_evidence` |
+| `session` | PTY 交互会话，`action=start/send/recv/close`（v0.13.0 四个并成一个，仅 POSIX） | `pty` |
+| `skill` | 不带 `name` 列技能、带 `name` 取正文（v0.13.0 两个并成一个） | `skills` |
+| `get_hint` | 分步提示（`hint_library` 非空才有） | `hint` |
+| MCP 工具 | `mcp__<server>__<tool>` | `mcp` |
+
+按题型：misc 文字题 = 基础 + `skill`（5 个）；reverse / pwn 静态 = + `py` `elf_evidence` `get_hint`（8 个）；
+misc11 交互 pwn = + `session`（9 个）。工具越少，模型选错的概率越低（国模在 >6 时开始选错）。
 
 **不提供**：`grep`、`glob`、`http`。
 理由：`exec` 能覆盖，减少工具选择成本；`http` 留到 web 阶段作为独立能力引入。
@@ -249,9 +262,14 @@ def clean_env(env, *, passthrough=None):
 
 ```
 cici/tools/
-├── __init__.py    build(workspace, artifacts_dir) -> (specs, dispatch)
+├── __init__.py    build(workspace, artifacts_dir, tools=[...]) -> (specs, dispatch)
+├── registry.py    Tool / Registry / BuildContext
 ├── shell.py       exec
 ├── files.py       read_file / write_file / list_dir
+├── py_session.py  py（常驻解释器，tools=["py"]）
+├── evidence.py    elf_evidence（tools=["elf_evidence"]）
+├── pty_session.py session(action=…)（tools=["pty"]）
+├── skills_tool.py skill(name=…)（skills=SkillBook，走 tools=["skills"]）
 └── output.py      截断 / 落盘 / 二进制检测 / 环境清理
 ```
 
