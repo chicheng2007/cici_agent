@@ -69,6 +69,13 @@ class TestSystemPrompt(unittest.TestCase):
         self.assertIn("反汇编优先用 disasm", text)
         self.assertNotIn("- py:", text)
 
+    def test_no_strategy_rules(self):
+        # 《全维度对齐 Pi》P0-3：提示里不放解题策略，只留工具自带的 guideline
+        text = self._prompt(["py", "elf_evidence", "disasm", "http", "pty"])
+        self.assertIn("目标", text)
+        for banned in ("先观察", "两次没进展", "连续两次", "一次调用多个", "并行调用", "拿到真 flag"):
+            self.assertNotIn(banned, text)
+
     def test_wsl_rule_only_when_windows(self):
         self.assertNotIn("这台机器有 WSL", self._prompt([]))
         text = self._prompt([], wsl=True)

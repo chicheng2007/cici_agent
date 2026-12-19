@@ -408,7 +408,8 @@ class OpenAILLM:
             payload["temperature"] = self.temperature
         if self.thinking:
             payload["thinking"] = {"type": "enabled"}
-            eff = os.environ.get("CICI_REASONING_EFFORT")
+            # 对齐 Pi：deepseek 默认发 reasoning_effort=high（thinkingLevelMap.high = "high"）
+            eff = (os.environ.get("CICI_REASONING_EFFORT") or "high").strip()
             if eff:
                 payload["reasoning_effort"] = eff
         if tools:

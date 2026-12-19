@@ -108,6 +108,11 @@ class TestOpenAIPayload(unittest.TestCase):
         self.assertEqual(payload.get("reasoning_effort"), "high")
         self.assertEqual(msg.get("_finish_reason"), "length")
 
+    def test_effort_defaults_to_high(self):
+        # 对齐 Pi：env 未设时也发 reasoning_effort=high
+        payload, _ = self._call_once(True, env_effort=None)
+        self.assertEqual(payload.get("reasoning_effort"), "high")
+
     def test_thinking_none_omits_fields(self):
         payload, _ = self._call_once(None)
         self.assertNotIn("thinking", payload)

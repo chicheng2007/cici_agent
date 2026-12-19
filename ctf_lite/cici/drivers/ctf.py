@@ -63,13 +63,7 @@ def make_check(expect: str | None = None, expect_sha256: str | None = None):
     return check
 
 
-SYSTEM_PROMPT = "你是 Cici，一个在本地工作区里解题的 agent。"
-
-_RULES = [
-    "先观察、假设、验证；两次没进展换方法。",
-    "复杂问题可并行调用多工具。",
-    "拿到真 flag 直接回答 flag{...}。",
-]
+SYSTEM_PROMPT = "你是 Cici，一个解题 agent。目标：找到使程序输出 flag 的输入，并实跑验证。"
 
 _WSL_RULE = "这台机器有 WSL：要跑 objdump/gdb/llvm-objdump 就用 exec 带 wsl=true。"
 
@@ -120,9 +114,7 @@ def system_prompt(workspace: Path, *, tools: list[dict] | None = None,
             if g and g not in guidelines:
                 guidelines.append(g)
 
-    rules = list(_RULES)
-    if wsl:
-        rules.append(_WSL_RULE)
+    rules: list[str] = [_WSL_RULE] if wsl else []
     for g in guidelines:
         if g not in rules:
             rules.append(g)
@@ -132,7 +124,10 @@ def system_prompt(workspace: Path, *, tools: list[dict] | None = None,
     sections = [
         SYSTEM_PROMPT,
         "<tools>\n" + tool_lines + "\n</tools>",
-        "<rules>\n" + "\n".join(f"- {r}" for r in rules) + "\n</rules>",
+    ]
+    if rules:
+        sections.append("<rules>\n" + "\n".join(f"- {r}" for r in rules) + "\n</rules>")
+    sections += [
         f"<model>\nYou are powered by the model {model_name} (provider: {provider_name}).\n</model>",
         f"<cwd>\n{workspace}\n</cwd>",
     ]
