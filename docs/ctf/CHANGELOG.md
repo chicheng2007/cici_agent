@@ -2,6 +2,23 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本约定见 `VERSIONING.md`。
 
+## [0.25.0] - 2026-12-19
+
+**自适应脱困（行为反馈式升级）：上次提醒后换了工具就静默收工，没换则升级措辞并点名工具。**
+unittest 339 → 343（+4），pytest 373 不变。
+
+### 变更
+
+- 内核 `Kernel` 新增 `_last_tool`（在 `_track_stagnation` 最开头、早退之前记录最近一次工具调用的
+  `name`）；`_maybe_escape` 传入钩子的 state 增加 `"last_tool"`（保留 `_escape_texts` 文本去重与
+  「只进模型视图、不进判据视图」）
+- `drivers.ctf.make_escape()` 改为自适应版：
+  - 上次提醒后 `state["last_tool"]` 变了（模型换工具了）→ `n = max_times` 永久静默，不再催
+  - 没换工具 → 按 cooldown 升级：第 2/3 次文案点名工具（`还在用 py`），第 3 次标「最后一次」，之后停
+  - 三条信号（连续相似 / 步数阈值 / 成本比例）与 `max_times=3` / `cooldown=8` 默认值不变
+- 测试：工具序列行为反馈（第 2/3 次点名 `py`，超次数后 None）、换工具（py → disasm）静默收工、
+  `stuck` 信号带 `last_tool` 命中、kernel 单步调用 exec 后 `state["last_tool"] == "exec"`（+4）
+
 ## [0.24.0] - 2026-12-19
 
 **脱困提示可重复 + 升级（cooldown / max_times）+ system prompt 指引反汇编优先用 `disasm`。**

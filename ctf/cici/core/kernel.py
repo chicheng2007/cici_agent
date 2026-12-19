@@ -374,7 +374,7 @@ class Kernel:
         #: 而「连续 5 对都 > 0.5」几乎不可能成立。
         self.stagnation_similarity = 0.3
         #: 脱困钩子：每步开始时调用，返回文本就注入一条 user 消息。
-        #: 入参 {"step", "cost", "stuck", "prompt_tokens"}；只观测+提示，内核不做判断。
+        #: 入参 {"step", "cost", "stuck", "prompt_tokens", "last_tool"}；只观测+提示，内核不做判断。
         self.escape_after = escape_after
         self._stuck_streak = 0
         self._escape_texts: set[str] = set()
@@ -396,6 +396,7 @@ class Kernel:
         self._stop = False
         self._recent: deque[str] = deque(maxlen=max(1, stagnation_window or 0))
         self._recent_sigs: list[set[str]] = []
+        self._last_tool: str = ""
         self._meter_blind = 0
         self._pending_usage: list[tuple[str, dict]] = []
 
@@ -906,6 +907,7 @@ class Kernel:
         `_stuck_streak` 无论开关都会更新（escape 钩子要用），
         `stagnation_threshold` 只控制是否 emit 事件。
         """
+        self._last_tool = str(c.get("name") or "")
         sig = self._cmd_signature(c)
         if not sig:
             self._recent_sigs.clear()
@@ -940,6 +942,7 @@ class Kernel:
             "stuck": self._stuck_streak,
             "prompt_tokens": usage.get("prompt_tokens", 0),
             "budget_cost": task.budget.cost,
+            "last_tool": self._last_tool,
         }
         try:
             text = self.escape_after(state)

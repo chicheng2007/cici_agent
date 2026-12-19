@@ -58,6 +58,32 @@ class TestMakeEscape(unittest.TestCase):
         self.assertIn("最后一次", second)
         self.assertIsNone(hook({"step": 30, "stuck": 0}))
 
+    def test_behavior_feedback_tool_sequence(self):
+        hook = make_escape("换 llvm-mc 或 disasm", after_steps=12)
+        first = hook({"step": 12, "last_tool": "py"})
+        self.assertEqual(first, "【提示】换 llvm-mc 或 disasm")
+        self.assertIsNone(hook({"step": 13, "last_tool": "py"}))
+        second = hook({"step": 20, "last_tool": "py"})
+        self.assertIn("第 2 次", second)
+        self.assertIn("还在用 py", second)
+        third = hook({"step": 28, "last_tool": "py"})
+        self.assertIn("第 3 次", third)
+        self.assertIn("最后一次", third)
+        self.assertIn("还在用 py", third)
+        self.assertIsNone(hook({"step": 36, "last_tool": "py"}))
+
+    def test_behavior_feedback_stops_when_tool_changes(self):
+        hook = make_escape("换工具", after_steps=12)
+        self.assertIn("【提示】", hook({"step": 12, "last_tool": "py"}))
+        self.assertIsNone(hook({"step": 20, "last_tool": "disasm"}))
+        self.assertIsNone(hook({"step": 28, "last_tool": "disasm"}))
+        self.assertIsNone(hook({"step": 100, "last_tool": "py"}))
+
+    def test_stuck_signal_with_last_tool(self):
+        hook = make_escape("提示", after_steps=14, stuck_after=3)
+        out = hook({"step": 3, "stuck": 5, "last_tool": "exec"})
+        self.assertIn("【提示】", out)
+
 
 class TestCheck(unittest.TestCase):
     def test_expect_is_exact(self):

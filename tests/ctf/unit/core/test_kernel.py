@@ -346,6 +346,20 @@ class TestEscape(unittest.TestCase):
         joined = " ".join(str(m.get("content")) for tail in seen for m in tail)
         self.assertNotIn("提示", joined)
 
+    def test_escape_state_includes_last_tool(self):
+        """escape_after 的 state 带 last_tool（上一步用的工具）。"""
+        seen = []
+
+        def hook(state):
+            seen.append(state)
+            return None
+
+        script = [call("exec", {"command": "a"}), answer("done")]
+        k, _ = make(script, escape_after=hook)
+        k.run(Task(instruction="x"))
+        self.assertTrue(seen)
+        self.assertEqual(seen[-1]["last_tool"], "exec")
+
 
 class TestHardTimeout(unittest.TestCase):
     def test_hard_timeout_raises(self):

@@ -1,6 +1,6 @@
 # CTF agent 缺口清单
 
-> 记录：2026-12-19 · 对照 `ctf/`（v0.24.0）现状盘点；测试 339 unittest + 373 pytest
+> 记录：2026-12-19 · 对照 `ctf/`（v0.25.0）现状盘点；测试 343 unittest + 373 pytest
 > 现有：多步循环（预算 / 停滞 / 脱困 / 压缩 / 交互）+ 工具（`exec`、`read_file`、`write_file`、`list_dir`、`session` PTY 会话工具、`py` 常驻解释器、`elf_evidence` ELF 静态证据采集、`disasm` 反汇编、`http` HTTP 工具、MCP 工具、`get_hint`、`skill`）+ 14 道题（11 misc + web1 + 2 crypto，flag 判据自动判）+ writeup / compare / bench / resume / probe。
 
 ## 缺口（按重要度）
@@ -15,6 +15,7 @@
 
 ## 已补（近期落地，均有 commit / CHANGELOG 佐证）
 
+- **自适应脱困（行为反馈式）** → v0.25.0（`escape_after` state 带 `last_tool`；换工具即静默收工，没换则升级措辞并点名工具）
 - **脱困提示可重复 + 升级 + disasm 指引** → v0.24.0（`make_escape(max_times=3, cooldown=8)`，第 1/2/3 次文案不同防内核去重；`SYSTEM_PROMPT` 第 6 条让模型优先用 `disasm` 而非手写 capstone）
 - **自动降级反汇编工具 `disasm`** → v0.23.0（可选开关 `disasm`；capstone → llvm-mc → llvm-objdump → objdump；`arch=auto` 判 ELF e_machine；raw 用显式 arch；文件偏移切片 64KB + limit 200）
 - **Windows 上调 WSL 的 Linux 工具链** → v0.22.0（`exec` 新增 `wsl: true`：`wsl.exe --cd <win_to_wsl(workspace)> -e sh -lc <cmd>`，绕开 cmd 引号问题；Windows 时 system prompt 告知；`win_to_wsl` 映射 `/mnt/<盘符>/…`）

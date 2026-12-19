@@ -160,19 +160,23 @@ def find_flag(result: Result, expect: str | None = None) -> str | None:
 
 def make_escape(hint_text: str, *, after_steps: int = 14, stuck_after: int = 3,
                 cost_ratio: float = 0.6, max_times: int = 3, cooldown: int = 8) -> Callable[[dict], str | None]:
-    """脱困钩子：命中三条信号之一就注入提示；最多 max_times 次，两次至少隔 cooldown 步。
+    """脱困钩子（自适应版）。
 
-    每次措辞不同（内核 _escape_texts 按文本去重）：
-      第 1 次  【提示】{hint}
-      第 2 次  【第 2 次提醒：还在原地打转？】{hint}
-      第 3 次  【第 3 次提醒（最后一次）：再不变就要被记】{hint}
+    - 三条信号命中之一 → 注入；两次至少隔 cooldown 步；最多 max_times 次
+    - 每次文案不同（内核 _escape_texts 按文本去重）：
+        【提示】… / 【第 2 次提醒：还在原地打转（还在用 py）？】… / 【第 3 次提醒（最后一次）…】
+    - 行为反馈：上次提醒之后 state["last_tool"] 变了（模型换工具了）→ 认为是听进去了，静默收工
     """
-    st = {"n": 0, "last": -10 ** 9}
+    st = {"n": 0, "last": -10 ** 9, "tool": ""}
 
     def hook(state: dict) -> str | None:
         if st["n"] >= max_times:
             return None
         step = state.get("step", 0)
+        tool = str(state.get("last_tool") or "")
+        if st["n"] and st["tool"] and tool and tool != st["tool"]:
+            st["n"] = max_times            # 换工具了 → 别再催
+            return None
         if step - st["last"] < cooldown:
             return None
         hit = (
@@ -185,11 +189,13 @@ def make_escape(hint_text: str, *, after_steps: int = 14, stuck_after: int = 3,
             return None
         st["n"] += 1
         st["last"] = step
+        st["tool"] = tool
+        who = f"（还在用 {tool}）" if (st["n"] > 1 and tool) else ""
         if st["n"] == 1:
             return f"【提示】{hint_text}"
         if st["n"] < max_times:
-            return f"【第 {st['n']} 次提醒：还在原地打转？】{hint_text}"
-        return f"【第 {st['n']} 次提醒（最后一次）：再不变就要被记】{hint_text}"
+            return f"【第 {st['n']} 次提醒：还在原地打转{who}？】{hint_text}"
+        return f"【第 {st['n']} 次提醒（最后一次）：再不变就要被记{who}】{hint_text}"
 
     return hook
 
