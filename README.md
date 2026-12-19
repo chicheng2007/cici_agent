@@ -41,6 +41,47 @@ Linux / WSL：
 bash scripts/setup.sh --test
 ```
 
+更完整的、给 AI agent 照着做的版本见下节。
+
+## 让 AI Agent 来安装（给 coding agent 的执行步骤）
+
+> 给 AI coding agent 用：照做，每步看退出码，不要跳过验证。
+> **硬规则：不要打印 key、不要 `git add ctf/.env`、不要把它写进别的文件。**
+
+**前提**：Python ≥ 3.10、能联网。以下命令都在**仓库根**执行。
+
+1. **跑准备脚本**（建 `.venv`、装依赖、生成 `ctf/.env`、跑全部测试）
+   - Linux / WSL：`bash scripts/setup.sh --test`
+   - Windows PowerShell：`powershell -ExecutionPolicy Bypass -File scripts\setup.ps1 -Test`
+   - 通过判据（退出码 0）：
+     - Linux / WSL：unittest `302 OK`、legacy `373 passed`、agentui `27 passed`
+     - Windows：unittest 允许 `skipped=9`（PTY 类只在 POSIX 跑）、legacy `373 passed`、agentui `27 passed`
+   - 之后一律用 `.venv` 里的 python：`.venv/bin/python`（WSL）/ `.venv\Scripts\python.exe`（Windows）
+
+2. **填 API key**（必须向用户要，不要自己编）
+   - 问用户要 DeepSeek API key → 写入 `ctf/.env` 的 `DEEPSEEK_API_KEY=sk-...`（该文件已被 `.gitignore` 忽略）
+   - 若 `.env` 里还留着 `CICI_API_KEY=...`：它优先级最高（全局覆盖），会顶掉 `DEEPSEEK_API_KEY`——要么删掉它，要么确认用户就要用它
+   - 支持哪些模型 / 哪家要哪个变量：见 `ctf/README.md` 的「API key 设置」
+
+3. **冒烟（不花钱）**
+
+   ```bash
+   cd ctf && ../.venv/bin/python -m cici run challenges/misc1 --hint A --dry
+   ```
+   期望：打印 2 行计划（`deepseek-flash` / `qwen4-max`），退出码 0。
+   （Windows：`cd ctf; ..\.venv\Scripts\python.exe -m cici run challenges\misc1 --hint A --dry`）
+
+4. **可选：真跑一道最小题验证 key（约 ¥0.005，有 key 才做）**
+
+   ```bash
+   cd ctf && ../.venv/bin/python -m cici run challenges/misc1 --hint A
+   ```
+   期望：`ctf/runs/<tag>/summary.json` 里 `reason == "success"`、`flag == "flag{c1ci_m1sc_0k}"`、`suspicious == false`。
+
+5. **上报**：跑了什么、测试结果、`git status` 是否只剩你改的文件。**不要 commit `ctf/.env`。**
+
+**失败对照**：`需要 Python >= 3.10` → 装 Python；`No module named textual` → 没跑 setup 或用了系统 python（改用 `.venv` 的）；`模型 … 走 … 但缺 key` → `ctf/.env` 没填/位置不对；`HTTP 401` → key 不对（或 `CICI_API_KEY` 顶掉了真的 key）。
+
 ---
 
 ## core/ —— 内核（最重要）
