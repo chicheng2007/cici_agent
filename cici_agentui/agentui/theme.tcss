@@ -85,7 +85,7 @@ Screen {
 }
 
 #composer {
-    height: 1;
+    height: 2;      /* border-top 占 1 行 + 内容 1 行 */
     layout: horizontal;
     border-top: solid #2a2a44;
     background: #1a1a2e;
@@ -109,7 +109,7 @@ Screen {
 #entry:focus { border: none; }
 
 #footer {
-    height: 1;
+    height: 2;      /* border-top 占 1 行 + 内容 1 行 */
     background: #1a1a2e;
     border-top: solid #2a2a44;
     color: #6b7290;

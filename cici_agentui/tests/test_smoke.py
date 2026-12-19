@@ -233,6 +233,25 @@ def test_history_up_down():
     _run(run())
 
 
+def test_entry_text_and_footer_are_visible():
+    """回归：composer/footer 的 height 被 border-top 吃掉 → 输入文字 / 提示条整行不可见。"""
+    app = AgentUI(backend=DemoBackend(delay=0.001))
+
+    async def run():
+        async with app.run_test(size=(80, 24)) as pilot:
+            await pilot.pause()
+            entry = app.query_one("#entry", HistoryInput)
+            entry.focus()
+            entry.value = "hello123"
+            await pilot.pause()
+            svg = app.export_screenshot()
+            assert "hello123" in svg      # 输入框文字
+            assert "❯" in svg             # 提示符
+            assert "发送" in svg           # footer 提示条
+
+    asyncio.run(run())
+
+
 def test_done_line_shows_elapsed_and_cost():
     import re
     app = AgentUI(backend=ScriptedBackend())

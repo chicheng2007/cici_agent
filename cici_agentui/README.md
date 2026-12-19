@@ -99,4 +99,4 @@ AgentUI(backend=MyBackend()).run()
 python -m pytest tests/ -q
 ```
 
-当前 26 条（protocol 9 + adapters 11 + pilot 冒烟 6）。
+当前 27 条（protocol 9 + adapters 11 + pilot 冒烟 7）。
