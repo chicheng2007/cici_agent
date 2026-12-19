@@ -84,6 +84,15 @@ Screen {
     text-style: bold;
 }
 
+#suggest {
+    display: none;
+    background: #10131c;
+    border-top: solid #2a2a44;
+    color: #8ea6c8;
+    padding: 0 1;
+    max-height: 8;
+}
+
 #composer {
     height: 2;      /* border-top 占 1 行 + 内容 1 行 */
     layout: horizontal;

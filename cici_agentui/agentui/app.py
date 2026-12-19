@@ -27,14 +27,36 @@ BLUE = "#7dd3fc"; PURPLE = "#c4b5fd"; DEEP = "#a78bfa"
 DIM = "#6b7290"; TEXT = "#d7e6f5"; ASST = "#ddd6fe"; ERR = "#e88a8a"
 SPINNER = ["✢", "✳", "✶", "✻", "✽"]
 
-HELP_TEXT = f"""[b]{PURPLE}可用命令[/b]
-[blue]/help[/]     显示本帮助
-[blue]/clear[/]    清屏（仅界面，不影响后端）
-[blue]/restart[/]  重启后端连接
-[blue]/step[/]     /step <N|off> 临时设步数上限（本会话）
-[blue]/update[/]    git pull 更新仓库（重启 TUI 生效）
-[blue]/quit[/]     退出（Ctrl+C 亦可）
-[dim]后端能力（模型、工具、命令）由后端自己决定，本前端不代办。[/dim]"""
+# (name, args, 说明)
+COMMANDS = [
+    ("help", "", "显示本帮助"),
+    ("clear", "", "清屏（仅界面，不影响后端）"),
+    ("restart", "", "重启后端连接"),
+    ("step", "<N|off>", "临时设步数上限（本会话）"),
+    ("update", "", "git pull 更新仓库（重启 TUI 生效）"),
+    ("quit", "", "退出"),
+]
+
+
+def match_commands(text: str) -> list[tuple[str, str, str]]:
+    """输入框内容 → 匹配的命令。非 '/' 开头、已带空格（进参数了）→ []"""
+    if not text.startswith("/") or " " in text:
+        return []
+    prefix = text[1:].lower()
+    return [c for c in COMMANDS if c[0].startswith(prefix)]
+
+
+def _build_help() -> str:
+    width = max(len(f"/{n}" + (f" {a}" if a else "")) for n, a, _ in COMMANDS) + 2
+    lines = [f"[b]{PURPLE}可用命令[/b]"]
+    for name, args, desc in COMMANDS:
+        cmd = f"/{name}" + (f" {args}" if args else "")
+        lines.append(f"[blue]{cmd}[/]{' ' * (width - len(cmd))}{desc}")
+    lines.append("[dim]后端能力（模型、工具、命令）由后端自己决定，本前端不代办。[/dim]")
+    return "\n".join(lines)
+
+
+HELP_TEXT = _build_help()
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -68,6 +90,7 @@ class AgentUI(App):
     BINDINGS = [
         Binding("escape", "esc", "esc", priority=True, show=False),
         Binding("ctrl+c", "force_quit", "quit", priority=True, show=False),
+        Binding("tab", "complete", "补全", show=False, priority=True),
     ]
 
     def __init__(self, backend: Backend, title: Optional[str] = None, **kwargs) -> None:
@@ -83,6 +106,9 @@ class AgentUI(App):
         self._t0 = 0.0
         self._spinner_i = 0
         self._esc_armed = 0.0
+        self._suggestions: list[tuple[str, str, str]] = []
+        self._suggest_idx = 0
+        self._skip_suggest_once = False
 
     # ---------- 布局 ----------
     def compose(self) -> ComposeResult:
@@ -92,6 +118,7 @@ class AgentUI(App):
             yield Static("connecting…", id="status", classes="status")
         with VerticalScroll(id="transcript"):
             pass
+        yield Static("", id="suggest")
         with Horizontal(id="composer"):
             yield Static("❯", id="glyph")
             yield HistoryInput(placeholder="输入消息，Enter 发送…", id="entry")
@@ -253,6 +280,7 @@ class AgentUI(App):
             return
         entry.push(text)
         entry.value = ""
+        self._hide_suggest()
         if text.startswith("/"):
             await self._command(text)
             return
@@ -331,8 +359,63 @@ class AgentUI(App):
         except Exception as exc:
             self._sys(f"[{ERR}]重启失败: {escape(str(exc))}[/]", ERR, "sys-err")
 
+    # ---------- 命令补全 ----------
+    @on(HistoryInput.Changed)
+    def _on_entry_changed(self, m: HistoryInput.Changed) -> None:
+        if self._skip_suggest_once:
+            self._skip_suggest_once = False
+            self._hide_suggest()
+            return
+        self._refresh_suggest(m.value)
+
+    def _refresh_suggest(self, value: str) -> None:
+        sugs = match_commands(value)
+        self._suggestions = sugs
+        self._suggest_idx = 0
+        w = self.query_one("#suggest", Static)
+        if not sugs:
+            w.display = False
+            return
+        self._render_suggest()
+        w.display = True
+
+    def _render_suggest(self) -> None:
+        w = self.query_one("#suggest", Static)
+        lines = []
+        for i, (name, args, desc) in enumerate(self._suggestions):
+            mark = f"[{BLUE}]›[/]" if i == self._suggest_idx else " "
+            cmd = f"/{name}" + (f" {args}" if args else "")
+            lines.append(f"{mark} {escape(cmd):<22}{escape(desc)}")
+        w.update("\n".join(lines))
+
+    def _hide_suggest(self) -> None:
+        self._suggestions = []
+        self._suggest_idx = 0
+        self.query_one("#suggest", Static).display = False
+
+    def move_suggestion(self, delta: int) -> None:
+        if not self._suggestions:
+            return
+        self._suggest_idx = (self._suggest_idx + delta) % len(self._suggestions)
+        self._render_suggest()
+
+    def action_complete(self) -> None:
+        if not self._suggestions:
+            return
+        name, args, _ = self._suggestions[self._suggest_idx]
+        entry = self.query_one("#entry", HistoryInput)
+        new_value = f"/{name} " if args else f"/{name}"
+        if entry.value != new_value:
+            self._skip_suggest_once = True
+            entry.value = new_value
+        entry.cursor_position = len(entry.value)
+        self._hide_suggest()
+
     # ---------- 快捷键 ----------
     def action_esc(self) -> None:
+        if self._suggestions:
+            self._hide_suggest()
+            return
         now = time.monotonic()
         if self._busy:
             if now - self._esc_armed < 0.4:

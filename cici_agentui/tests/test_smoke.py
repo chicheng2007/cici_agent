@@ -285,6 +285,86 @@ def test_update_command_runs_git_pull(monkeypatch):
     _run(run())
 
 
+def test_suggest_list_filters_as_you_type():
+    app = AgentUI(backend=ScriptedBackend())
+
+    async def run():
+        async with app.run_test(size=(100, 30)) as pilot:
+            await pilot.pause()
+            entry = app.query_one("#entry", HistoryInput)
+            sug = app.query_one("#suggest", Static)
+            assert sug.display is False
+
+            entry.value = "/"
+            await pilot.pause()
+            assert sug.display is True
+            content = str(sug.content)
+            assert "help" in content and "step" in content and "clear" in content
+
+            entry.value = "/st"
+            await pilot.pause()
+            assert sug.display is True
+            content = str(sug.content)
+            assert "step" in content and "help" not in content
+
+            entry.value = "/step "
+            await pilot.pause()
+            assert sug.display is False
+
+    _run(run())
+
+
+def test_tab_completes_and_arrows_move_suggestions():
+    app = AgentUI(backend=ScriptedBackend())
+
+    async def run():
+        async with app.run_test(size=(100, 30)) as pilot:
+            await pilot.pause()
+            entry = app.query_one("#entry", HistoryInput)
+
+            entry.value = "/he"
+            await pilot.pause()
+            await pilot.press("tab")
+            assert entry.value == "/help"
+
+            entry.value = "/st"
+            await pilot.pause()
+            await pilot.press("tab")
+            assert entry.value == "/step "
+
+            entry.value = "/"
+            await pilot.pause()
+            await pilot.press("down")   # 第 2 项 clear
+            await pilot.press("tab")
+            assert entry.value == "/clear"
+
+    _run(run())
+
+
+def test_esc_closes_suggestions_without_exiting():
+    app = AgentUI(backend=ScriptedBackend())
+
+    async def run():
+        async with app.run_test(size=(100, 30)) as pilot:
+            await pilot.pause()
+            entry = app.query_one("#entry", HistoryInput)
+            sug = app.query_one("#suggest", Static)
+            entry.value = "/"
+            await pilot.pause()
+            assert sug.display is True
+
+            await pilot.press("escape")
+            await pilot.pause()
+            assert sug.display is False
+            assert app._suggestions == []
+            # 应用还活着：仍能继续操作输入框
+            entry.value = ""
+            await pilot.pause()
+            assert app.query_one("#entry", HistoryInput) is entry
+
+    _run(run())
+
+
 def test_step_command_sets_and_clears_budget():
     backend = ScriptedBackend()
     app = AgentUI(backend=backend)

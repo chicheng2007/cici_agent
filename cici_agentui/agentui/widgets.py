@@ -32,7 +32,13 @@ class HistoryInput(Input):
         self.cursor_position = len(self.value)
 
     def action_hist_prev(self) -> None:
+        if getattr(self.app, "_suggestions", None):
+            self.app.move_suggestion(-1)
+            return
         self._recall(-1)
 
     def action_hist_next(self) -> None:
+        if getattr(self.app, "_suggestions", None):
+            self.app.move_suggestion(1)
+            return
         self._recall(1)
