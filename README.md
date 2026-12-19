@@ -2,6 +2,8 @@
 
 > 本目录即仓库根（2026-12-17 起 `.git` 也在此），下文所有路径以本目录为基准。
 
+🤖 让 AI agent 装：把它交给 coding agent，说「按 README 的『让 AI Agent 来安装』一节装 Cici」。
+
 本地运行的 Agent。按项目分目录，全 Python：
 
 | 目录 | 是什么 | 版本 |
@@ -44,6 +46,8 @@ bash scripts/setup.sh --test
 更完整的、给 AI agent 照着做的版本见下节。
 
 ## 让 AI Agent 来安装（给 coding agent 的执行步骤）
+
+一句话版本——直接把这句贴给你的 coding agent：执行 curl -fsSL https://raw.githubusercontent.com/chicheng2007/cici_agent/main/scripts/install.sh | bash（Windows 用 powershell -c "irm https://raw.githubusercontent.com/chicheng2007/cici_agent/main/scripts/install.ps1 | iex"）把 Cici 装好，然后我把 DeepSeek key 给你填进 ctf/.env 的 DEEPSEEK_API_KEY，跑 --dry 冒烟并把结果报给我；不要打印或提交 key。
 
 > 给 AI coding agent 用：照做，每步看退出码，不要跳过验证。
 > **硬规则：不要打印 key、不要 `git add ctf/.env`、不要把它写进别的文件。**
