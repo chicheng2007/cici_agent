@@ -243,7 +243,10 @@ class AgentUI(App):
         elif kind == protocol.DONE:
             reason = str(data.get("reason", "done"))
             self._finish_turn(reason, cost=data.get("cost"))
-            if reason == "interrupted":
+            if reason == "process-exit":
+                self._sys(f"[{DIM}]· 会话已结束（reason={escape(reason)}）；输入 /new 重新开始[/]")
+                self.query_one("#entry", HistoryInput).disabled = True
+            elif reason == "interrupted":
                 self._sys(f"[{DIM}]· 会话已结束，/restart 可重连[/]")
         elif kind == protocol.ERROR:
             text = str(data.get("text") or data.get("error") or "error")

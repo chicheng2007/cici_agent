@@ -59,9 +59,12 @@ class SubprocessJsonlBackend(Backend):
             evt = self._translate_line(line)
             if evt is not None:
                 self._emit(evt)
-        code = proc.poll()
+        try:
+            code = proc.wait(timeout=1.0)
+        except subprocess.TimeoutExpired:
+            code = proc.poll()
         self._emit({"kind": protocol.LOG, "data": {"text": f"[adapter] 子进程已退出 (code={code})"}})
-        self._emit({"kind": protocol.DONE, "data": {"reason": "process-exit"}})
+        self._emit({"kind": protocol.DONE, "data": {"reason": "process-exit", "code": code}})
 
     def _translate_line(self, line: str) -> Optional[dict]:
         """逐行翻译钩子：默认按通用协议规范化；特殊后端适配器可覆盖。"""

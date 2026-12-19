@@ -173,6 +173,7 @@ class Result:
 | `budget` | `limit`(`seconds`/`tokens`/`cost`), `used` | 预算超限 |
 | `metering_gap` | `streak`, `estimated_cost` 或 `reason` | 缺 usage / 字段错配 |
 | `success_error` | `error` | 判据抛异常 |
+| `solved` | `answer` | 命中 success（交互式只标记+广播，不结束会话） |
 | `healed` | `count` | 补齐孤儿 tool_call |
 | `compacted` | `ok`, `how`, `before`, `after`, `epoch`, `error` | 压缩处理结果 |
 | `external_usage` | `source`, `cost`, `cache_hit_tokens`, `reasoning_tokens` | 策略回报的内部用量 |
@@ -395,7 +396,7 @@ def dispatch(name: str, args: dict) -> str | Any
 | `seq` | 全局单调，跨 resume 递增，重放排序的权威 |
 | `step` | 本次 run 的循环局部计数 |
 
-`kind`：`message`、`checkpoint`、`retry`、`fatal`、`metering_gap`、`success_error`、
+`kind`：`message`、`checkpoint`、`retry`、`fatal`、`metering_gap`、`success_error`、`solved`、
 `healed`、`compacted`、`external_usage`、`resume_mismatch`、`done`。
 
 `checkpoint.data.msgs` 是完整历史快照；`message` 行是增量。

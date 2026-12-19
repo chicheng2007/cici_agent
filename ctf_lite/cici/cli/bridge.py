@@ -193,7 +193,7 @@ def bridge(args) -> int:
         result = kernel.run(Task(
             instruction=instruction,
             workspace=ws,
-            success=make_check(args.check or None),
+            success=make_check(args.check) if args.check else None,
             budget=budget,
         ))
     except Exception as e:              # 桥不能把 traceback 甩给前端

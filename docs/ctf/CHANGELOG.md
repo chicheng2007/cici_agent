@@ -2,6 +2,24 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本约定见 `VERSIONING.md`。
 
+## [0.28.0] - 2026-12-19
+
+**交互式会话命中 success 不再提前退出（保住 TUI 会话）+ bridge 仅 `--check` 时设判据 + 子进程退出状态明确。**
+unittest 390 → 393（+3），pytest 373 不变，cici_agentui 55 不变（v0.8.1）。
+
+### 修复
+
+- `Kernel`：新增 `_solved` / `_solved_answer` 与 `_mark_solved()`；交互式（`interactive` 且有 `inbox`）下
+  no-calls / 工具执行后命中 success 只标记并 emit/record `solved` 事件，不结束 `run()`；`_await_user` 返回 None
+  时仍返回 `success`（answer 用解出那句）或 `answer`；非交互 `cici run` / `resume` 行为不变；`ctf_lite` 同步
+- `cici bridge`：未提供 `--check` 时 `success=None`（不再用宽松 `FLAG_RE` 把 TUI 聊天里任意 `flag{...}` 判成 success
+  后退出）；`ctf_lite` 同步
+- `cici_agentui`（v0.8.1）：`SubprocessJsonlBackend` EOF 后 `proc.wait(timeout=1.0)` 取退出码，LOG 显示
+  `code=N` 且 DONE 带 `code`；TUI 收到 `DONE(reason="process-exit")` 时在消息区显示
+  「会话已结束（reason=…）；输入 /new 重新开始」并将输入框置灰（「子进程未在运行，无法发送」保留兜底）
+- 测试：`tests/ctf/unit/core/test_interactive_solved.py` 3 条——交互式成功保活（含 `solved`、第二轮、退出
+  `reason=success` 且 answer 为解出那句）、非交互立即 success、工具结果含 flag 时交互式不退出
+
 ## [0.27.0] - 2026-12-19
 
 **对齐 Pi（全维度）：推理链跨轮回传 + 显式 thinking/effort + SSE 流式 + 上下文压缩 + 工具并行 + 提示零策略。**

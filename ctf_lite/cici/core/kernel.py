@@ -400,6 +400,8 @@ class Kernel:
             if isinstance(t, dict) and (t.get("function") or {}).get("name")
         }
         self._stop = False
+        self._solved: bool = False
+        self._solved_answer: str | None = None
         self._recent: deque[str] = deque(maxlen=max(1, stagnation_window or 0))
         self._recent_sigs: list[set[str]] = []
         self._meter_blind = 0
@@ -441,6 +443,8 @@ class Kernel:
     # ---------- 主循环
     def run(self, task: Task) -> Result:
         budget = task.budget
+        self._solved = False
+        self._solved_answer = None
         try:
             msgs = self._initial_messages(task)
         except FormatError as e:
@@ -598,13 +602,16 @@ class Kernel:
                     self._record("fatal", step, {"error": "empty answer"})
                     return self._finish("fatal", None, msgs, step, usage_total, cost,
                                         error="模型返回空答复（无 content、无 tool_calls）")
-                if self._check_success(task, run_tail, step):
+                solved_now = self._mark_solved(task, run_tail, step, text)
+                if solved_now and not (self.interactive and self.inbox is not None):
                     return self._finish("success", text, msgs, step, usage_total, cost)
                 if self.interactive and self.inbox is not None:
                     # 交互式：这一轮说完了，等用户下一句（或 /exit）
                     nxt = self._await_user(step, text, cost, usage_total)
                     if nxt is None:
-                        return self._finish("answer", text, msgs, step, usage_total, cost)
+                        return self._finish("success" if self._solved else "answer",
+                                            self._solved_answer or text,
+                                            msgs, step, usage_total, cost)
                     self._record("message", step, nxt)
                     msgs.append(nxt)
                     run_tail.append(nxt)
@@ -680,7 +687,8 @@ class Kernel:
                 return self._finish("interrupted", None, msgs, step, usage_total, cost)
 
             # 判据先于预算早退：避免「赢在超支那一步」被记成 budget
-            if self._check_success(task, run_tail, step):
+            if self._mark_solved(task, run_tail, step, None) and not (
+                    self.interactive and self.inbox is not None):
                 return self._finish("success", None, msgs, step, usage_total, cost)
 
             total_tokens = usage_total["prompt_tokens"] + usage_total["completion_tokens"]
@@ -1020,6 +1028,20 @@ class Kernel:
             chars = sum(len(str(m.get("content") or "")) for m in msgs)
             return (chars / 4) * (budget.price_in + budget.price_out) / 1_000_000
         return 0.0
+
+    def _mark_solved(self, task: Task, run_tail: list[dict], step: int,
+                     text: str | None) -> bool:
+        """success 命中：只标记 + 广播（交互式由调用方决定不退出；非交互仍由调用方 _finish）。"""
+        if not self._check_success(task, run_tail, step):
+            return False
+        first = not self._solved
+        self._solved = True
+        if text and (first or not self._solved_answer):
+            self._solved_answer = text
+        if first:
+            self._emit("solved", step, answer=(text or "")[:200])
+            self._record("solved", step, {"answer": (text or "")[:200]})
+        return True
 
     def _check_success(self, task: Task, run_tail: list[dict], step: int) -> bool:
         if not task.success:

@@ -56,6 +56,10 @@ python -m agentui --adapter cici \
 启动时会后台 `git fetch` 检查新版本（不阻塞界面）：本地落后于上游时在 transcript 提示
 「有新版本 —— 输入 /update 更新」；设环境变量 `AGENTUI_NO_UPDATE_CHECK=1` 可关闭检查。
 
+后端子进程自行退出时（适配器读到 stdout EOF），先 `proc.wait(timeout=1.0)` 取退出码，日志行显示
+`[adapter] 子进程已退出 (code=N)`，随后发 `DONE(reason="process-exit", code=N)`；TUI 会显示
+「会话已结束（reason=…）；输入 /new 重新开始」并把输入框置灰（「子进程未在运行，无法发送」保留作兜底）。
+
 ## 架构原则
 
 1. **核心只认规范化事件**（`protocol.py`）：ready / assistant / tool / status /
@@ -76,7 +80,7 @@ python -m agentui --adapter cici \
 | tool | 工具调用行 | name, brief |
 | status | 状态行 | text |
 | ask | 询问用户输入 | text |
-| done | 回合结束（结束行显示 `· reason · 耗时s · ¥cost`） | reason, cost? |
+| done | 回合结束（结束行显示 `· reason · 耗时s · ¥cost`） | reason, cost?, code? |
 | error | 错误 | text |
 | log | 原始日志 | text |
 

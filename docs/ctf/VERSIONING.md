@@ -113,6 +113,7 @@
 | `0.25.0` | 自适应脱困（行为反馈式）：`escape_after` state 加 `last_tool`；换工具即静默收工，没换则升级措辞并点名工具 |
 | `0.26.0` | `escape_skill` 脱困自动带技能正文（≤2KB 小技能）+ `Kernel(after_dispatch=...)` 钩子 + `annotate_tool_result` 工具结果卡住特征自动注记 |
 | `0.27.0` | 对齐 Pi：推理链回传（reasoning_content）+ thinking/effort + SSE 流式 + Compactor 上下文压缩 + 工具并行 + length 保护；提示分段零策略（工具 SNIPPET/GUIDELINES、tool_meta）；14 题 README 四段化 |
+| `0.28.0` | 交互式会话命中 success 只标记并广播 `solved` 不结束；bridge 仅 `--check` 时设判据；TUI 子进程退出带 code 并显示会话结束 |
 
 **未来工作不预分配版本号。** 下一版叫什么、是 MINOR 还是 PATCH，等做完、看它到底动了什么再定。
 预先写 `0.x.0` 会让文档出现一堆实际不存在的版本，对着它核对只会误导。
