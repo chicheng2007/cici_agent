@@ -19,7 +19,7 @@ from textual.containers import Horizontal, VerticalScroll
 from textual.message import Message
 from textual.widgets import Markdown, Static
 
-from . import __version__, protocol
+from . import __version__, envfile, protocol
 from .backend import Backend
 from .widgets import HistoryInput
 
@@ -34,8 +34,49 @@ COMMANDS = [
     ("restart", "", "重启后端连接"),
     ("step", "<N|off>", "临时设步数上限（本会话）"),
     ("update", "", "git pull 更新仓库（重启 TUI 生效）"),
+    ("login", "[平台]", "配置 API key / 设默认 API"),
     ("quit", "", "退出"),
 ]
+
+LOGIN_PLATFORMS = [
+    {"id": "deepseek", "name": "DeepSeek 官方", "vars": ["DEEPSEEK_API_KEY"],
+     "models": ["deepseek-flash", "deepseek-v4-pro"], "default_model": "deepseek-flash",
+     "url": "platform.deepseek.com"},
+    {"id": "bailian", "name": "阿里云百炼（聚合）", "vars": ["QWEN_API_KEY"],
+     "models": ["qwen4-max", "kimi-k3.1-pro", "glm-5.4"], "default_model": "qwen4-max",
+     "url": "bailian.console.aliyun.com"},
+    {"id": "glm", "name": "智谱 GLM 官方", "vars": ["GLM_API_KEY"],
+     "models": ["glm-5.4"], "default_model": "glm-5.4", "url": "open.bigmodel.cn"},
+    {"id": "kimi", "name": "Moonshot Kimi 官方", "vars": ["KIMI_API_KEY"],
+     "models": ["kimi-k3.1-pro"], "default_model": "kimi-k3.1-pro",
+     "url": "platform.moonshot.cn"},
+    {"id": "minimax", "name": "MiniMax 官方", "vars": ["MINIMAX_API_KEY"],
+     "models": ["MiniMax-M4"], "default_model": "MiniMax-M4",
+     "url": "platform.minimaxi.com"},
+    {"id": "custom", "name": "自定义（OpenAI 兼容）",
+     "vars": ["CICI_BASE_URL", "CICI_API_KEY", "CICI_MODEL"],
+     "models": [], "default_model": None, "url": ""},
+]
+
+
+def mask_key(v: str) -> str:
+    v = str(v or "")
+    if len(v) <= 8:
+        return "**"
+    return f"{v[:4]}****{v[-4:]}"
+
+
+def platform_for_model(model: str, env: dict) -> str:
+    """CICI_MODEL → 平台 id（配了 CICI_BASE_URL 视为自定义；未知 → ''）。"""
+    m = str(model or "").strip()
+    if env.get("CICI_BASE_URL"):
+        return "custom"
+    if not m:
+        return ""
+    for p in LOGIN_PLATFORMS:
+        if m in p["models"]:
+            return p["id"]
+    return ""
 
 
 def match_commands(text: str) -> list[tuple[str, str, str]]:
@@ -91,6 +132,7 @@ class AgentUI(App):
         Binding("escape", "esc", "esc", priority=True, show=False),
         Binding("ctrl+c", "force_quit", "quit", priority=True, show=False),
         Binding("tab", "complete", "补全", show=False, priority=True),
+        Binding("ctrl+s", "set_default", show=False, priority=True),
     ]
 
     def __init__(self, backend: Backend, title: Optional[str] = None, **kwargs) -> None:
@@ -109,6 +151,7 @@ class AgentUI(App):
         self._suggestions: list[tuple[str, str, str]] = []
         self._suggest_idx = 0
         self._skip_suggest_once = False
+        self._login: Optional[dict] = None
 
     # ---------- 布局 ----------
     def compose(self) -> ComposeResult:
@@ -276,6 +319,10 @@ class AgentUI(App):
     async def _submit(self, m: HistoryInput.Submitted) -> None:
         text = (m.input.value or "").strip()
         entry = self.query_one("#entry", HistoryInput)
+        if self._login is not None:
+            entry.value = ""
+            self._login_input(text)
+            return
         if not text:
             return
         entry.push(text)
@@ -314,6 +361,8 @@ class AgentUI(App):
         elif name == "update":
             self._sys(f"[{DIM}]↻ 正在更新仓库：git pull …[/]")
             threading.Thread(target=self._do_update, daemon=True).start()
+        elif name == "login":
+            self._start_login()
         else:
             self._sys(f"[{ERR}]未知命令 /{escape(name)}，/help 查看可用命令[/]")
 
@@ -347,6 +396,185 @@ class AgentUI(App):
             return
         self._sys(f"[{ERR}]用法：/step <N|off>（例如 /step 60 或 /step off）[/]", ERR, "sys-err")
 
+    # ---------- /login ----------
+    @staticmethod
+    def _platform_by_id(pid: str) -> Optional[dict]:
+        for p in LOGIN_PLATFORMS:
+            if p["id"] == pid:
+                return p
+        return None
+
+    def _login_ready(self, p: dict, env: dict) -> bool:
+        if p["id"] == "custom":
+            return all(env.get(v) for v in p["vars"])
+        return bool(env.get(p["vars"][0]))
+
+    def _start_login(self) -> None:
+        env = envfile.read_configured()
+        pid = platform_for_model(env.get("CICI_MODEL", ""), env)
+        idx = 0
+        for i, p in enumerate(LOGIN_PLATFORMS):
+            if p["id"] == pid:
+                idx = i
+                break
+        self._suggestions = []
+        self._suggest_idx = 0
+        self._skip_suggest_once = False
+        self._login = {"stage": "pick", "idx": idx}
+        self._render_login_menu()
+        self._sys("[dim]已进入 /login —— 在下方菜单里选（↑↓ 移动 · Ctrl+S 设默认 · 数字配 key · q 取消）[/]")
+
+    def _render_login_menu(self) -> None:
+        if not (self._login and self._login.get("stage") == "pick"):
+            return
+        env = envfile.read_configured()
+        default_pid = platform_for_model(env.get("CICI_MODEL", ""), env)
+        lines = []
+        for i, p in enumerate(LOGIN_PLATFORMS):
+            mark = f"[{BLUE}]›[/]" if i == self._login["idx"] else " "
+            star = "●" if p["id"] == default_pid else " "
+            ok = "✓" if self._login_ready(p, env) else "—"
+            models = " / ".join(p["models"]) if p["models"] else (env.get("CICI_MODEL") or "自定义")
+            lines.append(f"{mark} {star} {i + 1}  {escape(p['name']):<18} {ok}  {escape(models)}")
+        lines.append("↑↓ 移动 · Ctrl+S 设为默认（或输入 *编号） · 数字 = 配置 key · Esc/q 取消")
+        w = self.query_one("#suggest", Static)
+        w.update("\n".join(lines))
+        w.display = True
+
+    def _login_prompt(self, text: str) -> None:
+        w = self.query_one("#suggest", Static)
+        w.update(f"[{BLUE}]login[/] · {escape(text)}")
+        w.display = True
+
+    def _cancel_login(self) -> None:
+        self._login = None
+        entry = self.query_one("#entry", HistoryInput)
+        entry.password = False
+        entry.value = ""      # 清掉可能已输入一半的 key，别在退出密码模式后露出来
+        self._hide_suggest()
+
+    def _finish_login(self) -> None:
+        self._login = None
+        entry = self.query_one("#entry", HistoryInput)
+        entry.password = False
+        self._hide_suggest()
+
+    def move_login(self, delta: int) -> None:
+        if not (self._login and self._login.get("stage") == "pick"):
+            return
+        self._login["idx"] = (self._login["idx"] + delta) % len(LOGIN_PLATFORMS)
+        self._render_login_menu()
+
+    def _login_input(self, text: str) -> None:
+        if self._login is None:
+            return
+        stage = self._login.get("stage")
+        entry = self.query_one("#entry", HistoryInput)
+        if stage == "pick":
+            low = text.strip().lower()
+            if low in ("q", "quit", "cancel", "取消"):
+                self._cancel_login()
+                self._sys("[dim]已取消 /login[/]")
+                return
+            raw = text.strip()
+            set_def = False
+            idx = None
+            if raw.startswith("*") and raw[1:].strip().isdigit():
+                idx = int(raw[1:].strip()) - 1
+                set_def = True
+            elif raw.startswith("默认") and raw[2:].strip().isdigit():
+                idx = int(raw[2:].strip()) - 1
+                set_def = True
+            elif raw.isdigit():
+                idx = int(raw) - 1
+            if idx is not None:
+                if not 0 <= idx < len(LOGIN_PLATFORMS):
+                    self._sys(f"[{ERR}]编号超出范围（1-{len(LOGIN_PLATFORMS)}）[/]", ERR, "sys-err")
+                    return
+                self._login["idx"] = idx
+                if set_def:
+                    self.action_set_default()
+                    return
+                p = LOGIN_PLATFORMS[idx]
+                if p["id"] == "custom":
+                    self._login = {"stage": "c_url", "pid": "custom"}
+                    self._sys("[dim]自定义端点：输入 Base URL（须以 http:// 或 https:// 开头）[/]")
+                    self._login_prompt("输入 CICI_BASE_URL（http:// 或 https://）")
+                else:
+                    self._login = {"stage": "key", "pid": p["id"]}
+                    entry.password = True
+                    var = p["vars"][0]
+                    self._sys(f"[{DIM}]已选 {escape(p['name'])} —— 粘贴 {var}（输入不回显）[/]")
+                    self._login_prompt(f"粘贴 {var}（{p['url']}）")
+                return
+            self._sys(f"[{DIM}]请输入编号 1-{len(LOGIN_PLATFORMS)}（*编号 设为默认 / q 取消）[/]")
+            return
+
+        if stage == "key":
+            if not text:
+                self._sys("[dim]key 不能为空，请重新粘贴[/]")
+                return
+            p = self._platform_by_id(self._login.get("pid", ""))
+            var = p["vars"][0]
+            envfile.write_var(var, text)
+            self._sys(f"[{BLUE}]✓ 已保存到 ctf/.env：{var}={mask_key(text)}[/] —— /restart 生效")
+            self._finish_login()
+            return
+
+        if stage == "c_url":
+            if not (text.startswith("http://") or text.startswith("https://")):
+                self._sys(f"[{ERR}]Base URL 须以 http:// 或 https:// 开头，请重输[/]", ERR, "sys-err")
+                return
+            self._login["url"] = text
+            self._login["stage"] = "c_key"
+            entry.password = True
+            self._sys("[dim]输入 CICI_API_KEY（输入不回显）[/]")
+            self._login_prompt("输入 CICI_API_KEY")
+            return
+
+        if stage == "c_key":
+            if not text:
+                self._sys("[dim]key 不能为空，请重新粘贴[/]")
+                return
+            self._login["key"] = text
+            self._login["stage"] = "c_model"
+            entry.password = False
+            self._sys("[dim]输入 CICI_MODEL（自定义模型名）[/]")
+            self._login_prompt("输入 CICI_MODEL")
+            return
+
+        if stage == "c_model":
+            if not text:
+                self._sys("[dim]model 不能为空，请重新输入[/]")
+                return
+            url = self._login.get("url", "")
+            key = self._login.get("key", "")
+            envfile.write_var("CICI_BASE_URL", url)
+            envfile.write_var("CICI_API_KEY", key)
+            envfile.write_var("CICI_MODEL", text)
+            self._sys(
+                f"[{BLUE}]✓ 已保存自定义端点：CICI_BASE_URL={escape(url)} · "
+                f"CICI_API_KEY={mask_key(key)} · CICI_MODEL={escape(text)}[/] —— /restart 生效")
+            self._finish_login()
+            return
+
+    def action_set_default(self) -> None:
+        if not (self._login and self._login.get("stage") == "pick"):
+            return
+        p = LOGIN_PLATFORMS[self._login["idx"]]
+        env = envfile.read_configured()
+        if not self._login_ready(p, env):
+            self._sys(f"[{DIM}]该平台还没配 key —— 输入 {self._login['idx'] + 1} 先配置[/]")
+            return
+        new_model = p["default_model"] or env.get("CICI_MODEL") or ""
+        if not new_model:
+            self._sys("[dim]自定义平台先配 model（输入 6 走一遍）[/]")
+            return
+        envfile.write_var("CICI_MODEL", new_model)
+        self._sys(f"[{BLUE}]✓ 默认 API → {escape(p['name'])}[/]（CICI_MODEL={new_model}）"
+                  f" —— /restart 或新会话生效")
+        self._render_login_menu()
+
     def _restart_backend(self) -> None:
         self._sys(f"[{DIM}]↻ 重启后端 {escape(self.backend.label)}…[/]")
         try:
@@ -362,6 +590,8 @@ class AgentUI(App):
     # ---------- 命令补全 ----------
     @on(HistoryInput.Changed)
     def _on_entry_changed(self, m: HistoryInput.Changed) -> None:
+        if self._login is not None:
+            return
         if self._skip_suggest_once:
             self._skip_suggest_once = False
             self._hide_suggest()
@@ -413,6 +643,10 @@ class AgentUI(App):
 
     # ---------- 快捷键 ----------
     def action_esc(self) -> None:
+        if self._login is not None:
+            self._cancel_login()
+            self._sys("[dim]已取消 /login[/]")
+            return
         if self._suggestions:
             self._hide_suggest()
             return

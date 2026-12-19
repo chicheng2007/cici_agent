@@ -211,8 +211,8 @@ def cmd_resume(args) -> int:
     run_dir = Path(args.run_dir)
     s = json.loads((run_dir / "summary.json").read_text(encoding="utf-8"))
     model = s["model"]
-    provider = runner.provider_of(model)
     env = runner.load_env()
+    provider = runner.provider_of(model, env)
     key = runner.key_for(provider, env)
     if not key:
         print(f"{provider} 没有 key")
@@ -226,7 +226,7 @@ def cmd_resume(args) -> int:
         except Exception:
             tools = []
     specs, dispatch = build(ws, run_dir / "artifacts", tools=tools)
-    llm = OpenAILLM(base_url=runner.BASES[provider], api_key=key, model=model, timeout=300)
+    llm = OpenAILLM(base_url=runner.base_url_for(provider, env), api_key=key, model=model, timeout=300)
     rec = Recorder(run_dir / "transcript.jsonl", model=model)
     kernel = Kernel(llm=llm, dispatch=dispatch, tools=specs,
                     system=system_prompt(ws, s.get("hint")), recorder=rec,
@@ -307,7 +307,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--task", help="开场白（不给就等输入）")
     p.add_argument("--workdir", default=".", help="在哪个目录干活")
     p.add_argument("--check", help="可选的自动验收命令（退出码 0 即成功）")
-    p.add_argument("--model", default="deepseek-flash")
+    p.add_argument("--model", default=None,
+                   help="模型（默认取 .env 的 CICI_MODEL，再退回 deepseek-flash）")
     p.add_argument("--tag", help="run 目录名")
     p.add_argument("--steps", type=int, default=None, help="步数上限（默认不限）")
     p.add_argument("--cost", type=float, default=None, help="成本上限，元（默认不限）")
@@ -319,7 +320,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("bridge", help="JSONL over stdio（桌面端用的桥）")
     p.add_argument("--workdir", default=".")
-    p.add_argument("--model", default="deepseek-flash")
+    p.add_argument("--model", default=None,
+                   help="模型（默认取 .env 的 CICI_MODEL，再退回 deepseek-flash）")
     p.add_argument("--tag")
     p.add_argument("--task", default="")
     p.add_argument("--check")

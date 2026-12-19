@@ -54,6 +54,9 @@ NEEDED_VARS = {
 BASES = {
     "deepseek": "https://api.deepseek.com",
     "bailian": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+    "glm": "https://open.bigmodel.cn/api/paas/v4",
+    "kimi": "https://api.moonshot.cn/v1",
+    "minimax": "https://api.minimaxi.com/v1",
 }
 
 
@@ -100,9 +103,24 @@ def _provider_key(provider: str, env: dict[str, str]) -> str:
     return env.get(f"{provider.upper()}_API_KEY", "")
 
 
-def provider_of(model: str) -> str:
-    """模型名 → provider。deepseek-* 走官方，其余走百炼。"""
-    return "deepseek" if model.startswith("deepseek-") else "bailian"
+def provider_of(model: str, env: dict | None = None) -> str:
+    """前缀路由：有对应官方 key 才直连，没有就回退百炼（老行为不变）。"""
+    m = str(model).lower()
+    e = env or {}
+    if m.startswith("deepseek-"):
+        return "deepseek"
+    if m.startswith("glm-") and e.get("GLM_API_KEY"):
+        return "glm"
+    if (m.startswith("kimi-") or m.startswith("moonshot")) and e.get("KIMI_API_KEY"):
+        return "kimi"
+    if m.startswith("minimax") and e.get("MINIMAX_API_KEY"):
+        return "minimax"
+    return "bailian"
+
+
+def base_url_for(provider: str, env: dict) -> str:
+    """CICI_BASE_URL（自定义端点）优先，否则 BASES[provider]。"""
+    return (env.get("CICI_BASE_URL") or "").strip().rstrip("/") or BASES[provider]
 
 
 def prepare_workspace(src: str | Path, dst: Path,
@@ -194,7 +212,7 @@ def run_once(spec: RunSpec, on_event=None) -> dict:
     env = load_env()
     # 上次被 kill 后留下的隐藏目录：先把 challenges/ .env 救回来
     recover_stale_hides(ROOT)
-    provider = provider_of(spec.model)
+    provider = provider_of(spec.model, env)
     key = key_for(provider, env)
     if not key:
         need = " 或 ".join(NEEDED_VARS.get(provider, [f"{provider.upper()}_API_KEY"]))
@@ -242,7 +260,7 @@ def run_once(spec: RunSpec, on_event=None) -> dict:
                             skills=(skill_book if ("skills" in enabled and len(skill_book)) else None),
                             mcp=(McpHub(spec.mcp_servers, cwd=ws)
                                  if ("mcp" in enabled and spec.mcp_servers) else None))
-    llm = OpenAILLM(base_url=BASES[provider], api_key=key, model=spec.model, timeout=300)
+    llm = OpenAILLM(base_url=base_url_for(provider, env), api_key=key, model=spec.model, timeout=300)
     rec = Recorder(run_dir / "transcript.jsonl", model=spec.model)
 
     # 模型可能试图越界找答案（misc9 实测：第 28 步 ls runs/）

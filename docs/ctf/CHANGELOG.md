@@ -2,6 +2,22 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本约定见 `VERSIONING.md`。
 
+## [0.19.0] - 2026-12-19
+
+**多平台直连（GLM/Kimi/MiniMax 有官方 key 才直连）+ `CICI_BASE_URL`/`CICI_MODEL` 生效 + TUI `/login` 配套。**
+unittest 307 → 310，pytest 373 不变。
+
+### 变更
+
+- `runner.BASES` 增加 glm / kimi / minimax 官方端点；`provider_of(model, env=None)` 前缀路由：
+  `deepseek-*` → deepseek；`glm-*` / `kimi-*`（或 `moonshot*`）/ `minimax*` 有对应官方 key 才直连，没配回退百炼
+- 新增 `base_url_for(provider, env)`：`CICI_BASE_URL`（自定义端点）优先，否则 `BASES[provider]`；
+  `runner.run_once` / `chat` / `bridge` / `cmd_resume` 均改用 `provider_of(model, env)` + `base_url_for(provider, env)`
+- `cici chat` / `cici bridge`：`--model` 默认 None，取 `CICI_MODEL`（再退回 `deepseek-flash`）
+- `.env.example` 与 `ctf/README.md`「API key 设置」补 5 家平台 + 自定义端点三件套 + `CICI_MODEL` 默认模型
+- 测试：`provider_of` 平台路由 / `base_url_for` / chat & bridge `--model` 默认 None（+3）
+- 配套 agentui v0.7.0：TUI `/login` 平台菜单（写入 `ctf/.env` + Ctrl+S 设默认）
+
 ## [0.18.0] - 2026-12-19
 
 **默认不设预算上限（`steps / cost / seconds` 全 `None` = 不限）；需要时显式开启；bridge 支持运行时改预算 + TUI `/step`。**

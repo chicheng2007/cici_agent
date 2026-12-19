@@ -24,15 +24,23 @@ python3 -m cici chat --workdir /tmp/work
 ## API key 设置
 
 复制样例再填：`cp .env.example .env`（`.env` 在 `.gitignore` 里，不会被提交）。
+TUI 里也可以直接 `/login` 选平台粘贴 key（写进 `ctf/.env`，`Ctrl+S` 设默认模型）。
 
-| 想用的模型 | 填哪个变量 | 去哪申请 |
-|---|---|---|
-| `deepseek-flash`（默认、最便宜）/ `deepseek-v4-pro` | `DEEPSEEK_API_KEY` | platform.deepseek.com → API keys |
-| `qwen4-max` / `kimi-k3.1-pro` / `glm-5.4`（走阿里云百炼） | `QWEN_API_KEY` | bailian.console.aliyun.com → API-KEY |
+| 平台 | 想用的模型 | 填哪个变量 | 去哪申请 |
+|---|---|---|---|
+| DeepSeek 官方 | `deepseek-flash`（默认、最便宜）/ `deepseek-v4-pro` | `DEEPSEEK_API_KEY` | platform.deepseek.com → API keys |
+| 阿里云百炼（聚合） | `qwen4-max` / `kimi-k3.1-pro` / `glm-5.4` | `QWEN_API_KEY` | bailian.console.aliyun.com → API-KEY |
+| 智谱 GLM 官方 | `glm-5.4` | `GLM_API_KEY` | open.bigmodel.cn |
+| Moonshot Kimi 官方 | `kimi-k3.1-pro` | `KIMI_API_KEY` | platform.moonshot.cn |
+| MiniMax 官方 | `MiniMax-M4` | `MINIMAX_API_KEY` | platform.minimaxi.com |
+| 自定义（OpenAI 兼容） | 任意 | `CICI_BASE_URL` + `CICI_API_KEY` + `CICI_MODEL` | 你的服务 |
 
 规则：
-- 模型名以 `deepseek-` 开头 → deepseek 官方；**其余模型名一律走百炼**（`dashscope.aliyuncs.com/compatible-mode/v1`）。
-- `CICI_API_KEY` 是「全局覆盖」（优先级最高）—— 只配一家时可以用；**两家都配时别填它**，会顶掉另一家的 key。
+- 模型名以 `deepseek-` 开头 → DeepSeek 官方；`glm-*` / `kimi-*`（或 `moonshot*`）/ `minimax*`
+  **配了对应官方 key 就直连官方，没配回退百炼**；其余一律走百炼（`dashscope.aliyuncs.com/compatible-mode/v1`）。
+- `CICI_BASE_URL` 优先于内置端点（自定义端点用）；它和 `CICI_API_KEY` / `CICI_MODEL` 是一组。
+- `CICI_MODEL`：`chat` / `bridge` 不给 `--model` 时的默认模型（TUI `/login` 的 Ctrl+S 写它）。
+- `CICI_API_KEY` 是「全局覆盖」（优先级最高）—— 只配一家或自定义端点时用；**两家都配时别填它**，会顶掉另一家的 key。
 - 真实环境变量优先于 `.env`：`DEEPSEEK_API_KEY=sk-... python3 -m cici run challenges/misc1 --hint A` 也认。
 - 验证：`python3 -m cici probe deepseek`（真发一个小请求）；不花钱先看计划用 `--dry`。
 - 常见报错：

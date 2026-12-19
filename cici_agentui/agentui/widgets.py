@@ -32,13 +32,21 @@ class HistoryInput(Input):
         self.cursor_position = len(self.value)
 
     def action_hist_prev(self) -> None:
-        if getattr(self.app, "_suggestions", None):
-            self.app.move_suggestion(-1)
+        app = self.app
+        if getattr(app, "_login", None) and app._login.get("stage") == "pick":
+            app.move_login(-1)
+            return
+        if getattr(app, "_suggestions", None):
+            app.move_suggestion(-1)
             return
         self._recall(-1)
 
     def action_hist_next(self) -> None:
-        if getattr(self.app, "_suggestions", None):
-            self.app.move_suggestion(1)
+        app = self.app
+        if getattr(app, "_login", None) and app._login.get("stage") == "pick":
+            app.move_login(1)
+            return
+        if getattr(app, "_suggestions", None):
+            app.move_suggestion(1)
             return
         self._recall(1)

@@ -50,10 +50,11 @@
 | `0.2.0` | 2026-12-08 | 内核评审（Cici内核评审意见与可行方案.md）落地。骨架未动，只修正确性、返回顺序、 |
 | `0.1.0` | 2026-12-08 | - 内核 cici/core/kernel.py：单线程多轮循环，run(Task) / resume(path) / request_stop() 三个入口。 |
 
-## CTF 版 Cici（agent 线，当前 v0.18.0）
+## CTF 版 Cici（agent 线，当前 v0.19.0）
 
 | 版本 | 日期 | 更新说明 |
 |---|---|---|
+| `0.19.0` | 2026-12-19 | 多平台直连（glm/kimi/minimax 有官方 key 才直连）；`CICI_BASE_URL`/`CICI_MODEL` 生效；chat/bridge 默认模型取 `CICI_MODEL`；TUI `/login` 配套。 |
 | `0.18.0` | 2026-12-19 | 默认不设预算上限（`Budget.steps=None`）；删 14 题 budget 块；`run` 加 `--steps/--cost/--seconds`；bridge budget 消息。 |
 | `0.17.2` | 2026-12-19 | bench 基线 v2：删 glm-5.4、补 misc11/web1/crypto1/crypto2、更新 misc1-A（只改基线 JSON）。 |
 | `0.17.1` | 2026-12-19 | 补「API key 设置」文档；修 `.env.example` 的 `CICI_API_KEY=TOKEN` 有效行坑；setup 脚本提示语 + 回归测试。 |
@@ -118,10 +119,11 @@
 | `0.2.0` | 2026-12-08 | 内核评审（Cici内核评审意见与可行方案.md）落地。骨架未动，只修正确性、返回顺序、 |
 | `0.1.0` | 2026-12-08 | - 内核 cici/core/kernel.py：单线程多轮循环，run(Task) / resume(path) / request_stop() 三个入口。 |
 
-## AgentUI（TUI 线，当前 v0.6.0）
+## AgentUI（TUI 线，当前 v0.7.0）
 
 | 版本 | 日期 | 更新说明 |
 |---|---|---|
+| `0.7.0` | 2026-12-19 | 新增 `/login`：平台菜单配置 API key 写入 `ctf/.env`（5 家官方/聚合 + 自定义），Ctrl+S / `*编号` 设默认 `CICI_MODEL`；47 测试。 |
 | `0.6.0` | 2026-12-19 | 输入 `/` 弹出命令候选（实时过滤、↑↓ 选择、Tab 补全、Esc 关闭）；`HELP_TEXT` 由 `COMMANDS` 生成；39 测试。 |
 | `0.5.0` | 2026-12-19 | 新增 `/update`：在 TUI 里 `git pull --ff-only` 更新仓库（后台线程 + 结果显示，重启生效）；33 测试。 |
 | `0.4.0` | 2026-12-19 | `/step <N\|off>` 临时设步数上限；protocol 加 `{"type":"budget"}` + `encode_budget`；`Backend.set_budget`；30 测试。 |
@@ -138,9 +140,9 @@
 | 目录 | 内容 |
 |---|---|
 | `core/` | 内核源码 + 20 个历史版本 + 补丁 + 审核文档 |
-| `ctf/` | CTF 版 Cici（当前 v0.18.0） |
+| `ctf/` | CTF 版 Cici（当前 v0.19.0） |
 | `forensics-kit/` | 取证版工程包（MCP 工具层 + 提示词 + 校验器） |
-| `cici_agentui/` | 通用终端聊天前端（Textual，当前 v0.6.0） |
+| `cici_agentui/` | 通用终端聊天前端（Textual，当前 v0.7.0） |
 | `scripts/` | 一键准备 / 启动 TUI（`setup.ps1` / `start-tui.ps1` / `setup.sh`） |
-| `tests/` | ctf 测试（307 unittest + 373 pytest）+ fuzz + 出题脚本 |
+| `tests/` | ctf 测试（310 unittest + 373 pytest）+ fuzz + 出题脚本 |
 | `docs/` | 工程文档（KERNEL / TOOLS / CLI / CHANGELOG / GAPS / 观察 / 报告） |

@@ -365,6 +365,165 @@ def test_esc_closes_suggestions_without_exiting():
     _run(run())
 
 
+def _tmp_env(monkeypatch, tmp_path):
+    from agentui import envfile
+    p = tmp_path / ".env"
+    monkeypatch.setattr(envfile, "env_path", lambda: p)
+    return p
+
+
+def test_login_menu_and_save_key(monkeypatch, tmp_path):
+    p = _tmp_env(monkeypatch, tmp_path)
+    app = AgentUI(backend=ScriptedBackend())
+
+    async def run():
+        async with app.run_test(size=(100, 30)) as pilot:
+            await pilot.pause()
+            entry = app.query_one("#entry", HistoryInput)
+            sug = app.query_one("#suggest", Static)
+            entry.value = "/login"
+            await pilot.press("enter")
+            await pilot.pause()
+            assert app._login is not None and app._login["stage"] == "pick"
+            assert sug.display is True
+            content = str(sug.content)
+            for name in ("DeepSeek 官方", "阿里云百炼", "智谱 GLM 官方",
+                         "Moonshot Kimi 官方", "MiniMax 官方", "自定义"):
+                assert name in content
+
+            entry.value = "1"
+            await pilot.press("enter")
+            await pilot.pause()
+            assert app._login["stage"] == "key"
+            assert entry.password is True
+            texts = [str(s.content) for s in app.query(Static)]
+            assert any("DEEPSEEK_API_KEY" in t and "不回显" in t for t in texts)
+
+            entry.value = "sk-testkey123"
+            await pilot.press("enter")
+            await pilot.pause()
+            assert app._login is None
+            assert entry.password is False
+            assert p.exists()
+            assert "DEEPSEEK_API_KEY=sk-testkey123" in p.read_text(encoding="utf-8")
+            texts = [str(s.content) for s in app.query(Static)]
+            assert any("已保存到 ctf/.env" in t and "sk-t****y123" in t for t in texts)
+            assert not any("sk-testkey123" in t for t in texts)
+
+    _run(run())
+
+
+def test_login_set_default_ctrl_s_and_star_fallback(monkeypatch, tmp_path):
+    p = _tmp_env(monkeypatch, tmp_path)
+    p.write_text("DEEPSEEK_API_KEY=sk-d\nQWEN_API_KEY=sk-q\nGLM_API_KEY=sk-g\n",
+                 encoding="utf-8")
+    app = AgentUI(backend=ScriptedBackend())
+
+    async def run():
+        from agentui import envfile
+        async with app.run_test(size=(100, 30)) as pilot:
+            await pilot.pause()
+            entry = app.query_one("#entry", HistoryInput)
+            entry.value = "/login"
+            await pilot.press("enter")
+            await pilot.pause()
+            assert app._login["idx"] == 0
+
+            await pilot.press("down")  # idx 1：阿里云百炼
+            await pilot.pause()
+            assert app._login["idx"] == 1
+            await pilot.press("ctrl+s")
+            await pilot.pause()
+            assert envfile.read_configured(p)["CICI_MODEL"] == "qwen4-max"
+
+            # *N 文本兜底 → GLM（已配 GLM_API_KEY）
+            entry.value = "*3"
+            await pilot.press("enter")
+            await pilot.pause()
+            assert envfile.read_configured(p)["CICI_MODEL"] == "glm-5.4"
+            assert app._login["stage"] == "pick"
+
+            # 未配 key 的平台：只提示不写
+            entry.value = "*4"
+            await pilot.press("enter")
+            await pilot.pause()
+            assert envfile.read_configured(p)["CICI_MODEL"] == "glm-5.4"
+            texts = [str(s.content) for s in app.query(Static)]
+            assert any("还没配 key" in t for t in texts)
+
+    _run(run())
+
+
+def test_login_esc_cancels_and_history_works(monkeypatch, tmp_path):
+    _tmp_env(monkeypatch, tmp_path)
+    app = AgentUI(backend=ScriptedBackend())
+
+    async def run():
+        async with app.run_test(size=(100, 30)) as pilot:
+            await pilot.pause()
+            entry = app.query_one("#entry", HistoryInput)
+            entry.value = "/login"
+            await pilot.press("enter")
+            await pilot.pause()
+            assert app._login is not None
+
+            entry.value = "1"
+            await pilot.press("enter")
+            await pilot.pause()
+            assert entry.password is True
+
+            await pilot.press("escape")
+            await pilot.pause()
+            assert app._login is None
+            assert entry.password is False
+            assert app.query_one("#suggest", Static).display is False
+
+            # 取消后 ↑↓ 恢复翻输入历史（/login 已被 push 进历史）
+            await pilot.press("up")
+            assert entry.value == "/login"
+
+    _run(run())
+
+
+def test_login_custom_endpoint_flow(monkeypatch, tmp_path):
+    p = _tmp_env(monkeypatch, tmp_path)
+    app = AgentUI(backend=ScriptedBackend())
+
+    async def run():
+        from agentui import envfile
+        async with app.run_test(size=(100, 30)) as pilot:
+            await pilot.pause()
+            entry = app.query_one("#entry", HistoryInput)
+
+            async def submit(v):
+                entry.value = v
+                await pilot.press("enter")
+                await pilot.pause()
+
+            await submit("/login")
+            await submit("6")
+            assert app._login["stage"] == "c_url"
+            await submit("not-a-url")
+            assert app._login["stage"] == "c_url"
+            texts = [str(s.content) for s in app.query(Static)]
+            assert any("http:// 或 https://" in t for t in texts)
+
+            await submit("https://example.com/v1")
+            assert app._login["stage"] == "c_key"
+            assert entry.password is True
+            await submit("sk-custom-123456")
+            assert app._login["stage"] == "c_model"
+            assert entry.password is False
+            await submit("my-model")
+            assert app._login is None
+            env = envfile.read_configured(p)
+            assert env["CICI_BASE_URL"] == "https://example.com/v1"
+            assert env["CICI_API_KEY"] == "sk-custom-123456"
+            assert env["CICI_MODEL"] == "my-model"
+
+    _run(run())
+
+
 def test_step_command_sets_and_clears_budget():
     backend = ScriptedBackend()
     app = AgentUI(backend=backend)

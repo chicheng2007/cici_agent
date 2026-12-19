@@ -9,6 +9,7 @@ cici_agentui/
 ├── pyproject.toml / requirements.txt
 ├── agentui/
 │   ├── protocol.py        # 唯一契约：规范化事件 + JSONL 编解码（纯函数）
+│   ├── envfile.py         # ctf/.env 文本读写（/login 用，保注释保顺序）
 │   ├── backend.py         # Backend 抽象接口（start/send/cancel/set_budget/shutdown）
 │   ├── adapters/          # 后端翻译层（核心不知道它们的存在）
 │   │   ├── subprocess_jsonl.py  # 通用子进程适配器：任何会说本协议的命令都能接
@@ -44,6 +45,10 @@ python -m agentui --adapter cici \
 更新完需重启 TUI 生效（`/quit` 再打开）。
 输入 `/` 时输入框上方弹出命令候选（继续打字实时过滤，`↑/↓` 选择，`Tab` 采纳，`Esc` 关闭；
 没有候选时 `↑/↓` 仍然翻输入历史）。
+`/login` 打开平台菜单（DeepSeek / 阿里云百炼 / 智谱 GLM / Moonshot Kimi / MiniMax / 自定义）：
+`↑↓` 移动，数字选平台后粘贴 API key（输入不回显）→ 写入 `ctf/.env`（持久，下次还在）；
+`Ctrl+S`（或输入 `*编号`）把高亮平台设为默认（写 `CICI_MODEL`）；`Esc` / `q` 取消。
+菜单里 `✓` 表示该平台已配 key，`●` 表示当前默认；改完 `/restart` 或新开 TUI 生效。
 
 ## 架构原则
 
@@ -111,4 +116,4 @@ AgentUI(backend=MyBackend()).run()
 python -m pytest tests/ -q
 ```
 
-当前 39 条（protocol 10 + adapters 11 + pilot 冒烟 13 + update 2 + commands 3）。
+当前 47 条（protocol 10 + adapters 11 + pilot 冒烟 17 + update 2 + commands 3 + envfile 4）。

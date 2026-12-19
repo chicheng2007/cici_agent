@@ -128,11 +128,12 @@ def bridge(args) -> int:
         return 1
 
     env = runner.load_env()
-    provider = runner.provider_of(args.model)
+    model = (args.model or env.get("CICI_MODEL") or "deepseek-flash").strip()
+    provider = runner.provider_of(model, env)
     key = runner.key_for(provider, env)
     if not key:
         _emit({"kind": "fatal",
-               "data": {"error": f"模型 {args.model} 走 {provider}，但缺 key（.env 里加 "
+               "data": {"error": f"模型 {model} 走 {provider}，但缺 key（.env 里加 "
                                  f"{provider.upper()}_API_KEY）"}})
         return 1
 
@@ -144,12 +145,12 @@ def bridge(args) -> int:
     specs, dispatch = build(ws, run_dir / "artifacts",
                             tools=["py", "elf_evidence", "skills"],
                             skills=skill_book if len(skill_book) else None)
-    llm = OpenAILLM(base_url=runner.BASES[provider], api_key=key,
-                    model=args.model, timeout=300)
-    rec = Recorder(run_dir / "transcript.jsonl", model=args.model)
+    llm = OpenAILLM(base_url=runner.base_url_for(provider, env), api_key=key,
+                    model=model, timeout=300)
+    rec = Recorder(run_dir / "transcript.jsonl", model=model)
     inbox: queue.Queue[str | None] = queue.Queue()
     budget = Budget(steps=args.steps, cost=args.cost, seconds=args.seconds,
-                    **runner.MODEL_PRICES.get(args.model, runner.FALLBACK_PRICE))
+                    **runner.MODEL_PRICES.get(model, runner.FALLBACK_PRICE))
 
     def _on_budget(d: dict) -> None:
         for k in ("steps", "cost", "seconds", "tokens"):
@@ -169,7 +170,7 @@ def bridge(args) -> int:
     )
 
     _emit({"kind": "ready", "run": tag, "workspace": str(ws),
-           "model": args.model, "transcript": str(run_dir / "transcript.jsonl")})
+           "model": model, "transcript": str(run_dir / "transcript.jsonl")})
 
     threading.Thread(target=_stdin_reader,
                      args=(inbox, kernel.request_stop, _on_budget), daemon=True).start()

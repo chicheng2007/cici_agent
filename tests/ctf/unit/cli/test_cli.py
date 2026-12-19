@@ -102,6 +102,27 @@ class TestRunnerHelpers(unittest.TestCase):
         self.assertEqual(runner.provider_of("deepseek-v4-pro"), "deepseek")
         self.assertEqual(runner.provider_of("qwen4-max"), "bailian")
 
+    def test_provider_of_platforms_and_official_keys(self):
+        self.assertEqual(runner.provider_of("glm-5.4"), "bailian")
+        self.assertEqual(runner.provider_of("glm-5.4", {"GLM_API_KEY": "x"}), "glm")
+        self.assertEqual(runner.provider_of("kimi-k3.1-pro"), "bailian")
+        self.assertEqual(runner.provider_of("kimi-k3.1-pro", {"KIMI_API_KEY": "x"}), "kimi")
+        self.assertEqual(runner.provider_of("moonshot-v1", {"KIMI_API_KEY": "x"}), "kimi")
+        self.assertEqual(runner.provider_of("MiniMax-M4"), "bailian")
+        self.assertEqual(runner.provider_of("MiniMax-M4", {"MINIMAX_API_KEY": "x"}), "minimax")
+
+    def test_base_url_for(self):
+        self.assertEqual(runner.base_url_for("bailian", {}), runner.BASES["bailian"])
+        self.assertEqual(runner.base_url_for("bailian", {"CICI_BASE_URL": "https://x/v1/"}),
+                         "https://x/v1")
+        self.assertEqual(runner.base_url_for("glm", {}), runner.BASES["glm"])
+
+    def test_chat_bridge_model_defaults_none(self):
+        from cici.cli.main import build_parser
+        ap = build_parser()
+        self.assertIsNone(ap.parse_args(["chat"]).model)
+        self.assertIsNone(ap.parse_args(["bridge"]).model)
+
     def test_prices_have_default(self):
         self.assertIn("deepseek-flash", runner.MODEL_PRICES)
         self.assertIn("qwen4-max", runner.MODEL_PRICES)
