@@ -2,6 +2,40 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本约定见 `VERSIONING.md`。
 
+## [0.32.0] - 2026-12-19
+
+**prtseek 对照：L1 重复失败硬拦截 + L2 阶段复核 + L3 stalled + 压缩后注入宿主状态（ctf + ctf_lite 同步）。**
+unittest 431 → 444（+13），pytest 373 不变，cici_agentui 55 不变；ctf_lite 同步（36 条不变）。
+
+### 新增
+
+- **B-1 / L1 重复失败硬拦截（kernel）**：`Kernel(repeat_block_after=3)`（0 关）；`_call_sig` /
+  `_looks_failed` / `_repeat_blocked` / `_note_result`；相同工具+参数连续失败达到阈值后不再 dispatch，
+  回填「工具未执行：相同工具参数…已连续失败 N 次」；串行与并行分支都拦（length 截断分支不计）；
+  成功一次即清零计数；事件 `tool_blocked` 登记进 `events.KINDS` 并落记录；`RunSpec.repeat_block_after`
+  / `challenge.yaml` 可选键 `repeat_block_after`（默认 3，0 关）透传 runner / main / bench
+- **B-2 / L2 阶段复核**：`Kernel(review_every=8)`（0 关）；每 8 次工具结果统计最近 8 次：重复 key ≥3
+  或失败 ≥4 → 下一步开头追加 user 消息【阶段复核】最近 8 次工具调用：重复 X、失败 Y。先用一句话写清
+  「当前假设 / 已排除 / 下一步最小验证动作」，再继续。
+- **B-2 / L3 stalled**：非交互且有 success 判据时，模型答完但没有新成功证据不再直接结束——追加继续
+  提示并计数，连续 3 次（`stall_after=3`，0 关）→ `_finish("stalled", …)`；`Result.ok` / bench `_is_ok`
+  均不把 stalled 当成功；interactive 模式不 stalled（保活 TUI 会话）
+- **C 压缩后注入宿主状态**：`compact._SECTIONS` 加 `## 已失败路线（工具+参数摘要+次数）`；
+  `Kernel(state_facts=...)` 在压缩成功（`how != "noop"`）后追加/更新唯一一条
+  `【宿主状态】{json}`，旧宿主状态只留最新一条；runner 注入 `step / cwd / solved / failed_routes`
+  （取自 `_fail_counts` 前 5 条）
+
+### 测试（+13）
+
+- `tests/ctf/unit/core/test_repeat_block.py`（6）：4 连败只 dispatch 3 次 + 未执行/tool_blocked、
+  换参数不拦、失败2→成功→失败2清零、`repeat_block_after=0` 关、`_looks_failed` 表驱动、
+  config 默认 3 / 0 关
+- `tests/ctf/unit/core/test_stage_stall.py`（4）：8 次重复触发阶段复核、无模式/关闭不触发、
+  非交互 3 次无证据答完 → stalled、交互式不 stalled
+- `tests/ctf/unit/core/test_state_facts.py`（3）：压缩后追加宿主状态、重复压缩只留最新一条、
+  未压缩不注入
+- `tests/ctf/unit/core/test_kernel.py`：2 条旧用例按 L3 语义更新（无证据答完连续 3 次 → stalled）
+
 ## [0.31.0] - 2026-12-19
 
 **确定性：固定别名 cwd（档位 2a）+ 可选 sampling temperature。**

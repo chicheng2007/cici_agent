@@ -245,6 +245,8 @@ class RunSpec:
     cwd_alias: bool = True
     #: 采样温度；None = 不传（走模型默认）
     temperature: float | None = None
+    #: L1：相同工具参数连续失败 N 次后硬拦截（默认 3；0 = 关闭）
+    repeat_block_after: int = 3
 
 
 #: 越界访问的命令特征（模型试图翻答案 / 别的 run / 环境变量）
@@ -423,6 +425,21 @@ def run_once(spec: RunSpec, on_event=None) -> dict:
                                    "cmd": cmd[:120]})
                 print(f"  ! 越界访问警告（{','.join(hit)}）：{cmd[:120]}")
 
+    kernel = None
+
+    def _state_facts(step: int) -> dict:
+        k = kernel
+        failed = getattr(k, "_fail_counts", {}) if k is not None else {}
+        return {
+            "step": step,
+            "cwd": cwd_alias or str(ws),
+            "solved": bool(getattr(k, "_solved", False)) if k is not None else False,
+            "failed_routes": [
+                {"tool": n, "args": a[:80], "fails": cnt}
+                for (n, a), cnt in list(failed.items())[:5]
+            ],
+        }
+
     kernel = Kernel(
         llm=llm, dispatch=dispatch, tools=specs,
         system=system_prompt(ws, spec.hint,
@@ -441,6 +458,8 @@ def run_once(spec: RunSpec, on_event=None) -> dict:
         stagnation_threshold=spec.stagnation_threshold,
         stagnation_window=spec.stagnation_window,
         recorder=rec, on_event=emit,   # 永远挂：emit 内部再决定要不要转发给调用方
+        repeat_block_after=spec.repeat_block_after,
+        state_facts=_state_facts,
     )
     compactor.on_usage = kernel.report_external_usage
 

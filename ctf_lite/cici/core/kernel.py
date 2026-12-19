@@ -24,7 +24,7 @@ import queue
 import statistics
 import time
 import uuid
-from collections import deque
+from collections import Counter, deque
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Protocol
@@ -123,7 +123,7 @@ class Result:
     `transcript.jsonl`（`read_events` / `load_messages`）。
     """
 
-    reason: str            # answer | success | steps | budget | interrupted | fatal
+    reason: str            # answer | success | steps | budget | interrupted | stalled | fatal
     answer: str | None
     messages: list[dict] = field(default_factory=list)
     steps: int = 0
@@ -358,6 +358,10 @@ class Kernel:
         inbox: "queue.Queue[str | None] | None" = None,
         interactive: bool = False,
         await_timeout: float = 0.5,
+        repeat_block_after: int = 3,
+        review_every: int = 8,
+        state_facts: Callable[..., dict] | None = None,
+        stall_after: int = 3,
     ) -> None:
         self.llm = llm
         self.dispatch = dispatch
@@ -393,6 +397,20 @@ class Kernel:
         self.interactive = interactive
         #: 等待用户输入时的轮询粒度（秒）——只用来周期性检查 stop 与墙钟预算。
         self.await_timeout = await_timeout
+        #: L1：相同工具+参数连续失败 N 次后硬拦截（0 = 关闭）
+        self.repeat_block_after = max(0, int(repeat_block_after or 0))
+        self._fail_counts: dict[tuple[str, str], int] = {}
+        #: L2：每 N 次工具结果做一次阶段复核（0 = 关闭）
+        self.review_every = max(0, int(review_every or 0))
+        self._review_window: deque[tuple[tuple[str, str], bool]] = deque(
+            maxlen=self.review_every or 1)
+        self._tool_results = 0
+        self._last_review_at = 0
+        #: C：压缩成功后注入宿主状态（返回 dict；0 参或接收 step 的 callable 均可）
+        self.state_facts = state_facts
+        #: L3：非交互下连续 N 次答完但无新成功证据 → stalled（0 = 关闭）
+        self.stall_after = max(0, int(stall_after or 0))
+        self._answer_streak = 0
         # 只用于校验文本伪调用，不用于分派（分派仍然盲调）
         self.tool_names = {
             (t.get("function") or {}).get("name")
@@ -445,6 +463,11 @@ class Kernel:
         budget = task.budget
         self._solved = False
         self._solved_answer = None
+        self._fail_counts = {}
+        self._review_window.clear()
+        self._tool_results = 0
+        self._last_review_at = 0
+        self._answer_streak = 0
         try:
             msgs = self._initial_messages(task)
         except FormatError as e:
@@ -485,6 +508,7 @@ class Kernel:
             # 压缩钩子：策略外挂，内核用快照比对内容身份
             if self.before_call:
                 msgs = self._apply_before_call(msgs, step)
+            msgs = self._maybe_stage_review(msgs, step)
 
             # 策略内部自己调的模型，用量在这里并入
             while self._pending_usage:
@@ -616,8 +640,25 @@ class Kernel:
                     msgs.append(nxt)
                     run_tail.append(nxt)
                     continue
+                # L3：非交互且有判据时，答完但没有新成功证据不算结束；
+                # 连续失败 N 次才判 stalled（interactive 不 stalled，防踹掉 TUI 会话）
+                if not self.interactive and task.success is not None and self.stall_after:
+                    self._answer_streak += 1
+                    if self._answer_streak >= self.stall_after:
+                        return self._finish(
+                            "stalled", text, msgs, step, usage_total, cost,
+                            error=f"连续 {self._answer_streak} 次答完但没有新的成功证据")
+                    nudge = {
+                        "role": "user",
+                        "content": "还没有满足成功判据的新证据。请继续验证；"
+                                   "若确认无法继续，请说明具体阻塞点。",
+                    }
+                    self._record("message", step, nudge)
+                    msgs.append(nudge)
+                    continue
                 return self._finish("answer", text, msgs, step, usage_total, cost)
 
+            self._answer_streak = 0
             # 执行工具；软停 / 单步上限时，剩余调用补哨兵
             if msg.get("_finish_reason") == "length" and calls:
                 # 输出撞 token 上限：参数可能被截断，整批都不执行，让模型重发
@@ -635,12 +676,21 @@ class Kernel:
                 # 并行执行（结果按 calls 原顺序写回；tool_end 按完成顺序 emit）
                 from concurrent.futures import ThreadPoolExecutor, as_completed
 
-                for c in calls:
-                    self._emit("tool_start", step, name=c["name"], arguments=c["arguments"])
                 results: list[str] = [""] * len(calls)
+                blocked_idx: set[int] = set()
                 with ThreadPoolExecutor(max_workers=min(8, len(calls))) as pool:
-                    futs = {pool.submit(self._safe_dispatch, c): i
-                            for i, c in enumerate(calls)}
+                    futs = {}
+                    for i, c in enumerate(calls):
+                        blocked = self._repeat_blocked(c)
+                        if blocked:
+                            results[i] = blocked
+                            blocked_idx.add(i)
+                            self._emit("tool_blocked", step, name=c["name"],
+                                       args=str(c.get("arguments"))[:120])
+                            self._record("tool_blocked", step, {"name": c["name"]})
+                            continue
+                        self._emit("tool_start", step, name=c["name"], arguments=c["arguments"])
+                        futs[pool.submit(self._safe_dispatch, c)] = i
                     for fut in as_completed(futs):
                         i = futs[fut]
                         c = calls[i]
@@ -653,6 +703,9 @@ class Kernel:
                                    error=c.get("parse_error"))
                 for i, c in enumerate(calls):
                     result = results[i]
+                    if i not in blocked_idx:
+                        self._note_result(c, result)
+                    self._note_stage_tool(c, result)
                     self._track_repeat(c, result)
                     self._track_stagnation(c, step)
                     tmsg = {"role": "tool", "tool_call_id": c["id"], "name": c["name"],
@@ -669,8 +722,17 @@ class Kernel:
                             msgs.append(tmsg)
                             run_tail.append(tmsg)
                         break
-                    self._emit("tool_start", step, name=c["name"], arguments=c["arguments"])
-                    result = self._safe_dispatch(c)
+                    blocked = self._repeat_blocked(c)
+                    if blocked:
+                        result = blocked
+                        self._emit("tool_blocked", step, name=c["name"],
+                                   args=str(c.get("arguments"))[:120])
+                        self._record("tool_blocked", step, {"name": c["name"]})
+                    else:
+                        self._emit("tool_start", step, name=c["name"], arguments=c["arguments"])
+                        result = self._safe_dispatch(c)
+                        self._note_result(c, result)
+                    self._note_stage_tool(c, result)
                     repeat = self._track_repeat(c, result)
                     stuck = self._track_stagnation(c, step)
                     self._emit("tool_end", step, name=c["name"], chars=len(result),
@@ -889,6 +951,27 @@ class Kernel:
             self._emit("compacted", step, ok=True, how="noop", before=len(snapshot), after=len(snapshot))
             return before
 
+        # C：压缩成功后注入宿主状态；旧宿主状态只留最新一条
+        if self.state_facts is not None:
+            try:
+                try:
+                    facts = self.state_facts()
+                except TypeError:
+                    facts = self.state_facts(step)
+            except Exception:
+                facts = {}
+            if facts:
+                try:
+                    body = json.dumps(facts, ensure_ascii=False)
+                except Exception:
+                    body = str(facts)
+                tail_msg = {"role": "user", "content": "【宿主状态】" + body}
+                new_msgs = [
+                    m for m in new_msgs
+                    if not (isinstance(m, dict) and m.get("role") == "user"
+                            and str(m.get("content") or "").startswith("【宿主状态】"))
+                ] + [tail_msg]
+
         epoch = None
         if self.recorder:
             epoch = self.recorder.checkpoint(new_msgs, step)   # 快照 + 开新 epoch
@@ -952,6 +1035,73 @@ class Kernel:
             except Exception:
                 pass          # 观察钩子绝不能弄掉工具结果
         return out_s
+
+    @staticmethod
+    def _call_sig(c: dict) -> tuple[str, str]:
+        args = c.get("arguments")
+        try:
+            a = json.dumps(args or {}, sort_keys=True, ensure_ascii=False, default=str)
+        except Exception:
+            a = str(args)
+        return (str(c.get("name") or ""), a)
+
+    @staticmethod
+    def _looks_failed(c: dict, result: str) -> bool:
+        """失败判定：参数错 / 工具抛异常 / 结果头 400 字内有 exit=N 且 N != 0。"""
+        if c.get("parse_error"):
+            return True
+        if not isinstance(result, str):
+            return False
+        if result.startswith("工具执行失败:"):
+            return True
+        m = re.search(r"\bexit=(-?\d+)", result[:400])
+        return bool(m and int(m.group(1)) != 0)
+
+    def _repeat_blocked(self, c: dict) -> str | None:
+        if not self.repeat_block_after:
+            return None
+        n = self._fail_counts.get(self._call_sig(c), 0)
+        if n >= self.repeat_block_after:
+            return (f"工具未执行：相同工具参数（{c.get('name')}）已连续失败 {n} 次。"
+                    "不要原样重复；先检查环境/参数/前置条件，或改变假设后再试。")
+        return None
+
+    def _note_result(self, c: dict, result: str) -> None:
+        if not self.repeat_block_after:
+            return
+        k = self._call_sig(c)
+        if self._looks_failed(c, result):
+            self._fail_counts[k] = self._fail_counts.get(k, 0) + 1
+        else:
+            self._fail_counts.pop(k, None)      # 成功一次就清零
+
+    def _note_stage_tool(self, c: dict, result: str) -> None:
+        if not self.review_every:
+            return
+        self._tool_results += 1
+        self._review_window.append((self._call_sig(c), self._looks_failed(c, result)))
+
+    def _maybe_stage_review(self, msgs: list[dict], step: int) -> list[dict]:
+        if not self.review_every or len(self._review_window) < self.review_every:
+            return msgs
+        if self._tool_results - self._last_review_at < self.review_every:
+            return msgs
+        self._last_review_at = self._tool_results
+        keys = [k for k, _ in self._review_window]
+        dup = max(Counter(keys).values(), default=0)
+        fails = sum(1 for _, failed in self._review_window if failed)
+        if dup < 3 and fails < 4:
+            return msgs
+        msg = {
+            "role": "user",
+            "content": (
+                f"【阶段复核】最近 {len(self._review_window)} 次工具调用："
+                f"重复 {dup}、失败 {fails}。先用一句话写清「当前假设 / 已排除 / "
+                "下一步最小验证动作」，再继续。"
+            ),
+        }
+        self._record("message", step, msg)
+        return msgs + [msg]
 
     def _sentinel(self, c: dict) -> dict:
         return {"role": "tool", "tool_call_id": c["id"], "name": c["name"], "content": ORPHAN_TEXT}

@@ -8,6 +8,7 @@ KINDS = (
     "assistant",       # 模型回话（含/不含工具调用）
     "tool_start",      # 工具开始执行
     "tool_end",        # 工具结束（带 repeat_count 时表示在原地打转）
+    "tool_blocked",    # L1：相同工具参数连续失败后被硬拦截（未执行）
     "retry",           # 模型调用失败，准备重试
     "budget",          # 预算告警/超限
     "metering_gap",    # 供应商没返回 usage，本步无法计费

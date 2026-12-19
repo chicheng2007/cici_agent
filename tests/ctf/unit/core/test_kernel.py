@@ -416,12 +416,14 @@ class TestSuccess(unittest.TestCase):
         self.assertEqual(r.steps, 1)
 
     def test_success_ignores_instruction(self):
-        """评审 #1：题面里的 flag{...} 示例不能让首步假赢。"""
-        k, _ = make([call("echo", {"text": "没有"}), answer("还没拿到")])
+        """评审 #1：题面里的 flag{...} 示例不能让首步假赢；无证据答完连续 3 次 → stalled。"""
+        k, _ = make([call("echo", {"text": "没有"}), answer("还没拿到"),
+                     answer("还是没有"), answer("放弃")])
         r = k.run(Task(instruction="提交形如 flag{test} 的内容", success=lambda tail: any(
             FLAG in str(x.get("content", "")) for x in tail)))
-        self.assertEqual(r.reason, "answer")
-        self.assertEqual(r.steps, 2)
+        self.assertEqual(r.reason, "stalled")
+        self.assertFalse(r.ok)
+        self.assertEqual(r.steps, 4)
 
     def test_flag_in_plain_answer(self):
         """评审 #2：flag 写在普通答复里也算 success。"""
@@ -447,9 +449,10 @@ class TestSuccess(unittest.TestCase):
         def bad(tail):
             raise ValueError("正则写错了")
 
-        k, events = make([call("echo", {"text": "a"}), answer("结束")])
+        k, events = make([call("echo", {"text": "a"}), answer("结束"),
+                          answer("再试"), answer("最后")])
         r = k.run(Task(instruction="x", success=bad))
-        self.assertEqual(r.reason, "answer")
+        self.assertEqual(r.reason, "stalled")
         self.assertTrue(any(e.kind == "success_error" for e in events))
 
 

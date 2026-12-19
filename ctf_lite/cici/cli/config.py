@@ -44,6 +44,8 @@ class Challenge:
     stagnation_window: int = 0
     #: 题目级思考长度提示（yaml 给了才追加为 <rules> 最后一条；空 = 不改默认提示）
     thinking_hint: str = ""
+    #: L1：相同工具参数连续失败 N 次后硬拦截（默认 3；0 = 关闭）
+    repeat_block_after: int = 3
     #: 是否需要 PTY 会话工具（pwn 交互题）
     pty: bool = False
     #: 按题型启用的可选工具（challenge.yaml 的 tools:）：py / elf_evidence / pty / mcp
@@ -130,6 +132,8 @@ def load(path: str | Path) -> Challenge:
     pty_flag = bool(raw.get("pty") or False)
     if pty_flag and "pty" not in tools:   # 旧写法 pty: true == tools 里带 pty
         tools.append("pty")
+    rb_raw = raw.get("repeat_block_after")
+    repeat_block_after = 3 if rb_raw is None else max(int(rb_raw), 0)
 
     return Challenge(
         path=p.parent,
@@ -146,6 +150,7 @@ def load(path: str | Path) -> Challenge:
         stagnation_threshold=int(raw.get("stagnation_threshold", 0) or 0),
         stagnation_window=int(raw.get("stagnation_window", 0) or 0),
         thinking_hint=str(raw.get("thinking_hint") or "").strip(),
+        repeat_block_after=repeat_block_after,
         pty=pty_flag,
         tools=tools,
         secret_files=[str(x) for x in (raw.get("secret_files") or [])],

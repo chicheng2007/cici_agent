@@ -159,7 +159,7 @@ class Result:
 |---|---|---|
 | `answer` | 正文 | — |
 | `success` | 正文或 None | — |
-| `steps` / `budget` / `interrupted` / `fatal` | **None**（取 `last_text`） | 是 |
+| `steps` / `budget` / `interrupted` / `stalled` / `fatal` | **None**（取 `last_text`） | 是 |
 
 ### 3.4 Event
 
@@ -169,6 +169,7 @@ class Result:
 | `assistant` | `content`, `tool_calls`, `synthetic` | 模型回话后 |
 | `tool_start` | `name`, `arguments` | 工具执行前 |
 | `tool_end` | `name`, `chars`, `error`, `repeat_count` | 工具执行后（`repeat_count>0` = 原地打转；`stagnation_window<=1` 时恒 0，即关闭） |
+| `tool_blocked` | `name`, `args` | L1：相同工具+参数连续失败达到 `repeat_block_after`，本次未执行（v0.32.0） |
 | `retry` | `attempt`, `delay`, `error` | 模型调用失败将重试 |
 | `budget` | `limit`(`seconds`/`tokens`/`cost`), `used` | 预算超限 |
 | `metering_gap` | `streak`, `estimated_cost` 或 `reason` | 缺 usage / 字段错配 |

@@ -178,6 +178,7 @@ def bench(
                             stagnation_threshold=ch.stagnation_threshold,
                             stagnation_window=ch.stagnation_window,
                             thinking_hint=ch.thinking_hint,
+                            repeat_block_after=ch.repeat_block_after,
                             tools=ch.tools,
                             steps=ch.budget.steps, cost=ch.budget.cost,
                             seconds=ch.budget.seconds,
