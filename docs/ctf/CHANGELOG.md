@@ -2,6 +2,23 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本约定见 `VERSIONING.md`。
 
+## [0.24.0] - 2026-12-19
+
+**脱困提示可重复 + 升级（cooldown / max_times）+ system prompt 指引反汇编优先用 `disasm`。**
+unittest 335 → 339（+4），pytest 373 不变。
+
+### 变更
+
+- `drivers.ctf.make_escape(..., max_times=3, cooldown=8)`：从「只注一次」改为可重复 + 升级；
+  命中三条信号之一后最多注入 3 次、两次至少隔 8 步。文案依次为
+  `【提示】…` → `【第 2 次提醒：还在原地打转？】…` → `【第 3 次提醒（最后一次）：再不变就要被记】…`
+  （内核 `_escape_texts` 按文本去重，所以每次措辞必须不同）；runner 调用点不用改，吃默认值
+  （`after_steps=12` 时按 12 → 20 → 28 最多吼 3 次）
+- `SYSTEM_PROMPT`「工作方式」新增第 6 条：反汇编机器码或字节码时有 `disasm` 就用它
+  （自动降级 capstone → llvm-mc → llvm-objdump），不要自己手写 capstone 调参数
+- 测试：make_escape 的重复 / cooldown / 文案升级 / 达到 max_times 后停止 / 自定义 max_times+cooldown；
+  `system_prompt` 含 `disasm` 指引（+4）
+
 ## [0.23.0] - 2026-12-19
 
 **新增可选工具 `disasm`：自动降级反汇编（capstone → llvm-mc → llvm-objdump → objdump）。**

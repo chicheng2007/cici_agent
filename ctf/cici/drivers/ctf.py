@@ -78,6 +78,7 @@ SYSTEM_PROMPT = """你是 Cici，一个在本地工作区解题的 agent。
 3. 命令输出被截断时，提示里会给出 artifacts 下的完整路径，需要细节再去读。
 4. 失败信息会原样返回给你，根据它修正，不要重复同样的命令。
 5. 拿到真 flag 后直接回答，它以 flag 开头、后面跟着一对大括号。
+6. 反汇编机器码或字节码：有 disasm 工具就用它（自动在后端间降级：capstone → llvm-mc → llvm-objdump），不要自己手写 capstone 调参数。
 """
 
 
@@ -158,29 +159,37 @@ def find_flag(result: Result, expect: str | None = None) -> str | None:
 
 
 def make_escape(hint_text: str, *, after_steps: int = 14, stuck_after: int = 3,
-                cost_ratio: float = 0.6) -> Callable[[dict], str | None]:
-    """脱困钩子：命中三条信号之一就注入一次提示（只注入一次）。
+                cost_ratio: float = 0.6, max_times: int = 3, cooldown: int = 8) -> Callable[[dict], str | None]:
+    """脱困钩子：命中三条信号之一就注入提示；最多 max_times 次，两次至少隔 cooldown 步。
 
-    - 连续 3 步命令相似（模型在换着写法试同一件事）
-    - 步数超过阈值
-    - 花掉 60% 预算还没起色
+    每次措辞不同（内核 _escape_texts 按文本去重）：
+      第 1 次  【提示】{hint}
+      第 2 次  【第 2 次提醒：还在原地打转？】{hint}
+      第 3 次  【第 3 次提醒（最后一次）：再不变就要被记】{hint}
     """
-    injected = False
+    st = {"n": 0, "last": -10 ** 9}
 
     def hook(state: dict) -> str | None:
-        nonlocal injected
-        if injected:
+        if st["n"] >= max_times:
+            return None
+        step = state.get("step", 0)
+        if step - st["last"] < cooldown:
             return None
         hit = (
             state.get("stuck", 0) >= stuck_after
-            or state.get("step", 0) >= after_steps
+            or step >= after_steps
             or (state.get("budget_cost") and state.get("cost", 0) > state["budget_cost"] * cost_ratio
-                and state.get("step", 0) > 8)
+                and step > 8)
         )
         if not hit:
             return None
-        injected = True
-        return f"【提示】{hint_text}"
+        st["n"] += 1
+        st["last"] = step
+        if st["n"] == 1:
+            return f"【提示】{hint_text}"
+        if st["n"] < max_times:
+            return f"【第 {st['n']} 次提醒：还在原地打转？】{hint_text}"
+        return f"【第 {st['n']} 次提醒（最后一次）：再不变就要被记】{hint_text}"
 
     return hook
 

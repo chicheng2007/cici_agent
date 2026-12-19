@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 from cici.core import Result
-from cici.drivers import find_flag, make_check, system_prompt, write_writeup
+from cici.drivers import find_flag, make_check, make_escape, system_prompt, write_writeup
 
 
 def msg(role, content):
@@ -21,6 +21,42 @@ class TestSystemPrompt(unittest.TestCase):
     def test_wsl_hint_off(self):
         text = system_prompt(Path("/tmp/ws"), wsl=False)
         self.assertNotIn("wsl=true", text)
+
+    def test_disasm_guidance(self):
+        text = system_prompt(Path("/tmp/ws"))
+        self.assertIn("disasm", text)
+        self.assertIn("不要自己手写 capstone", text)
+
+
+class TestMakeEscape(unittest.TestCase):
+    def test_repeat_cooldown_and_escalation(self):
+        hook = make_escape("换 llvm-mc 或 disasm", after_steps=12)
+        first = hook({"step": 12, "stuck": 0})
+        self.assertEqual(first, "【提示】换 llvm-mc 或 disasm")
+        self.assertIsNone(hook({"step": 13, "stuck": 0}))
+        second = hook({"step": 20, "stuck": 0})
+        self.assertIn("第 2 次", second)
+        self.assertNotEqual(first, second)
+        self.assertIn("换 llvm-mc 或 disasm", second)
+        third = hook({"step": 28, "stuck": 0})
+        self.assertIn("第 3 次", third)
+        self.assertIn("最后一次", third)
+        self.assertIsNone(hook({"step": 40, "stuck": 0}))
+        self.assertIsNone(hook({"step": 100, "stuck": 99}))
+
+    def test_not_hit_before_threshold_but_stuck_triggers(self):
+        hook = make_escape("提示", after_steps=14, stuck_after=3)
+        self.assertIsNone(hook({"step": 5, "stuck": 2}))
+        self.assertEqual(hook({"step": 5, "stuck": 3}), "【提示】提示")
+
+    def test_custom_max_times_and_cooldown(self):
+        hook = make_escape("x", after_steps=12, max_times=2, cooldown=5)
+        self.assertIn("【提示】", hook({"step": 12, "stuck": 0}))
+        self.assertIsNone(hook({"step": 16, "stuck": 0}))
+        second = hook({"step": 17, "stuck": 0})
+        self.assertIn("第 2 次", second)
+        self.assertIn("最后一次", second)
+        self.assertIsNone(hook({"step": 30, "stuck": 0}))
 
 
 class TestCheck(unittest.TestCase):

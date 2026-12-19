@@ -109,6 +109,7 @@
 | `0.21.0` | 收编 ljagiello/ctf-skills 的 ctf-web / ctf-forensics / ctf-pwn（MIT）+ 转换脚本 + THIRD_PARTY_NOTICES + 全技能加载测试 |
 | `0.22.0` | `exec` 新增 `wsl: true`（Windows 上调 WSL 的 Linux 工具链，工作区路径自动映射 `/mnt/<盘符>/…`）+ Windows 时 system prompt 告知 |
 | `0.23.0` | 新可选工具 `disasm`：自动降级反汇编（capstone → llvm-mc → llvm-objdump → objdump），`arch=auto` 判 ELF e_machine，文件偏移切片 + limit |
+| `0.24.0` | 脱困提示可重复 + 升级（`max_times=3` / `cooldown=8`，文案带第 N 次）；`SYSTEM_PROMPT` 指引反汇编优先用 `disasm` |
 
 **未来工作不预分配版本号。** 下一版叫什么、是 MINOR 还是 PATCH，等做完、看它到底动了什么再定。
 预先写 `0.x.0` 会让文档出现一堆实际不存在的版本，对着它核对只会误导。

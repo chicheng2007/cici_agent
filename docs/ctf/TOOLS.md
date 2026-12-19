@@ -325,6 +325,7 @@ kernel = Kernel(llm=llm, dispatch=dispatch, tools=specs, ...)
 3. 命令输出被截断时，提示里会给出 artifacts 下的完整路径，需要细节再去读。
 4. 失败信息会原样返回给你，根据它修正，不要重复同样的命令。
 5. 拿到 flag 后直接回答，格式通常是 flag{...}。
+6. 反汇编机器码或字节码：有 disasm 工具就用它（自动在后端间降级：capstone → llvm-mc → llvm-objdump），不要自己手写 capstone 调参数。
 ```
 
 **要点**：明确"先看再动手"、复杂题允许多工具批量取证、同一方法两次没进展就换工具或换思路；告诉它截断后去哪拿全量、失败要修正而不是重试。
