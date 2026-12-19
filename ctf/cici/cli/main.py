@@ -241,7 +241,7 @@ def cmd_resume(args) -> int:
                     system=system_prompt(ws, s.get("hint"), model=model, provider=provider,
                                          wsl=(os.name == "nt")),
                     recorder=rec, after_dispatch=annotate_tool_result,
-                    replay_reasoning=True,
+                    replay_reasoning=False,
                     on_event=None if args.quiet else _print_event)
     result = kernel.resume(
         run_dir / "transcript.jsonl",

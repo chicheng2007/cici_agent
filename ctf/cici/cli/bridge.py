@@ -165,7 +165,7 @@ def bridge(args) -> int:
                              tools=specs, model=model, provider=provider,
                              wsl=(os.name == "nt")),
         after_dispatch=annotate_tool_result,
-        replay_reasoning=True,
+        replay_reasoning=False,
         recorder=rec,
         on_event=lambda e: _emit({"kind": e.kind, "step": e.step,
                                   "data": getattr(e, "data", None)}),

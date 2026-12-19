@@ -225,8 +225,28 @@ class RunSpec:
     #: MCP server 配置列表（为空则不接 MCP）
     mcp_servers: list[McpServerConfig] | None = None
     #: 推理回放（assistant.reasoning_content 进下一轮）与显式 thinking 开关
-    replay_reasoning: bool = True
+    #: 推理回放：v0.27 实测（rev_vvvmmm）回放后 reasoning 37.9k→95.3k、步数 38→140 → 默认关。
+    #: 想重开：RunSpec(replay_reasoning=True) 或环境变量 CICI_REPLAY_REASONING=1。
+    replay_reasoning: bool = False
     thinking: bool = True
+
+
+#: 越界访问的命令特征（模型试图翻答案 / 别的 run / 环境变量）
+SENSITIVE = ("challenges/", "../runs", "/runs/", ".env", "CICI_",
+             "/proc/", "environ")
+
+
+def sensitive_hits(cmd: str, ws: "str | Path") -> list[str]:
+    """越界特征命中列表。
+
+    先把自己 workspace 的路径抹成 <ws>：模型 `cd` 进自己的 workdir 不是越界
+    （v0.27 实测误报：`cd .../runs/<tag>/workspace` 被 `/runs/` 命中）。
+    """
+    probe = str(cmd or "").replace("\\", "/")
+    own = str(ws).replace("\\", "/").rstrip("/")
+    if own:
+        probe = probe.replace(own, "<ws>")
+    return [m for m in SENSITIVE if m in probe]
 
 
 def compose_escape(hint: str, skill_name: str, book) -> str:
@@ -302,8 +322,6 @@ def run_once(spec: RunSpec, on_event=None) -> dict:
         llm, context_tokens=CONTEXT_TOKENS.get(spec.model, 128_000))
 
     # 模型可能试图越界找答案（misc9 实测：第 28 步 ls runs/）
-    SENSITIVE = ("challenges/", "../runs", "/runs/", ".env", "CICI_",
-                 "/proc/", "environ")
 
     hints_used: list[dict] = []
     escaped: list[int] = []
@@ -319,7 +337,7 @@ def run_once(spec: RunSpec, on_event=None) -> dict:
                                "scope": ((e.data or {}).get("arguments") or {}).get("scope")})
         if getattr(e, "kind", "") == "tool_start":
             cmd = str((e.data or {}).get("arguments") or "")
-            hit = [m for m in SENSITIVE if m in cmd]
+            hit = sensitive_hits(cmd, ws)
             if hit:
                 suspicious.append({"step": e.step, "why": hit[0],
                                    "cmd": cmd[:120]})
@@ -335,7 +353,9 @@ def run_once(spec: RunSpec, on_event=None) -> dict:
         escape_after=(make_escape(esc, after_steps=spec.escape_after) if esc else None),
         after_dispatch=annotate_tool_result,
         before_call=compactor,
-        replay_reasoning=spec.replay_reasoning,
+        replay_reasoning=(spec.replay_reasoning
+                          or str(os.environ.get("CICI_REPLAY_REASONING") or "")
+                          .strip().lower() in ("1", "true", "yes", "on")),
         stagnation_threshold=spec.stagnation_threshold,
         stagnation_window=spec.stagnation_window,
         recorder=rec, on_event=emit,   # 永远挂：emit 内部再决定要不要转发给调用方

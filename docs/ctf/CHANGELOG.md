@@ -2,6 +2,24 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本约定见 `VERSIONING.md`。
 
+## [0.28.2] - 2026-12-19
+
+**按《v0.27 对齐后实测》回退：`replay_reasoning` 默认关（开关保留）；修越界特征误报（自己的 workspace 路径不算）。**
+unittest 393 → 396（+3），pytest 373 不变，cici_agentui 55 不变。
+
+### 变更
+
+- `RunSpec.replay_reasoning` 默认 `True` → **`False`**（`chat` / `bridge` / `resume` 同）：v0.27 实测
+  （rev_vvvmmm）回放后 reasoning token 37.9k → 95.3k、步数 38 → 140、成本 ¥0.586 → ¥1.765 → 回放默认关；
+  能力保留——`RunSpec(replay_reasoning=True)` 或环境变量 `CICI_REPLAY_REASONING=1` 可重开；`thinking` 保持默认开
+
+### 修复
+
+- 越界特征误报：`runner.sensitive_hits(cmd, ws)` 先把**自己的 workspace 绝对路径**抹成 `<ws>` 再匹配
+  `SENSITIVE`（v0.27 实测里模型 `cd .../runs/<tag>/workspace` 被 `/runs/` 命中 → 误记 suspicious）
+- 测试：`tests/ctf/unit/cli/test_sensitive.py`（自己 workspace 不误报 / 别的 runs、.env、environ、challenges/
+  仍命中 / `replay_reasoning` 默认 False、`thinking` 默认 True）
+
 ## [0.28.1] - 2026-12-19
 
 **修 0.28.0 的 TUI 退出提示：`/new` 命令不存在，且禁用输入框会挡住 `/restart`。**

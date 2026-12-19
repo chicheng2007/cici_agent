@@ -111,7 +111,7 @@ def chat_once(args) -> int:
         system=system_prompt(ws, tools=specs, model=model, provider=provider,
                              wsl=(os.name == "nt")),
         after_dispatch=annotate_tool_result,
-        replay_reasoning=True,
+        replay_reasoning=False,
         recorder=rec,
         on_event=_event_printer(args.quiet),
         inbox=inbox,

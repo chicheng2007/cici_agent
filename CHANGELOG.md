@@ -50,10 +50,11 @@
 | `0.2.0` | 2026-12-08 | 内核评审（Cici内核评审意见与可行方案.md）落地。骨架未动，只修正确性、返回顺序、 |
 | `0.1.0` | 2026-12-08 | - 内核 cici/core/kernel.py：单线程多轮循环，run(Task) / resume(path) / request_stop() 三个入口。 |
 
-## CTF 版 Cici（agent 线，当前 v0.28.1）
+## CTF 版 Cici（agent 线，当前 v0.28.2）
 
 | 版本 | 日期 | 更新说明 |
 |---|---|---|
+| `0.28.2` | 2026-12-19 | 按 v0.27 实测回退：`replay_reasoning` 默认关（env `CICI_REPLAY_REASONING=1` 可开）；越界特征抹掉自己 workspace 路径（修 /runs/ 误报）。 |
 | `0.28.1` | 2026-12-19 | 修 0.28.0：TUI process-exit 提示 `/new`→`/restart`、不再禁用输入框；`events.KINDS` 补 `solved`（agentui v0.8.2）。 |
 | `0.28.0` | 2026-12-19 | 交互式会话命中 success 只标记并广播 `solved` 不退出；bridge 仅 `--check` 设判据；TUI 子进程退出带 code 并显示会话结束（agentui v0.8.1）。 |
 | `0.27.0` | 2026-12-19 | 对齐 Pi：推理链回传 + 显式 thinking/effort + SSE 流式 + 上下文压缩 + 工具并行 + length 保护；提示改分段零策略 + 工具 SNIPPET/GUIDELINES；14 题 README 四段化。 |
@@ -155,7 +156,7 @@
 | 目录 | 内容 |
 |---|---|
 | `core/` | 内核源码 + 20 个历史版本 + 补丁 + 审核文档 |
-| `ctf/` | CTF 版 Cici（当前 v0.28.1） |
+| `ctf/` | CTF 版 Cici（当前 v0.28.2） |
 | `forensics-kit/` | 取证版工程包（MCP 工具层 + 提示词 + 校验器） |
 | `cici_agentui/` | 通用终端聊天前端（Textual，当前 v0.8.2） |
 | `scripts/` | 一键准备 / 启动 TUI（`setup.ps1` / `start-tui.ps1` / `setup.sh`） |
