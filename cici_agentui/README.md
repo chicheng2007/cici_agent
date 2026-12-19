@@ -30,8 +30,8 @@ python -m agentui --demo                 # 演示适配器，开箱即跑
 python -m agentui --backend "my-agent"   # 接入任意 JSONL 后端
 agentui --print-protocol                 # 打印协议文档
 
-# 接入 cici bridge（--cwd 指向仓库的 ctf/ 以便 import cici；--workdir 相对该目录）
-python -m agentui --adapter cici --cwd ../ctf \
+# 接入 cici bridge（默认 cwd 自动指向仓库的 ctf/；--workdir 相对该目录）
+python -m agentui --adapter cici \
   --backend "python -m cici bridge --workdir ./work --model deepseek-flash"
 ```
 
@@ -55,7 +55,7 @@ python -m agentui --adapter cici --cwd ../ctf \
 | tool | 工具调用行 | name, brief |
 | status | 状态行 | text |
 | ask | 询问用户输入 | text |
-| done | 回合结束 | reason |
+| done | 回合结束（结束行显示 `· reason · 耗时s · ¥cost`） | reason, cost? |
 | error | 错误 | text |
 | log | 原始日志 | text |
 
@@ -70,8 +70,11 @@ python -m agentui --adapter cici --cwd ../ctf \
 - `cici`：接 `python -m cici bridge`。负载字段按 cici 协议翻译：
   `assistant.content → text`、`tool_start.arguments → brief`、`fatal.error → text`；
   `awaiting_input` 只把界面切到等待输入（不重复展示上一段回复）；
-  `finished` 汇总行与 `user_input` 回显丢弃；关闭时发 `{"type":"exit"}`
-  （bridge 只认它）。bridge 的 stdin 协议没有 cancel，esc 中断会提示不支持。
+  `finished` 汇总行与 `user_input` 回显丢弃；关闭时发 `{"type":"exit"}`。
+  esc 取消发 `{"type":"cancel"}`（bridge v0.17.0 起认）：软停当前回合，当前步结束后
+  内核发 done(reason="interrupted")、桥发 finished 并退出——**会话结束**，要继续聊用
+  `/restart` 重连新会话。done 事件带 `cost` 时，结束行显示耗时与成本。
+  `--adapter cici` 未指定 `--cwd` 时默认指向仓库的 `ctf/`。
 
 ## 接一个新后端（示例）
 
@@ -95,3 +98,5 @@ AgentUI(backend=MyBackend()).run()
 ```bash
 python -m pytest tests/ -q
 ```
+
+当前 26 条（protocol 9 + adapters 11 + pilot 冒烟 6）。

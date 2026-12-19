@@ -4,10 +4,17 @@ from __future__ import annotations
 import argparse
 import shlex
 import sys
+from pathlib import Path
 
 from . import __version__, protocol
 from .adapters import CiciBridgeBackend, DemoBackend, SubprocessJsonlBackend
 from .app import AgentUI
+
+
+def _default_cwd() -> str | None:
+    """cici adapter 的默认 cwd：仓库的 ctf/（让 `python -m cici` 能 import）。"""
+    ctf = Path(__file__).resolve().parents[2] / "ctf"
+    return str(ctf) if ctf.is_dir() else None
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -40,13 +47,14 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     if args.backend:
+        cwd = args.cwd or (_default_cwd() if args.adapter == "cici" else None)
         if args.adapter == "cici":
             backend = CiciBridgeBackend(
-                argv=shlex.split(args.backend), cwd=args.cwd,
+                argv=shlex.split(args.backend), cwd=cwd,
             )
         else:
             backend = SubprocessJsonlBackend(
-                argv=shlex.split(args.backend), cwd=args.cwd,
+                argv=shlex.split(args.backend), cwd=cwd,
             )
     else:
         if not args.demo:

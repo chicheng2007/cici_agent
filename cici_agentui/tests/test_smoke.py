@@ -68,6 +68,9 @@ class ScriptedBackend(Backend):
             self._emit({"kind": protocol.ASK, "data": {"text": ""}})
         elif text == "boom":
             self._emit({"kind": protocol.ERROR, "data": {"text": "炸了"}})
+        elif text == "costly":
+            self._emit({"kind": protocol.ASSISTANT, "data": {"text": "ok"}})
+            self._emit({"kind": protocol.DONE, "data": {"reason": "answer", "cost": 0.0123}})
         else:
             self._emit({"kind": protocol.ASSISTANT, "data": {"text": "收到:" + text}})
             self._emit({"kind": protocol.DONE, "data": {"reason": "done"}})
@@ -226,5 +229,26 @@ def test_history_up_down():
             assert entry.value == "second"
             await pilot.press("down")
             assert entry.value == ""
+
+    _run(run())
+
+
+def test_done_line_shows_elapsed_and_cost():
+    import re
+    app = AgentUI(backend=ScriptedBackend())
+
+    async def run():
+        async with app.run_test(size=(100, 30)) as pilot:
+            await pilot.pause()
+            entry = app.query_one("#entry", HistoryInput)
+            entry.value = "costly"
+            await pilot.press("enter")
+
+            def has_cost_line():
+                texts = [str(s.content) for s in app.query(Static)]
+                return any(re.search(r"· answer · \d+\.\ds · ¥0\.0123", t) for t in texts)
+
+            assert await _until(has_cost_line, pilot)
+            assert not app._busy
 
     _run(run())

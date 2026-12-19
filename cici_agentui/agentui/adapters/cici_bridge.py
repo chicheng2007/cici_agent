@@ -12,7 +12,10 @@ finished …），但负载字段不同，必须在这里翻译成 protocol 规�
   {"kind":"finished","data":{...汇总...}}       丢弃（内核 done 已经结束过回合）
   {"kind":"user_input",...}                     丢弃（界面已渲染用户消息）
 
-输入方向：bridge 只认 {"type":"user","text"} 与 {"type":"exit"}，没有 cancel。
+输入方向：{"type":"user","text"}、{"type":"exit"}、{"type":"cancel"}。
+cancel 是软停：bridge 调 kernel.request_stop()，当前模型调用/工具跑完这一步后内核发
+done(reason="interrupted")、桥发 finished 并退出——本次 bridge 会话结束，要继续聊
+需 /restart 重连新会话。
 """
 from __future__ import annotations
 
@@ -135,9 +138,10 @@ class CiciBridgeBackend(SubprocessJsonlBackend):
         super().send(text)
 
     def cancel(self) -> None:
-        # bridge 的 stdin 协议没有 cancel；如实告知，别让用户以为已经中断
+        # v0.17.0 起 cici bridge 认 {"type":"cancel"}：软停当前回合，随后会话结束
+        super().cancel()          # = 写 {"type":"cancel"}
         self._emit({"kind": protocol.STATUS, "data": {
-            "text": "cici bridge 不支持中断当前回合，请等待它结束",
+            "text": "已请求中断：bridge 在当前步结束后停下并退出（/restart 可重连）",
         }})
 
     def _shutdown_line(self) -> str:

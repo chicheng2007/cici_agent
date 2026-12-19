@@ -4,6 +4,7 @@
 """
 from __future__ import annotations
 
+import math
 import time
 from typing import Optional
 
@@ -126,7 +127,10 @@ class AgentUI(App):
             if ask_text.strip():
                 self._sys(escape(ask_text), PURPLE, "sys-await")
         elif kind == protocol.DONE:
-            self._finish_turn(str(data.get("reason", "done")))
+            reason = str(data.get("reason", "done"))
+            self._finish_turn(reason, cost=data.get("cost"))
+            if reason == "interrupted":
+                self._sys(f"[{DIM}]· 会话已结束，/restart 可重连[/]")
         elif kind == protocol.ERROR:
             text = str(data.get("text") or data.get("error") or "error")
             self._sys(f"[{ERR}]✗ {escape(text)}[/]", ERR, "sys-err")
@@ -182,14 +186,19 @@ class AgentUI(App):
         stream.update(self._stream_text)
         vs.scroll_end(animate=False)
 
-    def _finish_turn(self, reason: str = "done") -> None:
+    def _finish_turn(self, reason: str = "done", cost=None) -> None:
         was_busy = self._busy
         self._busy = False
         self._awaiting = False
         self._drop_thinking()
         self._stream = None
-        if was_busy and reason not in ("done", ""):
-            self._sys(f"[{DIM}]· {escape(reason)} · {time.monotonic() - self._t0:.1f}s[/]")
+        if was_busy:
+            label = str(reason or "done")
+            line = f"· {escape(label)} · {time.monotonic() - self._t0:.1f}s"
+            if (isinstance(cost, (int, float)) and not isinstance(cost, bool)
+                    and math.isfinite(cost)):
+                line += f" · ¥{float(cost):.4f}"
+            self._sys(f"[{DIM}]{line}[/]")
         self._refocus()
 
     def _refocus(self) -> None:

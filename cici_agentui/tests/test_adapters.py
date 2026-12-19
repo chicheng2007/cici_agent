@@ -4,6 +4,7 @@ from __future__ import annotations
 import sys
 import threading
 import time
+from pathlib import Path
 
 from agentui import protocol
 from agentui.adapters import CiciBridgeBackend, DemoBackend, SubprocessJsonlBackend
@@ -166,10 +167,6 @@ def test_cici_bridge_backend_roundtrip(tmp_path):
     assert assistant_text == "step1\n\nanswer"
     assert not any(e["kind"] == protocol.ERROR for e in events)
 
-    # bridge 没有 cancel：适配器如实提示，而不是假装中断
-    backend.cancel()
-    _wait(events, lambda e: e["kind"] == protocol.STATUS and "不支持中断" in e["data"]["text"])
-
     backend.shutdown()
     time.sleep(0.2)
     assert backend._proc is None or backend._proc.poll() is not None
@@ -177,3 +174,50 @@ def test_cici_bridge_backend_roundtrip(tmp_path):
     assert not any(e["kind"] == protocol.ERROR for e in events)
     assert sum(1 for e in events
                if e["kind"] == protocol.DONE and e["data"].get("reason") == "answer") == 1
+
+
+CICI_CANCEL_SRC = """
+import json, sys
+for line in sys.stdin:
+    line = line.strip()
+    if not line:
+        continue
+    msg = json.loads(line)
+    t = msg.get("type")
+    if t == "user":
+        print(json.dumps({"kind": "assistant", "step": 1,
+                          "data": {"content": "working"}}), flush=True)
+    elif t == "cancel":
+        print(json.dumps({"kind": "done", "step": 1,
+                          "data": {"reason": "interrupted", "cost": 0.0123}}), flush=True)
+        print(json.dumps({"kind": "finished", "data": {"reason": "interrupted"}}), flush=True)
+        break
+"""
+
+
+def test_cici_bridge_cancel_soft_stops_and_ends_session(tmp_path):
+    script = tmp_path / "cancel_bridge.py"
+    script.write_text(CICI_CANCEL_SRC, encoding="utf-8")
+    backend = CiciBridgeBackend([sys.executable, str(script)])
+    events = []
+    backend.start(events.append)
+    backend.send("go")
+    _wait(events, lambda e: e["kind"] == protocol.ASSISTANT)
+
+    backend.cancel()
+    _wait(events, lambda e: e["kind"] == protocol.DONE
+          and e["data"].get("reason") == "interrupted")
+    _wait(events, lambda e: e["kind"] == protocol.STATUS
+          and "已请求中断" in e["data"]["text"])
+    time.sleep(0.2)
+    assert backend._proc is None or backend._proc.poll() is not None
+
+
+def test_default_cwd_points_to_ctf():
+    from agentui.__main__ import _default_cwd
+    cwd = _default_cwd()
+    assert cwd is not None
+    p = Path(cwd)
+    assert p.is_dir()
+    assert (p / "cici").is_dir()
+    assert (p / "challenges").is_dir()

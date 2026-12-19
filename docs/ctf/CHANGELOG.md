@@ -2,6 +2,21 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本约定见 `VERSIONING.md`。
 
+## [0.17.0] - 2026-12-19
+
+**cici bridge 支持 `{"type":"cancel"}`：软停当前回合（当前步跑完后 done(reason="interrupted") → finished → 进程退出）。**
+unittest 298 → 301（+3 `TestStdinReader`），pytest 373 不变。
+
+### 变更
+
+- `ctf/cici/cli/bridge.py`：`_stdin_reader` 增加 `on_cancel` 回调；`bridge()` 传入 `kernel.request_stop`
+- **cancel 语义是软停，且会结束本次 bridge 会话**：正在跑的模型调用/工具会跑完这一步，
+  然后 done(reason="interrupted") → finished → 进程退出；要继续聊需重连新会话
+  （agentui 用 `/restart`）。「中断后保持会话」需要内核的 turn 级中断原语，留二期。
+- 协议注释补齐 stdin 的 `{"type":"cancel"}`；`chat.py` 的同名 `_stdin_reader` 不动
+- 新增 `tests/ctf/unit/cli/test_bridge.py`（3 条：user→exit、cancel 调回调并继续读、无回调容忍）
+- 配套 agentui v0.3.0：esc 取消真正发出 cancel；done 行显示耗时/成本；`--adapter cici` 默认 cwd 指向 `ctf/`
+
 ## [0.16.1] - 2026-12-19
 
 **对外发布前的可移植性修补：misc11 的 `vuln` 补可执行位、加 MIT LICENSE、忽略 `.cici-hide-*`。**

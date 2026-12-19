@@ -50,10 +50,11 @@
 | `0.2.0` | 2026-12-08 | 内核评审（Cici内核评审意见与可行方案.md）落地。骨架未动，只修正确性、返回顺序、 |
 | `0.1.0` | 2026-12-08 | - 内核 cici/core/kernel.py：单线程多轮循环，run(Task) / resume(path) / request_stop() 三个入口。 |
 
-## CTF 版 Cici（agent 线，当前 v0.16.1）
+## CTF 版 Cici（agent 线，当前 v0.17.0）
 
 | 版本 | 日期 | 更新说明 |
 |---|---|---|
+| `0.17.0` | 2026-12-19 | cici bridge 支持 `{"type":"cancel"}`（软停当前回合，会话结束）；`_stdin_reader` 加 on_cancel + 3 条单测。 |
 | `0.16.1` | 2026-12-19 | misc11 vuln 补可执行位；加 MIT LICENSE；.gitignore 忽略 .cici-hide-*。 |
 | `0.16.0` | 2026-12-19 | 新增 crypto1（RSA 小公钥）+ crypto2（two-time pad）+ 2 条 crypto 技能。 |
 | `0.15.1` | 2026-12-19 | 修 RunSpec.tools 缺失；bench 补传 hints/escape；v0.13–0.15 回归验证。 |
@@ -114,10 +115,11 @@
 | `0.2.0` | 2026-12-08 | 内核评审（Cici内核评审意见与可行方案.md）落地。骨架未动，只修正确性、返回顺序、 |
 | `0.1.0` | 2026-12-08 | - 内核 cici/core/kernel.py：单线程多轮循环，run(Task) / resume(path) / request_stop() 三个入口。 |
 
-## AgentUI（TUI 线，当前 v0.2.0）
+## AgentUI（TUI 线，当前 v0.3.0）
 
 | 版本 | 日期 | 更新说明 |
 |---|---|---|
+| `0.3.0` | 2026-12-19 | cancel 接通 cici bridge（软停、结束会话）；done 行显示耗时/成本；`--adapter cici` 默认 cwd 指向 `ctf/`；26 测试。 |
 | `0.2.0` | 2026-12-19 | 通用终端聊天前端 `cici_agentui/`（Textual，淡蓝×淡紫）：protocol / Backend 接口 / 适配器（demo、通用 JSONL、cici bridge）/ app / widgets；23 测试。含审核修复：ask 解锁、cici 字段翻译、↑↓ 历史、ERROR 清理、挂载竞态。 |
 
 ---
@@ -129,8 +131,8 @@
 | 目录 | 内容 |
 |---|---|
 | `core/` | 内核源码 + 20 个历史版本 + 补丁 + 审核文档 |
-| `ctf/` | CTF 版 Cici（当前 v0.16.1） |
+| `ctf/` | CTF 版 Cici（当前 v0.17.0） |
 | `forensics-kit/` | 取证版工程包（MCP 工具层 + 提示词 + 校验器） |
-| `cici_agentui/` | 通用终端聊天前端（Textual，当前 v0.2.0） |
-| `tests/` | ctf 测试（298 unittest + 373 pytest）+ fuzz + 出题脚本 |
+| `cici_agentui/` | 通用终端聊天前端（Textual，当前 v0.3.0） |
+| `tests/` | ctf 测试（301 unittest + 373 pytest）+ fuzz + 出题脚本 |
 | `docs/` | 工程文档（KERNEL / TOOLS / CLI / CHANGELOG / GAPS / 观察 / 报告） |

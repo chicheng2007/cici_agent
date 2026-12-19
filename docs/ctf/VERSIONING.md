@@ -100,6 +100,7 @@
 | `0.15.1` | 修 v0.13 起 `RunSpec.tools` 缺失导致 run/batch/bench 跑不起来；bench 补传 hints/escape；回归验证（misc1/5/10/11、web1） |
 | `0.16.0` | 新增 crypto1（RSA 小公钥）+ crypto2（two-time pad）+ 2 条 crypto 技能 |
 | `0.16.1` | 对外发布前修补：misc11 vuln 补可执行位（100755）+ MIT LICENSE + 忽略 `.cici-hide-*` |
+| `0.17.0` | bridge 协议加 `{"type":"cancel"}`（kernel.request_stop 软停，会话结束）；`_stdin_reader` 加 on_cancel + 单测 |
 
 **未来工作不预分配版本号。** 下一版叫什么、是 MINOR 还是 PATCH，等做完、看它到底动了什么再定。
 预先写 `0.x.0` 会让文档出现一堆实际不存在的版本，对着它核对只会误导。

@@ -4,12 +4,18 @@
 
     stdin  <- {"type":"user","text":"帮我看看 data.csv"}
     stdin  <- {"type":"exit"}
+    stdin  <- {"type":"cancel"}      → kernel.request_stop()：软停当前回合（当前步收尾后
+                                       内核 reason="interrupted"，桥发 finished 并退出）
     stdout -> {"kind":"ready","run":"chat-20261209-150000","workspace":"..."}
     stdout -> {"kind":"tool_start","step":1,"data":{...}}
     stdout -> {"kind":"assistant","step":1,"data":{"content":"..."}}
     stdout -> {"kind":"awaiting_input","step":1,"data":{...}}
     stdout -> {"kind":"done","data":{"reason":"answer"}}        ← 内核发的
     stdout -> {"kind":"finished","data":{...steps,cost,usage}}     ← 桥发的汇总
+
+cancel 语义：软停。正在跑的模型调用/工具会跑完当前这一步 → done(reason="interrupted")
+→ finished → 进程退出；本次 bridge 会话随之结束（要继续聊需重连新会话）。
+「中断后保持会话」需要内核的 turn 级中断原语，留二期。
 
 为什么单独做一个命令：桌面端（Rust）只需要「spawn + 逐行读写」，
 不用解析终端里的自然语言输出，也不用 PTY。
@@ -52,7 +58,7 @@ def _emit(obj: dict) -> None:
             pass          # 前端关了，不用闹
 
 
-def _stdin_reader(inbox: "queue.Queue[str | None]") -> None:
+def _stdin_reader(inbox: "queue.Queue[str | None]", on_cancel=None) -> None:
     """把 stdin 的 JSON 行翻译成 inbox 消息。"""
     for line in sys.stdin:
         line = line.strip()
@@ -66,6 +72,10 @@ def _stdin_reader(inbox: "queue.Queue[str | None]") -> None:
         if kind == "exit":
             inbox.put(None)
             return
+        if kind == "cancel":
+            if on_cancel is not None:
+                on_cancel()
+            continue
         if kind == "user":
             text = obj.get("text")
             if isinstance(text, str) and text.strip():
@@ -147,7 +157,8 @@ def bridge(args) -> int:
     _emit({"kind": "ready", "run": tag, "workspace": str(ws),
            "model": args.model, "transcript": str(run_dir / "transcript.jsonl")})
 
-    threading.Thread(target=_stdin_reader, args=(inbox,), daemon=True).start()
+    threading.Thread(target=_stdin_reader,
+                     args=(inbox, kernel.request_stop), daemon=True).start()
 
     before = _snapshot(ws)      # 跑之前有哪些文件（用来算交付物）
 
