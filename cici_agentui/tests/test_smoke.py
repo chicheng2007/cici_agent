@@ -629,6 +629,52 @@ def test_idle_double_esc_quits():
     _run(run())
 
 
+def test_startup_update_notice(monkeypatch):
+    from agentui.app import REPO_ROOT
+    monkeypatch.delenv("AGENTUI_NO_UPDATE_CHECK", raising=False)
+    calls = []
+
+    def fake_check(repo, timeout=10):
+        calls.append(repo)
+        return True, 3
+
+    monkeypatch.setattr("agentui.app.git_check_update", fake_check)
+    app = AgentUI(backend=ScriptedBackend())
+
+    async def run():
+        async with app.run_test(size=(100, 30)) as pilot:
+            def has_notice():
+                texts = [str(s.content) for s in app.query(Static)]
+                return any("有新版本" in t and "/update" in t for t in texts)
+
+            assert await _until(has_notice, pilot)
+            assert calls == [str(REPO_ROOT)]
+
+    _run(run())
+
+
+def test_startup_update_notice_disabled_by_env(monkeypatch):
+    calls = []
+
+    def fake_check(repo, timeout=10):
+        calls.append(repo)
+        return True, 3
+
+    monkeypatch.setattr("agentui.app.git_check_update", fake_check)
+    monkeypatch.setenv("AGENTUI_NO_UPDATE_CHECK", "1")
+    app = AgentUI(backend=ScriptedBackend())
+
+    async def run():
+        async with app.run_test(size=(100, 30)) as pilot:
+            await asyncio.sleep(0.05)
+            await pilot.pause()
+            texts = [str(s.content) for s in app.query(Static)]
+            assert not any("有新版本" in t for t in texts)
+            assert calls == []
+
+    _run(run())
+
+
 def test_done_line_shows_elapsed_and_cost():
     import re
     app = AgentUI(backend=ScriptedBackend())

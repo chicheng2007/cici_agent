@@ -119,10 +119,11 @@
 | `0.2.0` | 2026-12-08 | 内核评审（Cici内核评审意见与可行方案.md）落地。骨架未动，只修正确性、返回顺序、 |
 | `0.1.0` | 2026-12-08 | - 内核 cici/core/kernel.py：单线程多轮循环，run(Task) / resume(path) / request_stop() 三个入口。 |
 
-## AgentUI（TUI 线，当前 v0.7.2）
+## AgentUI（TUI 线，当前 v0.8.0）
 
 | 版本 | 日期 | 更新说明 |
 |---|---|---|
+| `0.8.0` | 2026-12-19 | 启动时后台 `git fetch` 检查新版，落后提示 `/update`（`AGENTUI_NO_UPDATE_CHECK=1` 可关）；55 测试。 |
 | `0.7.2` | 2026-12-19 | Ctrl+C 还给输入框复制（移除 app 级绑定）；退出改为 Ctrl+Q / 空闲 esc×2 / `/quit`；51 测试。 |
 | `0.7.1` | 2026-12-19 | 修 `/login` 默认平台判定：`platform_for_model` 按 ctf 同规则先看官方 key（glm/kimi/minimax），避免 ● 落在百炼；48 测试。 |
 | `0.7.0` | 2026-12-19 | 新增 `/login`：平台菜单配置 API key 写入 `ctf/.env`（5 家官方/聚合 + 自定义），Ctrl+S / `*编号` 设默认 `CICI_MODEL`；47 测试。 |
@@ -144,7 +145,7 @@
 | `core/` | 内核源码 + 20 个历史版本 + 补丁 + 审核文档 |
 | `ctf/` | CTF 版 Cici（当前 v0.19.0） |
 | `forensics-kit/` | 取证版工程包（MCP 工具层 + 提示词 + 校验器） |
-| `cici_agentui/` | 通用终端聊天前端（Textual，当前 v0.7.2） |
+| `cici_agentui/` | 通用终端聊天前端（Textual，当前 v0.8.0） |
 | `scripts/` | 一键准备 / 启动 TUI（`setup.ps1` / `start-tui.ps1` / `setup.sh`） |
 | `tests/` | ctf 测试（310 unittest + 373 pytest）+ fuzz + 出题脚本 |
 | `docs/` | 工程文档（KERNEL / TOOLS / CLI / CHANGELOG / GAPS / 观察 / 报告） |

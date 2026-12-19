@@ -53,6 +53,9 @@ python -m agentui --adapter cici \
 快捷键：`enter` 发送 · `↑↓` 历史/候选 · `Tab` 补全 · `esc` 中断（空闲连按两次退出）·
 `Ctrl+Q` 退出 · `Ctrl+C` 复制选中文字（`Ctrl+A` 全选或鼠标拖选后用）。
 
+启动时会后台 `git fetch` 检查新版本（不阻塞界面）：本地落后于上游时在 transcript 提示
+「有新版本 —— 输入 /update 更新」；设环境变量 `AGENTUI_NO_UPDATE_CHECK=1` 可关闭检查。
+
 ## 架构原则
 
 1. **核心只认规范化事件**（`protocol.py`）：ready / assistant / tool / status /
@@ -119,4 +122,4 @@ AgentUI(backend=MyBackend()).run()
 python -m pytest tests/ -q
 ```
 
-当前 51 条（protocol 10 + adapters 11 + pilot 冒烟 20 + update 2 + commands 4 + envfile 4）。
+当前 55 条（protocol 10 + adapters 11 + pilot 冒烟 22 + update 4 + commands 4 + envfile 4）。

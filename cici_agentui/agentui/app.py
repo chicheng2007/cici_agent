@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import math
+import os
 import subprocess
 import threading
 import time
@@ -121,6 +122,21 @@ def git_pull(repo: str, timeout: int = 60) -> tuple[bool, str]:
     return r.returncode == 0, out[-400:]
 
 
+def git_check_update(repo: str, timeout: int = 10) -> tuple[bool, int]:
+    """fetch 后比较 HEAD 与上游。返回 (有新提交?, 落后几个)。任何失败 → (False, 0)。"""
+    try:
+        subprocess.run(["git", "-C", repo, "fetch", "--quiet"],
+                       capture_output=True, text=True, timeout=timeout)
+        r = subprocess.run(["git", "-C", repo, "rev-list", "--count", "HEAD..@{u}"],
+                           capture_output=True, text=True, timeout=timeout)
+        if r.returncode != 0:
+            return False, 0
+        n = int((r.stdout or "0").strip() or 0)
+        return n > 0, n
+    except Exception:
+        return False, 0
+
+
 class BackendMsg(Message):
     """适配器线程 → UI 主循环的事件桥。"""
 
@@ -188,6 +204,7 @@ class AgentUI(App):
         except Exception as exc:  # 启动失败也要给用户看到
             self._sys(f"后端启动失败: {exc}", ERR)
         self.query_one("#entry", HistoryInput).focus()
+        threading.Thread(target=self._check_update, daemon=True).start()
 
     # ---------- 后端事件 ----------
     def _post_evt(self, evt: dict) -> None:
@@ -371,6 +388,18 @@ class AgentUI(App):
             self._start_login()
         else:
             self._sys(f"[{ERR}]未知命令 /{escape(name)}，/help 查看可用命令[/]")
+
+    def _check_update(self) -> None:
+        if os.environ.get("AGENTUI_NO_UPDATE_CHECK") == "1":
+            return
+        ahead, n = git_check_update(str(REPO_ROOT))
+        if ahead:
+            try:
+                self.call_from_thread(
+                    self._sys,
+                    f"[{BLUE}]⬆ 有新版本（落后 {n} 个提交）[/] —— 输入 /update 更新（或手动 git pull）")
+            except Exception:
+                pass
 
     def _do_update(self) -> None:
         repo = str(REPO_ROOT)
