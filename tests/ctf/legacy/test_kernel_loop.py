@@ -167,7 +167,7 @@ class TestBudgets:
         def slow(n, a):
             time.sleep(0.02)
             return "ok"
-        k = Kernel(MockLLM([call("a", {})]), slow)
+        k = Kernel(MockLLM([call("a", {})]), slow, retry_base=0)
         r = k.run(Task("x", budget=Budget(steps=3, seconds=0.005)))
         assert r.reason == "budget"
 

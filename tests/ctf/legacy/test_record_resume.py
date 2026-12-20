@@ -280,7 +280,7 @@ class TestResume:
         script = script or [call("a", {})]
         with Recorder(p, model="mock-v1") as rec:
             k = Kernel(MockLLM(script, model="mock-v1"), lambda n, a: "ok",
-                       recorder=rec)
+                       recorder=rec, retry_base=0)
             r = k.run(Task("do it", budget=Budget(steps=1)))
         return r
 

@@ -103,6 +103,7 @@ def cmd_run(args) -> int:
                     temperature=args.temperature,
                     thinking_hint=ch.thinking_hint,
                     repeat_block_after=ch.repeat_block_after,
+                    budget_wrapup=ch.budget_wrapup,
                     mcp_servers=_load_mcp(args.mcp_config),
                 ), on_event=None if args.quiet else _print_event)
             except runner.RunnerError as e:
@@ -159,6 +160,7 @@ def cmd_batch(args) -> int:
                         temperature=args.temperature,
                         thinking_hint=ch.thinking_hint,
                         repeat_block_after=ch.repeat_block_after,
+                        budget_wrapup=ch.budget_wrapup,
                     ), on_event=None if args.quiet else _print_event)
                 except runner.RunnerError as e:
                     print(f"  ! {e}")

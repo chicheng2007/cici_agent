@@ -126,6 +126,7 @@ class Budget:
 
 `steps=None`（默认）表示不限步数。主循环每轮重读 `budget.steps`，因此运行时可以修改
 （bridge 的 `{"type":"budget"}` / TUI `/step`），下一步生效、不打断当前步。
+`Kernel(budget_wrapup=True)`（默认）在 steps/tokens/cost/seconds 撞线时先做一次纯文本收尾（见 §4）。
 
 计费：`((prompt-cache_hit)*price_in + cache_hit*price_in_cached + completion*price_out) / 1e6`。
 
@@ -159,7 +160,8 @@ class Result:
 |---|---|---|
 | `answer` | 正文 | — |
 | `success` | 正文或 None | — |
-| `steps` / `budget` / `interrupted` / `stalled` / `fatal` | **None**（取 `last_text`） | 是 |
+| `steps` / `budget` | 收尾文本（wrapup 成功）或 **None**（取 `last_text`） | 是 |
+| `interrupted` / `stalled` / `fatal` | **None**（取 `last_text`） | 是 |
 
 ### 3.4 Event
 
@@ -171,7 +173,7 @@ class Result:
 | `tool_end` | `name`, `chars`, `error`, `repeat_count` | 工具执行后（`repeat_count>0` = 原地打转；`stagnation_window<=1` 时恒 0，即关闭） |
 | `tool_blocked` | `name`, `args` | L1：相同工具+参数连续失败达到 `repeat_block_after`，本次未执行（v0.32.0） |
 | `retry` | `attempt`, `delay`, `error` | 模型调用失败将重试 |
-| `budget` | `limit`(`seconds`/`tokens`/`cost`), `used` | 预算超限 |
+| `budget` | `limit`(`seconds`/`tokens`/`cost`/`wrapup_failed`), `used` / `error` | 预算超限；收尾调用失败（`wrapup_failed`） |
 | `metering_gap` | `streak`, `estimated_cost` 或 `reason` | 缺 usage / 字段错配 |
 | `success_error` | `error` | 判据抛异常 |
 | `solved` | `answer` | 命中 success（交互式只标记+广播，不结束会话） |
@@ -200,8 +202,8 @@ while budget.steps is None or step < budget.steps:   # 每轮重读；运行时�
     ├─ request_stop?                 → interrupted
     ├─ before_call(msgs)?            → 快照比对（内容身份），合格则 checkpoint + 开 epoch
     ├─ 并入 report_external_usage 的用量
-    ├─ cost 超限?（压缩自己花的钱当场拦，不再付一次模型调用）
-    ├─ 超 seconds?                   → budget
+    ├─ cost 超限?（压缩自己花的钱当场拦）→ _budget_stop
+    ├─ 超 seconds?                   → _budget_stop
     ├─ emit step_start
     ├─ msg = llm.chat(...)           → 失败退避重试，尽则 fatal
     ├─ usage 抽取 / 计费（缺 usage → 估算 + 两条止损线）
@@ -218,17 +220,25 @@ while budget.steps is None or step < budget.steps:   # 每轮重读；运行时�
     ├─ 有 calls：逐条执行（软停 / max_calls_per_step 时剩余补哨兵，同时进两个视图）
     │
     ├─ success(run_tail)?            → success      ← 判据先于预算
-    ├─ tokens / cost / seconds 超限?  → budget
-    └─ 长工具跑完再查一次秒
+    ├─ tokens / cost / seconds 超限?  → _budget_stop
+    └─ 长工具跑完再查一次秒        → _budget_stop
 
-自然结束 → steps；所有退出路径 → _finish：heal + 落盘 done
+自然结束 → _budget_stop("steps")；所有退出路径 → _finish：heal + 落盘 done
 ```
+
+**预算耗尽收尾（v0.35.0，对齐 prtseek worker.go:156）**：`steps` / `tokens` / `cost` / `seconds`
+撞线时不再直接 `_finish`，而是 `_budget_stop` 注入一条【宿主】提示（「预算即将耗尽…」）后以
+`tools=[]` 调一次模型，让模型用纯文本收拾已确认结论（候选 flag / 已验证 / 已排除 / 阻塞点）。
+收尾正文进 `msgs` 与 `run_tail`；若命中 `success` 判据则 `reason="success"`，否则仍按
+`steps`/`budget` 结束但 `answer` 为收尾文本。只做一次（`_wrapped`），交互式（带 `inbox`）不做；
+`budget_wrapup=False` 可关；收尾调用抛 `LLMError` 不影响退出并 emit
+`budget(limit="wrapup_failed")`。
 
 **顺序上的四个刻意**：
 
 1. **判据先于预算早退**：赢在超支那一步要记 `success`。
 2. **盲区止损在落盘之后**：本步输出不丢，历史仍能续跑。
-3. **长工具后再查一次秒**：不多付一次模型调用。
+3. **长工具后再查一次秒**：不为下一轮工具步多付模型调用（v0.35.0 起仅允许一次纯文本 wrapup）。
 4. **判据读 `run_tail`，不读 `msgs`**：压缩不能吃掉成绩。
 
 ---

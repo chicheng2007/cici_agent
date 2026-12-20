@@ -54,6 +54,8 @@ class Challenge:
     thinking_hint: str = ""
     #: L1：相同工具参数连续失败 N 次后硬拦截（默认 3；0 = 关闭）
     repeat_block_after: int = 3
+    #: 预算耗尽收尾：给模型一次不带工具的纯文本收尾机会（默认开）
+    budget_wrapup: bool = True
     #: 是否需要 PTY 会话工具（pwn 交互题）
     pty: bool = False
     #: 按题型启用的可选工具（challenge.yaml 的 tools:）：py / elf_evidence / pty / skills / hint / mcp
@@ -169,6 +171,7 @@ def load(path: str | Path) -> Challenge:
         stagnation_window=int(raw.get("stagnation_window", 0) or 0),
         thinking_hint=str(raw.get("thinking_hint") or "").strip(),
         repeat_block_after=repeat_block_after,
+        budget_wrapup=bool(raw.get("budget_wrapup", True)),
         pty=pty_flag,
         tools=tools,
         secret_files=[str(x) for x in (raw.get("secret_files") or [])],

@@ -147,6 +147,7 @@ repeats: 1
 | `kp_resistant` | 否 | 只是标记；实际由 `challenge-design.md` 的四条自检决定 |
 | `hints` | 否 | 映射 `A/B/C -> 文本`；缺省只有 `A: null` |
 | `budget` | 否 | `steps` / `cost` / `seconds` / `tokens`（缺省不限） |
+| `budget_wrapup` | 否 | 预算耗尽收尾（默认 `true`；`false` 关闭；交互式不启用） |
 | `models` | 否 | 缺省 `[deepseek-flash]` |
 | `repeats` | 否 | 预留（当前未用于多次重复） |
 

@@ -2,6 +2,33 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本约定见 `VERSIONING.md`。
 
+## [0.35.0] - 2026-12-20
+
+**预算耗尽收尾：steps / tokens / cost / seconds 撞线时先给模型一次不带工具的纯文本收尾（对齐 prtseek worker.go:156），写出已确认结论；收尾若含 flag 可直接翻成 success。**
+unittest 445 → 449（+4），pytest 373 不变，cici_agentui 55 不变，core-pi 277（+11 subtests）不变。
+
+### 新增 / 变更
+
+- **Kernel 新增 `budget_wrapup: bool = True`** 与 `_wrapped` 状态（`run()` 开头重置）；
+  `_chat_with_retry(msgs, step, tools=None)` 支持收尾时传 `tools=[]`
+- **新增 `_budget_stop(...)`**：撞线时（非交互、未收尾过且 `budget_wrapup=True`）注入一条
+  【宿主】提示（「预算即将耗尽。不要再调用任何工具；直接用纯文本收拾已确认的结论…」），
+  然后调一次不带工具的模型纯文本收尾；这次调用照主循环记账（`extract_usage` / `usage_total` /
+  `budget.charge`，缺 usage 时估算 + `metering_gap`）。收尾正文记入 `msgs` / `run_tail` / JSONL，
+  若命中 `success` 判据 → `_finish("success", text)`，否则按原 `reason` 返回且 `answer=收尾文本`。
+  交互式（带 `inbox`）不做（预算到点等用户，不抢话）；只做一次
+- **替换撞线出口**：循环顶 steps、压缩后 cost/seconds、工具后 tokens/cost/seconds 的 `_finish`
+  改为 `_budget_stop`（保留 `error="cost exceeded after compaction"`）；不动 metering blind /
+  unreliable 与 `_await_user` 的秒超时不收尾
+- **收尾调用失败**：抛 `LLMError` 不影响退出，emit `budget` 事件 `limit="wrapup_failed"`（带
+  `error`），仍按原 reason `_finish`
+- **可选配置**：`challenge.yaml` 键 `budget_wrapup`（默认 True）→ `Challenge` / `RunSpec` /
+  `runner` / `main` / `bench` 透传
+- 测试 +4：`tests/ctf/unit/core/test_budget_wrapup.py`（steps 收尾带回结论、收尾含真 flag 翻
+  success、`budget_wrapup=False` 老行为、LLMError 不崩 + interactive 跳过）
+- 同步旧断言 2 处：长工具后秒超时 / 压缩超支现在允许一次 wrapup（不再断言 0 次模型调用）；
+  legacy 2 处 mock 测试加 `retry_base=0`，避免脚本耗尽后收尾重试空等退避（测试数不变）
+
 ## [0.34.0] - 2026-12-20
 
 **回归 + bench 基线 v3：`cici bench --hint` 档位过滤；v0.30–v0.33 改动后 14 题 deepseek-flash A 档回归，旧 A 组 `ok_rate` 全保持 1.0。**

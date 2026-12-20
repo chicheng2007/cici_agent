@@ -363,6 +363,7 @@ class Kernel:
         review_every: int = 8,
         state_facts: Callable[..., dict] | None = None,
         stall_after: int = 3,
+        budget_wrapup: bool = True,
     ) -> None:
         self.llm = llm
         self.dispatch = dispatch
@@ -416,6 +417,9 @@ class Kernel:
         #: L3：非交互下连续 N 次答完但无新成功证据 → stalled（0 = 关闭）
         self.stall_after = max(0, int(stall_after or 0))
         self._answer_streak = 0
+        #: 预算耗尽收尾：给模型一次不带工具的纯文本收尾机会（默认开）
+        self.budget_wrapup = budget_wrapup
+        self._wrapped: bool = False
         # 只用于校验文本伪调用，不用于分派（分派仍然盲调）
         self.tool_names = {
             (t.get("function") or {}).get("name")
@@ -469,6 +473,7 @@ class Kernel:
         budget = task.budget
         self._solved = False
         self._solved_answer = None
+        self._wrapped = False
         self._fail_counts = {}
         self._review_window.clear()
         self._tool_results = 0
@@ -506,7 +511,8 @@ class Kernel:
 
         while True:
             if budget.steps is not None and step >= budget.steps:
-                return self._finish("steps", None, msgs, step, usage_total, cost)
+                return self._budget_stop("steps", task, msgs, run_tail, step,
+                                         usage_total, cost)
             step += 1
             if self._stop:
                 return self._finish("interrupted", None, msgs, step - 1, usage_total, cost)
@@ -532,12 +538,14 @@ class Kernel:
             # 压缩自己花的钱也要当场拦住：不然下一步模型调用已经按了，等于多付一步
             if budget.cost and cost > budget.cost:
                 self._emit("budget", step, limit="cost", used=round(cost, 4), source="compaction")
-                return self._finish("budget", None, msgs, step - 1, usage_total, cost,
-                                    error="cost exceeded after compaction")
+                return self._budget_stop("budget", task, msgs, run_tail, step - 1,
+                                         usage_total, cost,
+                                         error="cost exceeded after compaction")
 
             if budget.seconds and time.monotonic() - start > budget.seconds:
                 self._emit("budget", step, limit="seconds")
-                return self._finish("budget", None, msgs, step - 1, usage_total, cost)
+                return self._budget_stop("budget", task, msgs, run_tail, step - 1,
+                                         usage_total, cost)
 
             # 交互式：先把用户在这期间打的字收进来（下一步就能看到）
             if self.interactive and self.inbox is not None:
@@ -764,14 +772,17 @@ class Kernel:
             total_tokens = usage_total["prompt_tokens"] + usage_total["completion_tokens"]
             if budget.tokens and total_tokens > budget.tokens:
                 self._emit("budget", step, limit="tokens", used=total_tokens)
-                return self._finish("budget", None, msgs, step, usage_total, cost)
+                return self._budget_stop("budget", task, msgs, run_tail, step,
+                                         usage_total, cost)
             if budget.cost and cost > budget.cost:
                 self._emit("budget", step, limit="cost", used=round(cost, 4))
-                return self._finish("budget", None, msgs, step, usage_total, cost)
+                return self._budget_stop("budget", task, msgs, run_tail, step,
+                                         usage_total, cost)
             # 长工具跑完后再查一次秒，避免「早已超时还再付一次模型调用」
             if budget.seconds and time.monotonic() - start > budget.seconds:
                 self._emit("budget", step, limit="seconds", used=round(time.monotonic() - start, 1))
-                return self._finish("budget", None, msgs, step, usage_total, cost)
+                return self._budget_stop("budget", task, msgs, run_tail, step,
+                                         usage_total, cost)
 
     # ---------- 交互式对话
 
@@ -989,13 +1000,14 @@ class Kernel:
                                          "after": len(new_msgs), "epoch": epoch})
         return new_msgs
 
-    def _chat_with_retry(self, msgs: list[dict], step: int) -> dict:
+    def _chat_with_retry(self, msgs: list[dict], step: int,
+                         tools: list[dict] | None = None) -> dict:
         last: LLMError | None = None
         attempts = max(1, self.max_retries)   # 0 表示「不重试」，但仍要试一次
         attempt = 0
         while attempt < attempts:
             try:
-                return self.llm.chat(msgs, self.tools)
+                return self.llm.chat(msgs, self.tools if tools is None else tools)
             except LLMError as e:
                 last = e
                 err = str(e)
@@ -1241,6 +1253,63 @@ class Kernel:
             self._emit("success_error", step, error=err)
             self._record("success_error", step, {"error": err})
             return False
+
+    def _budget_stop(self, reason: str, task: Task, msgs: list[dict], run_tail: list[dict],
+                     step: int, usage_total: dict, cost: float,
+                     error: str | None = None) -> Result:
+        """预算/步数到点：先给模型一次纯文本收尾（不带工具），再 _finish。
+
+        对齐 prtseek worker.go:156：撞线前把已确认结论写出来。交互式不做（预算到点
+        等用户，别抢话）；只做一次（self._wrapped 防递归）。
+        """
+        if (not self.budget_wrapup or self._wrapped
+                or (self.interactive and self.inbox is not None)):
+            return self._finish(reason, None, msgs, step, usage_total, cost, error=error)
+        self._wrapped = True
+        nudge = {"role": "user", "content": (
+            "【宿主】预算即将耗尽。不要再调用任何工具；直接用纯文本收拾已确认的结论："
+            "已拿到的 flag/候选、已验证与已排除的路线、卡在哪、下一步建议。")}
+        self._record("message", step, nudge)
+        msgs = msgs + [nudge]
+        try:
+            msg = self._chat_with_retry(msgs, step, tools=[])
+        except LLMError as e:
+            self._emit("budget", step, limit="wrapup_failed", error=str(e)[:120])
+            return self._finish(reason, None, msgs, step, usage_total, cost,
+                                error=str(e)[:200])
+        # 记账（照主循环那段：extract_usage / 累加 usage_total / budget.charge / 盲区）
+        budget = task.budget
+        raw_usage = msg.pop("_usage", {}) or {}
+        if not raw_usage:
+            self._meter_blind += 1
+            est = self._estimate_step_cost(budget, cost, step, msgs)
+            cost += est
+            self._emit("metering_gap", step, model=getattr(self.llm, "model", None),
+                       streak=self._meter_blind, estimated_cost=round(est, 6))
+            self._record("metering_gap", step, {
+                "model": getattr(self.llm, "model", None),
+                "streak": self._meter_blind,
+                "estimated_cost": round(est, 6),
+            })
+        else:
+            self._meter_blind = 0
+            usage = extract_usage(raw_usage)
+            if usage.get("anomalies"):
+                detail = "; ".join(usage["anomalies"])
+                self._emit("metering_gap", step, reason=detail)
+                self._record("metering_gap", step, {"anomalies": usage["anomalies"]})
+            for k in usage_total:
+                usage_total[k] += usage.get(k, 0) or 0
+            cost += budget.charge(usage)
+        clean = sanitize(msg, keep_reasoning=self.replay_reasoning)
+        text = str(clean.get("content") or "").strip()
+        self._record("message", step, clean)
+        msgs.append(clean)
+        run_tail.append(clean)
+        if text and self._mark_solved(task, run_tail, step, text):
+            return self._finish("success", text, msgs, step, usage_total, cost)
+        return self._finish(reason, text or None, msgs, step, usage_total, cost,
+                            error=error)
 
     def _finish(self, reason: str, answer: str | None, msgs: list[dict], step: int,
                 usage: dict, cost: float, error: str | None = None) -> Result:

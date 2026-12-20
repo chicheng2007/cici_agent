@@ -245,7 +245,7 @@ class TestBudget(unittest.TestCase):
         self.assertIn("HTTP 500", r.error or "")
 
     def test_seconds_checked_after_dispatch(self):
-        """评审 #11：长工具跑完后立刻收尾，不再多付一次模型调用。"""
+        """评审 #11：长工具跑完后立刻收尾（v0.35.0 起只多一次纯文本 wrapup）。"""
 
         class Slow(MockLLM):
             calls = 0
@@ -263,7 +263,8 @@ class TestBudget(unittest.TestCase):
                    retry_base=0)
         r = k.run(Task(instruction="x", budget=Budget(steps=5, seconds=0.01)))
         self.assertEqual(r.reason, "budget")
-        self.assertEqual(llm.calls, 1)
+        self.assertEqual(llm.calls, 2)          # 一次 wrapup，不再进入下一轮工具步
+        self.assertEqual(r.answer, "不该到这")
 
 
 class TestStagnation(unittest.TestCase):

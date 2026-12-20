@@ -199,6 +199,7 @@ def bench(
                             stagnation_window=ch.stagnation_window,
                             thinking_hint=ch.thinking_hint,
                             repeat_block_after=ch.repeat_block_after,
+                            budget_wrapup=ch.budget_wrapup,
                             tools=ch.tools,
                             steps=ch.budget.steps, cost=ch.budget.cost,
                             seconds=ch.budget.seconds,

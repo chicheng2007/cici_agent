@@ -292,7 +292,7 @@ class TestMeteringLines(unittest.TestCase):
         self.assertEqual(r.cache_hit_rate, 0.0)
 
     def test_cost_exceeded_after_compaction_external(self):
-        """3.1：压缩花的钱超预算要当场停，不能再付一次模型调用。"""
+        """3.1：压缩花的钱超预算要当场停；v0.35.0 起只允许一次纯文本 wrapup。"""
         holder = {}
 
         def compact(msgs):
@@ -305,7 +305,8 @@ class TestMeteringLines(unittest.TestCase):
         r = k.run(Task(instruction="x", budget=Budget(steps=5, cost=0.5, price_in=10.0, price_out=10.0)))
         self.assertEqual(r.reason, "budget")
         self.assertIn("compaction", r.error or "")
-        self.assertEqual(k.llm.calls, 0)
+        self.assertEqual(k.llm.calls, 1)         # 仅 wrapup；不进入工具步
+        self.assertEqual(r.answer, "不该到这")
         self.assertEqual(r.steps, 0)
 
     def test_external_usage_event_fields(self):

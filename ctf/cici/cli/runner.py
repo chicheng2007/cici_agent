@@ -263,6 +263,8 @@ class RunSpec:
     temperature: float | None = None
     #: L1：相同工具参数连续失败 N 次后硬拦截（默认 3；0 = 关闭）
     repeat_block_after: int = 3
+    #: 预算耗尽收尾：给模型一次不带工具的纯文本收尾机会（默认开）
+    budget_wrapup: bool = True
 
 
 #: 越界访问的命令特征（模型试图翻答案 / 别的 run / 环境变量）
@@ -474,6 +476,7 @@ def run_once(spec: RunSpec, on_event=None) -> dict:
         recorder=rec, on_event=emit,   # 永远挂：emit 内部再决定要不要转发给调用方
         repeat_block_after=spec.repeat_block_after,
         state_facts=_state_facts,
+        budget_wrapup=spec.budget_wrapup,
     )
     compactor.on_usage = kernel.report_external_usage
 
