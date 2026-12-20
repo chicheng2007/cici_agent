@@ -182,7 +182,7 @@ class AgentUI(App):
     """通用聊天前端。"""
 
     CSS_PATH = "theme.tcss"
-    TITLE = "Agent TUI"
+    TITLE = "Cici AgentUI"
     BINDINGS = [
         Binding("escape", "esc", "esc", priority=True, show=False),
         Binding("ctrl+q", "force_quit", "quit", priority=True, show=False),
@@ -193,7 +193,7 @@ class AgentUI(App):
     def __init__(self, backend: Backend, title: Optional[str] = None, **kwargs) -> None:
         super().__init__(**kwargs)
         self.backend = backend
-        self._title = title or "Agent TUI"
+        self._title = title or "Cici AgentUI"
         self._busy = False
         self._awaiting = False
         self._step_limit: Optional[int] = None
@@ -208,12 +208,14 @@ class AgentUI(App):
         self._skip_suggest_once = False
         self._login: Optional[dict] = None
         self._resume_pick: Optional[dict] = None
+        self._engine: Optional[dict] = None
 
     # ---------- 布局 ----------
     def compose(self) -> ComposeResult:
         with Horizontal(id="topbar"):
             yield Static(f"{LOGO_SMALL}\n[b]{self._title}[/b]", classes="brand")
             yield Static(f"v{__version__}", classes="ver")
+            yield Static("", id="engine", classes="engine")
             yield Static("connecting…", id="status", classes="status")
         with VerticalScroll(id="transcript"):
             pass
@@ -253,10 +255,21 @@ class AgentUI(App):
         data = evt.get("data") or {}
         if kind == protocol.READY:
             label = data.get("label") or self.backend.label
+            eng_name = str(data.get("engine") or "").strip()
+            eng_ver = str(data.get("engine_version") or "").strip()
+            eng_w = self.query_one("#engine", Static)
+            if eng_name:
+                self._engine = {"name": eng_name, "version": eng_ver}
+                eng_w.update(
+                    f"[{DEEP}]{escape(eng_name)}{(' ' + escape(eng_ver)) if eng_ver else ''}[/]")
+            else:
+                self._engine = None
+                eng_w.update("")
             self.query_one("#status", Static).update(
                 f"[{DEEP}]{escape(str(label))}[/] · proto v{protocol.PROTOCOL_VERSION}"
             )
-            self._sys(f"[{BLUE}]● {escape(str(label))} 已就绪[/]", DIM)
+            self._sys(f"[{BLUE}]● {escape(str(label))} 已就绪[/]" +
+                      (f"[dim]  ·  引擎 {escape(eng_name)} {escape(eng_ver)}[/]" if eng_name else ""), DIM)
         elif kind == protocol.ASSISTANT:
             await self._append_chunk(str(data.get("text", "")))
         elif kind == protocol.TOOL:

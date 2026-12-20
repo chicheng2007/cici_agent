@@ -13,6 +13,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
+from cici import __version__ as cici_version
 from cici.cli import bridge as bridge_mod
 from cici.cli.bridge import _load_resume, _stdin_reader
 from cici.core import Recorder
@@ -179,6 +180,8 @@ class TestBridgeWorkspace(unittest.TestCase):
         ws = run_dir / "workspace"
         self.assertEqual(rc, 0)
         self.assertEqual(ready["workspace"], str(ws))
+        self.assertEqual(ready.get("engine"), "cici")
+        self.assertEqual(ready.get("engine_version"), cici_version)
         self.assertEqual((ws / "note.txt").read_text(encoding="utf-8"), "hello")
         self.assertEqual(built_ws[0], ws)
         # 模板目录保持原样（没被改）

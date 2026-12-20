@@ -4,7 +4,7 @@
 后端输出 → 规范化事件 的翻译由适配器层（adapters/）完成。
 
 输出方向（后端 → TUI，stdout，每行一个 JSON 对象）：
-  ready      后端就绪          data: {"label": str, "workspace": str}（均可选）
+  ready      后端就绪          data: {"label": str, "workspace": str, "engine": str, "engine_version": str}（均可选；engine/engine_version 任何后端可发，TUI 显示在顶栏）
   assistant  助手文本分片      data: {"text": str}   —— 流式追加到当前回复
   tool       工具调用          data: {"name": str, "brief": str}
   status     状态/信息行       data: {"text": str}

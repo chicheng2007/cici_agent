@@ -64,6 +64,17 @@ def test_encode_multi():
     assert protocol.encode_multi(3) == '{"type": "multi", "n": 3}\n'
 
 
+def test_ready_passes_engine_fields():
+    evt = protocol.normalize_line(
+        '{"kind":"ready","data":{"label":"x","engine":"cici","engine_version":"0.39.0"}}')
+    assert evt["kind"] == "ready"
+    assert evt["data"]["engine"] == "cici"
+    assert evt["data"]["engine_version"] == "0.39.0"
+    evt2 = protocol.normalize_line('{"type":"ready","engine":"cici","engine_version":"1"}')
+    assert evt2["data"]["engine"] == "cici"
+    assert evt2["data"]["engine_version"] == "1"
+
+
 def test_encode_resume():
     assert json.loads(protocol.encode_resume("t1")) == {"type": "resume", "tag": "t1"}
     assert protocol.encode_resume("t1") == '{"type": "resume", "tag": "t1"}\n'

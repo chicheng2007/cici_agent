@@ -635,6 +635,50 @@ def test_step_command_shows_current_and_usage():
     _run(run())
 
 
+def test_default_title_is_cici_agentui():
+    app = AgentUI(backend=ScriptedBackend())
+    assert app._title == "Cici AgentUI"
+    custom = AgentUI(backend=ScriptedBackend(), title="My TUI")
+    assert custom._title == "My TUI"
+
+
+def test_ready_engine_shown_in_topbar_and_sysline():
+    backend = ScriptedBackend()
+    app = AgentUI(backend=backend)
+
+    async def run():
+        async with app.run_test(size=(100, 30)) as pilot:
+            await pilot.pause()
+            backend._emit({"kind": protocol.READY, "data": {
+                "label": "mock", "engine": "cici", "engine_version": "0.39.0"}})
+            await pilot.pause()
+            eng = app.query_one("#engine", Static)
+            assert "cici" in str(eng.content) and "0.39.0" in str(eng.content)
+            assert app._engine == {"name": "cici", "version": "0.39.0"}
+            texts = [str(s.content) for s in app.query(Static)]
+            assert any("引擎 cici 0.39.0" in t for t in texts)
+
+    _run(run())
+
+
+def test_ready_without_engine_keeps_topbar_blank():
+    backend = ScriptedBackend()
+    app = AgentUI(backend=backend)
+
+    async def run():
+        async with app.run_test(size=(100, 30)) as pilot:
+            await pilot.pause()
+            backend._emit({"kind": protocol.READY, "data": {"label": "old-backend"}})
+            await pilot.pause()
+            eng = app.query_one("#engine", Static)
+            assert str(eng.content) == ""
+            assert app._engine is None
+            texts = [str(s.content) for s in app.query(Static)]
+            assert any("old-backend 已就绪" in t for t in texts)
+
+    _run(run())
+
+
 def test_resume_command_sends_tag(tmp_path):
     backend = ScriptedBackend()
     (tmp_path / "runs").mkdir()

@@ -2,6 +2,28 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本约定见 `VERSIONING.md`。
 
+## [0.39.0] - 2026-12-20
+
+**TUI 显示引擎名和版本：bridge `ready` 事件新增 `engine: "cici"` / `engine_version: cici.__version__`（向后兼容可选字段）；AgentUI 顶栏与 ready 系统行显示引擎，默认标题改通用品牌 `Cici AgentUI`。**
+unittest 461 不变（bridge ready 断言补充），pytest 373 不变，cici_agentui 64 → 68（+4：protocol 1 + pilot 3），core-pi 277（+11 subtests）不变。
+
+### 新增 / 变更
+
+- **协议 `ready`（agentui/protocol.py）**：data 文档扩展 `engine` / `engine_version` 可选字段；
+  任何后端发送就显示，不发送则 #engine 空白、行为同旧版
+- **ctf bridge（cici/cli/bridge.py）**：`ready` 事件加 `"engine": "cici"`、`"engine_version": cici_version`；
+  docstring ready 行同步
+- **AgentUI（cici_agentui v0.12.0）**：
+  - 默认标题 `Cici AgentUI`（`--title` 仍可覆盖）
+  - 新状态 `_engine`；顶栏 `v{__version__}` 后加 `Static("", id="engine", classes="engine")`，
+    theme 加 `.engine { color: #8ea6c8; width: auto; padding: 0 1; }`
+  - READY 分支：解析 engine/engine_version → 更新 #engine（颜色 DEEP），ready 系统行追加
+    `· 引擎 cici <ver>`；不带 engine 的 READY 清空 #engine 保持旧行为
+  - 欢迎页保持显示 agentui 版本与后端 label（引擎显示在顶栏 + ready 系统行）
+- 测试：`tests/ctf/unit/cli/test_bridge.py` 断言 ready.engine=="cici" 且 engine_version==cici.__version__；
+  `cici_agentui/tests/test_protocol.py` 校验 ready 透传 engine 字段；`test_smoke.py` 新增默认标题、
+  带 engine READY 显示、无 engine READY 保持空白 3 条
+
 ## [0.38.0] - 2026-12-20
 
 **TUI /resume：bridge stdin 新增 `{"type":"resume","tag":"chat-…"}`，可切到任意已有 run（`runs/<tag>`）续跑；被切走的会话不 emit finished（也不把旧会话的 done 发给 TUI），改发 loaded status。**

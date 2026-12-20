@@ -15,7 +15,8 @@
                                           /resume <tag> = 用那条历史接着跑（kernel.resume 会立刻调
                                           一次模型，同 CLI cici resume）；想只看历史在 TUI 外看
                                           transcript / cici resume
-    stdout -> {"kind":"ready","run":"chat-20261209-150000","workspace":"..."}
+    stdout -> {"kind":"ready","run":"chat-20261209-150000","workspace":"...","model":"...",
+               "engine":"cici","engine_version":"0.39.0"}
     stdout -> {"kind":"tool_start","step":1,"data":{...}}
     stdout -> {"kind":"assistant","step":1,"data":{"content":"..."}}
     stdout -> {"kind":"awaiting_input","step":1,"data":{...}}
@@ -46,6 +47,7 @@ import threading
 import time
 from pathlib import Path
 
+from .. import __version__ as cici_version
 from ..core import Budget, Kernel, OpenAILLM, Recorder, Task, load_state
 from ..drivers import annotate_tool_result, make_check, system_prompt
 from ..skills import SkillBook, load_skills
@@ -296,8 +298,9 @@ def bridge(args) -> int:
     kernel, rec = _make_kernel()
     single_used = False
 
-    _emit({"kind": "ready", "run": tag, "workspace": str(ws),
-           "model": model, "transcript": str(run_dir / "transcript.jsonl")})
+    _emit({"kind": "ready", "run": tag, "workspace": str(ws), "model": model,
+           "engine": "cici", "engine_version": cici_version,
+           "transcript": str(run_dir / "transcript.jsonl")})
 
     threading.Thread(target=_stdin_reader,
                      args=(inbox, _on_cancel, _on_budget, _on_multi, _on_resume),

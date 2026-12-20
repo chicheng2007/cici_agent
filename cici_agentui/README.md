@@ -86,7 +86,7 @@ cici bridge 在 multi 模式下每条用户消息独立 fan-out、无跨轮记�
 
 | kind | 含义 | data |
 |---|---|---|
-| ready | 就绪 | label?/workspace? |
+| ready | 就绪 | label?/workspace?/engine?/engine_version? |
 | assistant | 助手文本分片（流式追加） | text |
 | tool | 工具调用行 | name, brief |
 | status | 状态行 | text |
@@ -101,6 +101,10 @@ cici bridge 在 multi 模式下每条用户消息独立 fan-out、无跨轮记�
 `{"type":"resume","tag":"<tag>"}`（续跑 `ctf/runs/<tag>`；tag 不带路径）、`{"type":"shutdown"}`。
 
 兼容：类型键可用 kind/type/event；负载放 data 或平级键；未知 kind 降级为 log。
+
+默认标题为 `Cici AgentUI`（`--title` 可覆盖）。后端 `ready` 若带 `engine`/`engine_version`
+（如 cici bridge 发 `"cici"` + 版本号），顶栏会显示引擎名和版本、ready 系统行追加
+`· 引擎 cici <版本>`；旧后端不发这两个字段时默认不显示。
 
 内置子进程翻译器（`--adapter`）：
 
@@ -141,4 +145,4 @@ AgentUI(backend=MyBackend()).run()
 python -m pytest tests/ -q
 ```
 
-当前 64 条（protocol 12 + adapters 11 + pilot 冒烟 27 + update 4 + commands 6 + envfile 4）。
+当前 68 条（protocol 13 + adapters 11 + pilot 冒烟 30 + update 4 + commands 6 + envfile 4）。

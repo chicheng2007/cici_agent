@@ -83,6 +83,9 @@ python3 -m cici bridge --workdir ./work --model deepseek-flash [--multi 3]
 - stdin `{"type":"resume","tag":"chat-…"}`：切到已有 `runs/<tag>` 续跑（`tag` 是 `runs/` 下的目录名，
   不带路径）；被切走的会话不 emit `finished`（改发 `已载入 runs/<tag>（N 条历史），继续。` status）；
   `kernel.resume` 会立刻调一次模型（同 `cici resume` 语义）；tag 不存在时发 fatal 但进程不退出。
+- `ready` 事件：
+  `{"kind":"ready","run":"…","workspace":"…","model":"…","engine":"cici","engine_version":"<版本>","transcript":"…"}`
+  （`engine` / `engine_version` 自 v0.39.0 起为向后兼容扩展字段，TUI 用来显示引擎名与版本）。
 
 ### batch
 

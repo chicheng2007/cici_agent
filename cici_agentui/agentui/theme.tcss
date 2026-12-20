@@ -17,6 +17,7 @@ Screen {
     width: 1fr;
 }
 .ver { color: #6b7290; width: auto; }
+.engine { color: #8ea6c8; width: auto; padding: 0 1; }
 .status { color: #a78bfa; width: auto; padding: 0 1; }
 
 #transcript {
