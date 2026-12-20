@@ -6,9 +6,11 @@ from __future__ import annotations
 
 import math
 import os
+import re
 import subprocess
 import threading
 import time
+import urllib.request
 from pathlib import Path
 from typing import Optional
 
@@ -162,19 +164,97 @@ def git_pull(repo: str, timeout: int = 60) -> tuple[bool, str]:
     return r.returncode == 0, out[-400:]
 
 
-def git_check_update(repo: str, timeout: int = 10) -> tuple[bool, int]:
-    """fetch 后比较 HEAD 与上游。返回 (有新提交?, 落后几个)。任何失败 → (False, 0)。"""
+RAW_VERSION_URL = (
+    "https://raw.githubusercontent.com/chicheng2007/cici_agent/main/ctf/cici/__init__.py"
+)
+
+
+def git_check_update(repo: str, timeout: int = 20) -> tuple[str, int, str]:
+    """→ (status, n, detail)；status ∈ ("behind", "current", "error")。detail = 一句原因。"""
+    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
+
+    def _run(args: list[str]):
+        return subprocess.run(
+            ["git", "-C", repo, "-c", "credential.helper=", *args],
+            capture_output=True, text=True, timeout=timeout,
+            env=env, stdin=subprocess.DEVNULL)
+
     try:
-        subprocess.run(["git", "-C", repo, "fetch", "--quiet"],
-                       capture_output=True, text=True, timeout=timeout)
-        r = subprocess.run(["git", "-C", repo, "rev-list", "--count", "HEAD..@{u}"],
-                           capture_output=True, text=True, timeout=timeout)
-        if r.returncode != 0:
-            return False, 0
-        n = int((r.stdout or "0").strip() or 0)
-        return n > 0, n
+        r = _run(["fetch", "--quiet"])
+    except FileNotFoundError:
+        return "error", 0, "没装 git"
+    except subprocess.TimeoutExpired:
+        return "error", 0, f"fetch 超时（{timeout}s）"
+    except Exception as e:
+        return "error", 0, f"fetch 失败: {str(e)[:80]}"
+    if r.returncode != 0:
+        err = (r.stderr or "").strip()
+        low = err.lower()
+        if "not a git repository" in low or "cannot change to" in low:
+            return "error", 0, "不是 git 仓库"
+        return "error", 0, f"fetch 失败: {err[:80] or '未知错误'}"
+
+    try:
+        u = _run(["rev-list", "--count", "HEAD..@{u}"])
+        if u.returncode == 0:
+            try:
+                n = int((u.stdout or "0").strip() or 0)
+            except ValueError:
+                return "error", 0, "fetch 失败: rev-list 输出异常"
+            return ("behind", n, "") if n > 0 else ("current", 0, "")
+        # 没 upstream → 用 ls-remote origin HEAD 与本地 HEAD 比
+        ls = _run(["ls-remote", "origin", "HEAD"])
+        if ls.returncode != 0:
+            err = (ls.stderr or u.stderr or "").strip()[:80]
+            return "error", 0, f"fetch 失败: {err or 'ls-remote 失败'}"
+        remote_sha = (ls.stdout or "").strip().split()[0] if (ls.stdout or "").strip() else ""
+        hp = _run(["rev-parse", "HEAD"])
+        if hp.returncode != 0:
+            err = (hp.stderr or "").strip()[:80]
+            return "error", 0, f"fetch 失败: {err or 'rev-parse 失败'}"
+        local_sha = (hp.stdout or "").strip()
+        if remote_sha != local_sha:
+            return "behind", 1, "ls-remote"
+        return "current", 0, ""
+    except FileNotFoundError:
+        return "error", 0, "没装 git"
+    except subprocess.TimeoutExpired:
+        return "error", 0, f"fetch 超时（{timeout}s）"
+    except Exception as e:
+        return "error", 0, f"fetch 失败: {str(e)[:80]}"
+
+
+def remote_version(timeout: int = 6) -> str | None:
+    """urllib 拿 RAW_VERSION_URL，正则 __version__ = "x.y.z" → 版本字符串；失败 None。"""
+    try:
+        resp = urllib.request.urlopen(RAW_VERSION_URL, timeout=timeout)
+        if hasattr(resp, "__enter__"):
+            with resp as r:
+                data = r.read()
+            if not isinstance(data, (bytes, bytearray, str)):
+                # 兼容 MagicMock 把 read.return_value 挂在 urlopen 返回值本身
+                read = getattr(resp, "read", None)
+                if callable(read):
+                    data = read()
+        else:
+            data = resp.read()
+        text = (data.decode("utf-8", errors="replace")
+                if isinstance(data, (bytes, bytearray)) else str(data))
+        m = re.search(r'__version__\s*=\s*"([^"]+)"', text)
+        return m.group(1) if m else None
     except Exception:
-        return False, 0
+        return None
+
+
+def local_ctf_version() -> str | None:
+    """本机 ctf/cici/__init__.py 的 __version__（没有 → None）。"""
+    p = REPO_ROOT / "ctf" / "cici" / "__init__.py"
+    try:
+        text = p.read_text(encoding="utf-8")
+    except OSError:
+        return None
+    m = re.search(r'__version__\s*=\s*"([^"]+)"', text)
+    return m.group(1) if m else None
 
 
 class BackendMsg(Message):
@@ -226,6 +306,7 @@ class AgentUI(App):
             yield Static(f"{LOGO_SMALL}\n[b]{self._title}[/b]", classes="brand")
             yield Static(f"v{__version__}", classes="ver")
             yield Static("", id="engine", classes="engine")
+            yield Static("", id="upd", classes="upd")
             yield Static("connecting…", id="status", classes="status")
         with VerticalScroll(id="transcript"):
             pass
@@ -489,28 +570,67 @@ class AgentUI(App):
         else:
             self._sys(f"[{ERR}]未知命令 /{escape(name)}，/help 查看可用命令[/]")
 
+    def _ui_call(self, fn, *args, **kwargs) -> None:
+        """后台线程调 UI 回调；没有运行中的 App（单测直接调）时原地降级。"""
+        try:
+            self.call_from_thread(fn, *args, **kwargs)
+        except Exception:
+            try:
+                fn(*args, **kwargs)
+            except Exception:
+                pass
+
+    def _mark_update(self, show: bool = True) -> None:
+        try:
+            self.query_one("#upd", Static).update(f"[{BLUE}]⬆[/]" if show else "")
+        except Exception:
+            pass
+
     def _check_update(self) -> None:
         if os.environ.get("AGENTUI_NO_UPDATE_CHECK") == "1":
             return
-        ahead, n = git_check_update(str(REPO_ROOT))
-        if ahead:
-            try:
-                self.call_from_thread(
-                    self._sys,
-                    f"[{BLUE}]⬆ 有新版本（落后 {n} 个提交）[/] —— 输入 /update 更新（或手动 git pull）")
-            except Exception:
-                pass
+        status, n, detail = git_check_update(str(REPO_ROOT))
+        if status == "error" and ("不是 git 仓库" in detail or "没装 git" in detail):
+            rv = remote_version()
+            if rv:
+                if local_ctf_version() != rv:
+                    status, n, detail = "behind", 0, f"远端 v{rv}"
+                else:
+                    status, n, detail = "current", 0, ""
+        if status == "behind":
+            if detail.startswith("远端"):
+                text = f"有新版本（{detail}）"
+            elif n > 0:
+                text = f"有新版本（落后 {n} 个提交）"
+            else:
+                text = "有新版本"
+
+            def _notify() -> None:
+                self._mark_update(True)
+                self._sys(f"[{BLUE}]⬆ {escape(text)}[/] —— 输入 /update 更新（或手动 git pull）")
+
+            self._ui_call(_notify)
+        elif status == "current":
+            return
+        else:
+            why = detail or "未知原因"
+            self._ui_call(
+                self._sys,
+                f"[{DIM}]⚠ 检查更新失败（{escape(why)}）—— 输入 /update 可手动更新[/]")
 
     def _do_update(self) -> None:
         repo = str(REPO_ROOT)
         ok, out = git_pull(repo)
         if ok:
-            self.call_from_thread(self._sys,
-                f"[{BLUE}]✓ 已更新[/] {escape(out.splitlines()[-1] if out else 'up to date')}"
-                f"  — 重启 TUI 生效（/quit 再打开）")
+            def _done() -> None:
+                self._mark_update(False)
+                self._sys(f"[{BLUE}]✓ 已更新[/] {escape(out.splitlines()[-1] if out else 'up to date')}"
+                          f"  — 重启 TUI 生效（/quit 再打开）")
+
+            self._ui_call(_done)
         else:
-            self.call_from_thread(self._sys,
-                f"[{ERR}]✗ 更新失败[/] {escape(out[:200])}")
+            self._ui_call(self._sys,
+                          f"[{ERR}]✗ 更新失败[/] {escape(out[:200])}")
 
     def _runs_dir(self) -> Optional[Path]:
         """runs 目录：后端 _cwd/runs 优先，回退仓库 ctf/runs；都不是目录 → None。"""

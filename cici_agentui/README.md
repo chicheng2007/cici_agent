@@ -69,8 +69,16 @@ agent 可自改工具集，并在工具含 `skills` 时把新技能写到 `~/.ci
 快捷键：`enter` 发送 · `↑↓` 历史/候选 · `Tab` 补全 · `esc` 中断（空闲连按两次退出）·
 `Ctrl+Q` 退出 · `Ctrl+C` 复制选中文字（`Ctrl+A` 全选或鼠标拖选后用）。
 
-启动时会后台 `git fetch` 检查新版本（不阻塞界面）：本地落后于上游时在 transcript 提示
-「有新版本 —— 输入 /update 更新」；设环境变量 `AGENTUI_NO_UPDATE_CHECK=1` 可关闭检查。
+启动时会后台检查更新（不阻塞界面，设 `AGENTUI_NO_UPDATE_CHECK=1` 可关闭）——三态：
+- **落后**：transcript 提示「⬆ 有新版本（落后 N 个提交）—— 输入 /update 更新」，并在顶栏显示 `⬆`；
+  `/update` 成功后清除 `⬆`。
+- **已最新**：静默。
+- **失败**：显示一行 `⚠ 检查更新失败（原因）—— 输入 /update 可手动更新`。
+
+检测优先非交互 `git fetch`（`GIT_TERMINAL_PROMPT=0`、清空 credential helper）+ `git rev-list --count HEAD..@{u}`；
+没有 upstream 的分支改用 `git ls-remote origin HEAD` 与本地 `HEAD` 比较；不是 git 仓库（或没装 git）时
+兜底抓取 [`ctf/cici/__init__.py`](https://raw.githubusercontent.com/chicheng2007/cici_agent/main/ctf/cici/__init__.py)
+的 `__version__` 与本机对比，不同则提示「有新版本（远端 vX）」。
 
 后端子进程自行退出时（适配器读到 stdout EOF），先 `proc.wait(timeout=1.0)` 取退出码，日志行显示
 `[adapter] 子进程已退出 (code=N)`，随后发 `DONE(reason="process-exit", code=N)`；TUI 会显示
@@ -156,4 +164,4 @@ AgentUI(backend=MyBackend()).run()
 python -m pytest tests/ -q
 ```
 
-当前 74 条（protocol 14 + adapters 11 + pilot 冒烟 33 + update 4 + commands 8 + envfile 4）。
+当前 78 条（protocol 14 + adapters 11 + pilot 冒烟 33 + update 8 + commands 8 + envfile 4）。

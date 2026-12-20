@@ -1011,9 +1011,9 @@ def test_startup_update_notice(monkeypatch):
     monkeypatch.delenv("AGENTUI_NO_UPDATE_CHECK", raising=False)
     calls = []
 
-    def fake_check(repo, timeout=10):
+    def fake_check(repo, timeout=20):
         calls.append(repo)
-        return True, 3
+        return "behind", 3, ""
 
     monkeypatch.setattr("agentui.app.git_check_update", fake_check)
     app = AgentUI(backend=ScriptedBackend())
@@ -1025,6 +1025,7 @@ def test_startup_update_notice(monkeypatch):
                 return any("有新版本" in t and "/update" in t for t in texts)
 
             assert await _until(has_notice, pilot)
+            assert "⬆" in str(app.query_one("#upd", Static).content)
             assert calls == [str(REPO_ROOT)]
 
     _run(run())
@@ -1033,9 +1034,9 @@ def test_startup_update_notice(monkeypatch):
 def test_startup_update_notice_disabled_by_env(monkeypatch):
     calls = []
 
-    def fake_check(repo, timeout=10):
+    def fake_check(repo, timeout=20):
         calls.append(repo)
-        return True, 3
+        return "behind", 3, ""
 
     monkeypatch.setattr("agentui.app.git_check_update", fake_check)
     monkeypatch.setenv("AGENTUI_NO_UPDATE_CHECK", "1")
@@ -1047,6 +1048,8 @@ def test_startup_update_notice_disabled_by_env(monkeypatch):
             await pilot.pause()
             texts = [str(s.content) for s in app.query(Static)]
             assert not any("有新版本" in t for t in texts)
+            assert not any("检查更新失败" in t for t in texts)
+            assert calls == []
             assert calls == []
 
     _run(run())

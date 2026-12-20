@@ -148,10 +148,11 @@
 | `0.2.0` | 2026-12-08 | 内核评审（Cici内核评审意见与可行方案.md）落地。骨架未动，只修正确性、返回顺序、 |
 | `0.1.0` | 2026-12-08 | - 内核 cici/core/kernel.py：单线程多轮循环，run(Task) / resume(path) / request_stop() 三个入口。 |
 
-## AgentUI（TUI 线，当前 v0.13.1）
+## AgentUI（TUI 线，当前 v0.14.0）
 
 | 版本 | 日期 | 更新说明 |
 |---|---|---|
+| `0.14.0` | 2026-12-20 | 更新检测三态 + 不静默 + 非 git 兜底：`git_check_update` 返回 `(behind/current/error, n, detail)`（非交互 fetch、无 upstream 用 `ls-remote` 比对）；顶栏 `⬆` 标记（`/update` 成功清除）；error 显示一行 dim 原因；非 git / 没装 git 时 `remote_version()` 抓 GitHub raw 对比本机版本；78 测试。 |
 | `0.13.1` | 2026-12-20 | `/settings` 的 self_tools 描述更新为「update_tools / save_skill 自己改工具与技能」；逻辑不变，74 测试。 |
 | `0.13.0` | 2026-12-20 | `/settings` 菜单（self_tools 开关）+ `~/.cici_tui_settings.json` 持久化工具集；protocol `setting`/`tools`、`TOOLS` 事件、`set_setting`/`set_tools`；READY 同步；74 测试。 |
 | `0.12.0` | 2026-12-20 | 显示引擎名和版本：`ready` 可选 `engine`/`engine_version` → 顶栏 `#engine` + ready 系统行；默认标题改 `Cici AgentUI`（`--title` 可覆盖）；68 测试。 |
@@ -186,7 +187,7 @@
 | `core/Cici-core-pi/` | Pi 全量版内核（v2.0.0；原版 v1.7.1 不动） |
 | `ctf/` | CTF 版 Cici（当前 v0.41.0） |
 | `forensics-kit/` | 取证版工程包（MCP 工具层 + 提示词 + 校验器） |
-| `cici_agentui/` | 通用终端聊天前端（Textual，当前 v0.13.1） |
+| `cici_agentui/` | 通用终端聊天前端（Textual，当前 v0.14.0） |
 | `scripts/` | 一键准备 / 启动 TUI（`setup.ps1` / `start-tui.ps1` / `setup.sh`） |
 | `tests/` | ctf 测试（475 unittest + 373 pytest）+ fuzz + 出题脚本 |
 | `docs/` | 工程文档（KERNEL / TOOLS / CLI / CHANGELOG / GAPS / 观察 / 报告） |
