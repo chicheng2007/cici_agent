@@ -1,8 +1,10 @@
 # Cici
 
+![cici](cici_agentui/assets/cici-icon-transparent-128.png)
+
 > 本目录即仓库根（2026-12-17 起 `.git` 也在此），下文所有路径以本目录为基准。
 
-🤖 让 AI agent 装：把它交给 coding agent，说「按 README 的『让 AI Agent 来安装』一节装 Cici」。
+🤖 让 AI agent 装：把它交给 coding agent，说「按 README 的『让 AI Agent 来安装』一节装 Cici」（先装好 git 与 Python ≥ 3.10）。
 
 本地运行的 Agent。按项目分目录，全 Python：
 
@@ -10,9 +12,10 @@
 |---|---|---|
 | **`core/`** | **Cici-core：Python 内核**（engine / providers / storage / tools / runtime，277 用例；`history/` 20 个历史版本、`patches/` 20 个补丁、`docs/` 设计说明与 19 份审核） | **v1.7.1** |
 | `core/Cici-core-pi/` | **Pi 全量版内核**（v2.0.0；thinking 回传 / `bash`·`read`·`write`·`edit` / 输出 50KB·2000 行 / 分段 prompt；原版 v1.7.1 不动） | **v2.0.0** |
-| `ctf/` | **CTF 版 Cici**：完整解题 agent —— `cici/`（内核 + 工具 + 驱动 + CLI）+ 14 道题（11 misc + web1 + 2 crypto）+ 技能 + MCP 接线 | **v0.41.0** |
+| `ctf/` | **CTF 版 Cici**：完整解题 agent —— `cici/`（内核 + 工具 + 驱动 + CLI）+ 14 道题（11 misc + web1 + 2 crypto）+ 技能（内置 `ctf/skills/` + 用户/agent 自写 `~/.cici/skills/`，同名优先）+ MCP 接线；`--multi N` 多 solver 并行（默认关）、`update_tools` / `save_skill`（`/settings` 的 `self_tools` 打开后才挂） | **v0.41.0** |
 | `forensics-kit/` | **取证版 Cici 用的工程包**（美亚杯 / 数证杯电子取证赛道）：MCP 工具层（6 profile / 31 工具）+ 四角色提示词 + 答案格式校验器 | — |
-| `cici_agentui/` | **通用终端聊天前端**（Textual，淡蓝×淡紫）：protocol / Backend 接口 / 适配器（demo、通用 JSONL、cici bridge）/ app / widgets | v0.14.0 |
+| `cici_agentui/` | **通用终端聊天前端**（Textual，淡蓝×淡紫）：协议 v1 / Backend 接口 / 适配器（demo、通用 JSONL、cici bridge）/ app / widgets；命令 `/settings` `/resume` `/multi` `/login` `/update`；设置存 `~/.cici_tui_settings.json`；图标在 `assets/` | v0.14.0 |
+| `scripts/` | **一键准备 / 启动 TUI / 单行安装器**：`setup.ps1` / `setup.sh` / `start-tui.ps1` / `install.ps1` / `install.sh`；桌面快捷方式 `Cici TUI.lnk` 带 cici 图标，`start-tui.ps1` 自动切进 Windows Terminal（失败降级，`-NoWt` 关） | — |
 | `tests/` | **ctf 的测试工具**：475 unittest + 373 pytest + fuzz + 出题/验收脚本 + bench 基线 | — |
 | `docs/` | **工程文档**：CTF 版 Cici 的 KERNEL / TOOLS / CLI / CHANGELOG / 观察 / 报告 / 审核 | — |
 
@@ -22,7 +25,7 @@
 ├── ctf/             CTF 版 Cici（完整 agent，可直接跑）
 ├── forensics-kit/   取证版 Cici 的工具层 + 提示词层
 ├── cici_agentui/    通用终端聊天前端（Textual）
-├── scripts/         一键准备 / 启动 TUI（setup.ps1 / start-tui.ps1 / setup.sh）
+├── scripts/         一键准备 / 启动 TUI / 单行安装器（setup.ps1 / setup.sh / start-tui.ps1 / install.ps1 / install.sh）
 ├── tests/           ctf 的测试工具
 ├── docs/            工程文档
 └── CHANGELOG.md     三条版本线的全版本索引
@@ -44,7 +47,22 @@ Linux / WSL：
 bash scripts/setup.sh --test
 ```
 
+`setup.ps1` / `setup.sh` 不会帮你装 git —— 缺 git 时 TUI 的 `/update` 不可用，自动检查更新退化为远端版本号对比（`install.*` 脚本则会直接报「需要 git」）。
+
 更完整的、给 AI agent 照着做的版本见下节。
+
+## TUI 速览
+
+```
+/help  /clear  /restart  /resume [tag]  /step <N|off>  /multi <N|off>
+/settings  /update  /login [平台]  /quit
+```
+
+- `/resume [tag]`：无参弹会话选择菜单（`ctf/runs/` 下所有 run，`↑↓`/数字/Enter，`q` 取消）；
+- `/multi <N|off>`：多 solver 并行下注（默认关；每 solver 一个方向卡 + 独立工作区/别名，先出 flag 即软停其余）；
+- `/settings`：开关项（目前 `self_tools`：打开后 agent 可调 `update_tools` / `save_skill` 自己改工具与技能，默认关；设置存 `~/.cici_tui_settings.json`，不随 git 更新丢失）；
+- `/update`：手动自升级（`git pull --ff-only`；更新后重启 TUI 生效，需要 git）；
+- 启动时后台检查新版本：落后 → `⬆` 提示 + 顶栏 `⬆` 标记；检查失败（无 git / 不是 git 仓库 / 网络超时）→ 一行 `⚠` 提示；非 git 用远端版本号兜底；`AGENTUI_NO_UPDATE_CHECK=1` 关闭。
 
 ## 让 AI Agent 来安装（给 coding agent 的执行步骤）
 
@@ -53,14 +71,18 @@ bash scripts/setup.sh --test
 > 给 AI coding agent 用：照做，每步看退出码，不要跳过验证。
 > **硬规则：不要打印 key、不要 `git add ctf/.env`、不要把它写进别的文件。**
 
-**前提**：Python ≥ 3.10、能联网。以下命令都在**仓库根**执行。
+**前提**：Python ≥ 3.10、能联网、**git（推荐）**。以下命令都在**仓库根**执行。
+
+- 有 git：`install.sh` / `install.ps1` 走 clone 安装 → TUI 启动自动检查新版本、`/update` 一键拉取更新（`git pull --ff-only`；更新后重启 TUI 生效）；
+- 没 git：能跑（手动下 zip 也行），但 `/update` 不可用；启动检查退回「对比远端版本号」提示（`⬆ 有新版本（远端 vX）`），更新只能重新下载；
+- 装 git：Windows <https://git-scm.com/downloads>；Ubuntu/Debian `sudo apt install git`；macOS `xcode-select --install`（或 `brew install git`）。
 
 1. **跑准备脚本**（建 `.venv`、装依赖、生成 `ctf/.env`、跑全部测试）
    - Linux / WSL：`bash scripts/setup.sh --test`
    - Windows PowerShell：`powershell -ExecutionPolicy Bypass -File scripts\setup.ps1 -Test`
    - 通过判据（退出码 0）：
-     - Linux / WSL：unittest `302 OK`、legacy `373 passed`、agentui `27 passed`
-     - Windows：unittest 允许 `skipped=9`（PTY 类只在 POSIX 跑）、legacy `373 passed`、agentui `27 passed`
+     - Linux / WSL：unittest `475 OK`、legacy `373 passed`、agentui `78 passed`
+     - Windows：unittest 允许若干 skipped（PTY 类只在 POSIX 跑）、legacy `373 passed`、agentui `78 passed`
    - 之后一律用 `.venv` 里的 python：`.venv/bin/python`（WSL）/ `.venv\Scripts\python.exe`（Windows）
 
 2. **填 API key**（必须向用户要，不要自己编）
@@ -85,7 +107,7 @@ bash scripts/setup.sh --test
 
 5. **上报**：跑了什么、测试结果、`git status` 是否只剩你改的文件。**不要 commit `ctf/.env`。**
 
-**失败对照**：`需要 Python >= 3.10` → 装 Python；`No module named textual` → 没跑 setup 或用了系统 python（改用 `.venv` 的）；`模型 … 走 … 但缺 key` → `ctf/.env` 没填/位置不对；`HTTP 401` → key 不对（或 `CICI_API_KEY` 顶掉了真的 key）。
+**失败对照**：`需要 Python >= 3.10` → 装 Python；`No module named textual` → 没跑 setup 或用了系统 python（改用 `.venv` 的）；`模型 … 走 … 但缺 key` → `ctf/.env` 没填/位置不对；`HTTP 401` → key 不对（或 `CICI_API_KEY` 顶掉了真的 key）；没装 git / 不是 git 仓库（zip 下载）→ 装 git 或重新 `git clone`，`/update` 只在 git 仓库里工作。
 
 ---
 
@@ -110,6 +132,7 @@ python3 -m cici chat --workdir /tmp/work  # 交互式
 ```
 
 命令：`run / chat / bridge / batch / compare / report / resume / bench / probe`。
+常用参数：`--multi N`（多 solver 并行，默认关）、`--steps 0`（不限步数）、`--reasoning-effort low|high|max`、`--temperature <值>`。
 详细：[`ctf/README.md`](ctf/README.md)。
 
 ## forensics-kit/ —— 取证版 Cici 的工程包
