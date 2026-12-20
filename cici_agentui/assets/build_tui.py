@@ -1,6 +1,8 @@
 # 依赖 Pillow，仅生成资源时用
 """cici TUI icon: coloured block-art logo (Rich / ANSI / plain) + raster/vector icon files."""
+import io
 import os
+import struct
 from PIL import Image, ImageDraw
 
 OUT = os.path.dirname(os.path.abspath(__file__))
@@ -152,6 +154,38 @@ def png(rows, size, fill_ratio=0.72, bg=TUI_BG, transparent=False):
     return img
 
 
+def ico_bytes(images):
+    """[(size, png_bytes)] → 多尺寸 ICO（PNG-in-ICO，Vista+ 支持；无需 Pillow 保存 ICO）。"""
+    n = len(images)
+    header = struct.pack("<HHH", 0, 1, n)
+    offset = 6 + 16 * n
+    entries = []
+    blobs = []
+    for size, raw in images:
+        b = 0 if size >= 256 else size
+        entries.append(struct.pack("<BBBBHHII", b, b, 0, 0, 1, 32, len(raw), offset))
+        offset += len(raw)
+        blobs.append(raw)
+    return header + b"".join(entries) + b"".join(blobs)
+
+
+def write_ico(path):
+    """生成 cici-icon.ico：16/32/48/64/128/256，来源透明 PNG（48 现场画一张）。"""
+    images = []
+    for s in (16, 32, 48, 64, 128, 256):
+        src = os.path.join(OUT, "cici-icon-transparent-%d.png" % s)
+        if os.path.exists(src):
+            with open(src, "rb") as f:
+                raw = f.read()
+        else:
+            buf = io.BytesIO()
+            png(GRID, s, transparent=True).save(buf, format="PNG")
+            raw = buf.getvalue()
+        images.append((s, raw))
+    with open(path, "wb") as f:
+        f.write(ico_bytes(images))
+
+
 if __name__ == "__main__":
     small = half_block_rows(GRID)
     large = full_block_rows(GRID, wide=2)
@@ -182,6 +216,7 @@ if __name__ == "__main__":
     for s in (512, 256, 128, 64, 32, 16):
         png(GRID, s).save(os.path.join(OUT, "cici-icon-%d.png" % s))
         png(GRID, s, transparent=True).save(os.path.join(OUT, "cici-icon-transparent-%d.png" % s))
+    write_ico(os.path.join(OUT, "cici-icon.ico"))
 
     print("small rich:")
     for l in to_rich(small):

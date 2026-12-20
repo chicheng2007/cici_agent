@@ -1,5 +1,5 @@
-﻿# 用法: powershell -ExecutionPolicy Bypass -File scripts\setup.ps1 [-Test] [-NoVenv]
-param([switch]$Test, [switch]$NoVenv)
+﻿# 用法: powershell -ExecutionPolicy Bypass -File scripts\setup.ps1 [-Test] [-NoVenv] [-NoShortcut]
+param([switch]$Test, [switch]$NoVenv, [switch]$NoShortcut)
 $ErrorActionPreference = 'Stop'
 $Root = Split-Path -Parent $PSScriptRoot          # scripts/ 的上一级 = 仓库根
 
@@ -39,5 +39,20 @@ if ($Test) {
     Push-Location "$Root\cici_agentui";   & $run -m pytest tests -q;                        $c = $LASTEXITCODE; Pop-Location
     if ($a -or $b -or $c) { Write-Host '[x] 有测试失败' -ForegroundColor Red; exit 1 }
     Write-Host '[ok] 测试全过' -ForegroundColor Green
+}
+# 6) 桌面快捷方式（带 cici 图标；-NoShortcut 跳过）
+if (-not $NoShortcut) {
+    $icon = Join-Path $Root 'cici_agentui\assets\cici-icon.ico'
+    $lnkPath = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Cici TUI.lnk'
+    $ws = New-Object -ComObject WScript.Shell
+    $lnk = $ws.CreateShortcut($lnkPath)
+    $lnk.TargetPath = 'powershell.exe'
+    $lnk.Arguments = "-ExecutionPolicy Bypass -NoProfile -File `"$Root\scripts\start-tui.ps1`""
+    $lnk.WorkingDirectory = $Root
+    $lnk.Description = 'Cici TUI'
+    if (Test-Path $icon) { $lnk.IconLocation = "$icon,0" }
+    $lnk.Save()
+    Write-Host "[ok] 桌面快捷方式：$lnkPath"
+    Write-Host '[*] 旧的桌面 Cici TUI.bat 可删，用新的 Cici TUI.lnk' -ForegroundColor DarkGray
 }
 Write-Host "`n下一步：1) 填 ctf\.env 的 DEEPSEEK_API_KEY  2) scripts\start-tui.ps1  3) cd ctf; $run -m cici run challenges\misc1 --hint A"

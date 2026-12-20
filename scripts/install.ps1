@@ -1,8 +1,9 @@
 ﻿# 单行安装器：
 #   powershell -c "irm https://raw.githubusercontent.com/chicheng2007/cici_agent/main/scripts/install.ps1 | iex"
 # 带测试：先 irm ... -OutFile install.ps1，再 powershell -File install.ps1 -Test
+# 跳过桌面快捷方式：加 -NoShortcut（CI / 服务端）
 # 幂等：当前目录已是仓库就用它；否则 clone / 更新到 $env:CICI_DIR（默认 %USERPROFILE%\cici_agent）。
-param([switch]$Test)
+param([switch]$Test, [switch]$NoShortcut)
 $ErrorActionPreference = 'Stop'
 
 # 检查 git / Python >= 3.10
@@ -42,7 +43,7 @@ if (Test-Path 'ctf\cici\__init__.py') {
 # 2) 准备（.venv + 依赖 + ctf/.env）；-Test 透传给 setup
 Set-Location $Dir
 $setup = Join-Path $Dir 'scripts\setup.ps1'
-if ($Test) { & $setup -Test } else { & $setup }
+if ($Test) { & $setup -Test -NoShortcut:$NoShortcut } else { & $setup -NoShortcut:$NoShortcut }
 if ($LASTEXITCODE -ne 0) { exit 1 }
 
 Write-Host '[ok] 下一步：填 ctf\.env 的 DEEPSEEK_API_KEY → 跑 python -m cici run challenges\misc1 --hint A --dry（或 scripts/start-tui.ps1）'
