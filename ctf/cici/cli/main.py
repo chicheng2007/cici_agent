@@ -285,7 +285,9 @@ def cmd_bench(args) -> int:
     rows = bench_mod.bench(
         args.root, baseline,
         only=[x.strip() for x in args.only.split(",")] if args.only else None,
-        models=args.model, repeats=args.repeats or 1,
+        models=args.model,
+        hints=[x.strip() for x in args.hint.split(",") if x.strip()] if args.hint else None,
+        repeats=args.repeats or 1,
         quiet=args.quiet,
     )
     print()
@@ -294,7 +296,8 @@ def cmd_bench(args) -> int:
     print(bench_mod.summary_line(rows))
 
     if args.save:
-        p = bench_mod.save_baseline(bench_mod.collect_from_runs(), baseline_path)
+        p = bench_mod.save_baseline(
+            bench_mod.merge_rows_into_baseline(baseline, rows), baseline_path)
         print(f"基线已更新 {p}")
     return 1 if any(r.regressed for r in rows) else 0
 
@@ -392,6 +395,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--baseline", help="基线 JSON 路径（默认 ../tests/ctf/profile/bench_baseline.json）")
     p.add_argument("--only", help="只跑这些题（逗号分隔）")
     p.add_argument("--model", action="append", help="只跑这些模型")
+    p.add_argument("--hint", help="只跑这些档（逗号分隔；默认基线里有的档）")
     p.add_argument("--repeats", type=int, default=None)
     p.add_argument("--save", action="store_true", help="跑完更新基线")
     p.add_argument("--save-only", action="store_true", help="只从 runs/ 重新生成基线，不跑")

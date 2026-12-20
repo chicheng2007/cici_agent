@@ -117,6 +117,33 @@ class TestBenchWiring(unittest.TestCase):
         self.assertEqual(rows[0].now_ok, 1.0)
         self.assertFalse(rows[0].regressed)
 
+    def test_hint_filter_and_fallback(self):
+        """bench(hints=["A"]) 只跑 A；不存在的档回退默认提示档。"""
+        from cici.cli import runner
+        with tempfile.TemporaryDirectory() as d:
+            ch_dir = Path(d) / "t1"
+            ch_dir.mkdir()
+            (ch_dir / "challenge.yaml").write_text(
+                "name: t1\nexpect: flag{x}\nhints:\n  A: null\n  B: \"b\"\n",
+                encoding="utf-8")
+            baseline = {"t1": {"m": {"A": {"steps": 1, "cost": 0.01, "ok_rate": 1.0},
+                                     "B": {"steps": 1, "cost": 0.01, "ok_rate": 1.0}}}}
+            seen = []
+            orig = runner.run_once
+
+            def fake(spec, on_event=None):
+                seen.append(spec.hint_name)
+                return {"flag": "flag{x}", "reason": "success", "steps": 1, "cost": 0.01}
+
+            runner.run_once = fake
+            try:
+                rows = bench.bench(Path(d), baseline, models=["m"], hints=["A"], repeats=1)
+                rows_z = bench.bench(Path(d), baseline, models=["m"], hints=["Z"], repeats=1)
+            finally:
+                runner.run_once = orig
+        self.assertEqual([r.hint for r in rows], ["A"])
+        self.assertEqual([r.hint for r in rows_z], ["A", "B"])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -1,6 +1,6 @@
 # CTF agent 缺口清单
 
-> 记录：2026-12-20 · 对照 `ctf/`（v0.33.1）现状盘点；测试 444 unittest + 373 pytest
+> 记录：2026-12-20 · 对照 `ctf/`（v0.34.0）现状盘点；测试 445 unittest + 373 pytest
 > 现有：多步循环（预算 / 停滞 / 脱困 / 压缩 / 交互）+ 工具（`exec`、`read_file`、`write_file`、`list_dir`、`session` PTY 会话工具、`py` 常驻解释器、`elf_evidence` ELF 静态证据采集、`disasm` 反汇编、`http` HTTP 工具、MCP 工具、`get_hint`、`skill`）+ 14 道题（11 misc + web1 + 2 crypto，flag 判据自动判）+ writeup / compare / bench / resume / probe。
 
 ## 缺口（按重要度）
@@ -11,11 +11,12 @@
 | 4 | **没有多 agent** | 单线一个循环；PLAN 的 v2 `spawn_subagent` 未做 |
 | 5 | ~~没有 `--mode`~~（**已弃**） | PLAN 里的 `--mode web\|pwn\|rev\|crypto\|misc\|auto` 不做了——已被 `challenge.yaml` 的 `tools:` 取代 |
 | 6 | **没有 `flag` 提交工具** | 判停靠 `challenge.yaml` 的 `expect` 自动比对，模型自己不用提交；对付真比赛（表单 / 在线提交）没有出口 |
-| 7 | **数据 / 评测少** | 只有自造 14 题，无真实赛事真题；bench 基线只覆盖部分组，misc9 的 A/B 档是已知失败（30 步耗尽，只有 C 档过） |
+| 7 | **数据 / 评测少** | 只有自造 14 题，无真实赛事真题；bench 基线 v3（v0.34.0，36 组）已覆盖 14 题 deepseek-flash A 档，qwen4-max 仅 4 题、旧 B/C 组保留；misc9 B 档是已知失败（30 步耗尽，只有 A/C 档过），misc11 A 因越界判 0（B 0.5） |
 | 8 | **档位 D 多 solver 并行未做（P2）** | `delegate_solvers` / `wait_solvers` + 共享预算 + 先出 flag 即停其他 + 每 solver 一个 tag——架构级，等 A/B/C 有效果再上 |
 
 ## 已补（近期落地，均有 commit / CHANGELOG 佐证）
 
+- **回归 + bench 基线 v3** → v0.34.0（`bench --hint` 档位过滤 + 不存在档回退；`--save` 只合并本次组合、保留未跑组；v0.30–v0.33 改动后 14 题 deepseek-flash A 档回归：旧 A 组 `ok_rate` 全 1.0，misc2 加 `files`，misc8 试 `files` 更差已回退，misc11 A 越界判 0；基线 33→36 组）
 - **移除实验版副本** → v0.33.1（实验版副本已全部回迁主版 `ctf/`，删除重复目录，无行为变化）
 - **对齐 Pi 交付包** → v0.33.0（输出上限 50KB/10KB + grep 提示；`<model>` 去 provider；默认开 thinking 回传 + `CICI_REPLAY_REASONING=0` 可关；同时收入 `core/Cici-core-pi` v2.0.0）
 - **prtseek 对照（L1/L2/L3 + C）** → v0.32.0（相同工具参数连续失败硬拦截 + `tool_blocked`；每 8 次工具结果阶段复核；非交互 3 次无证据答完 → `stalled`；压缩后注入宿主状态与失败路线；`repeat_block_after` 配置透传；档位 D 多 solver 并行仍不做）
@@ -42,7 +43,7 @@
 ## 最划算的补法
 
 1. 拿真题当评测集（缺口 #7）
-2. ~~验证 v0.13–0.17 的工具裁剪 / http 有没有引入退化~~（已做：v0.15.1 回归验证无退化；bench 基线 v2 已随 v0.17.2 更新）
+2. ~~验证 v0.13–0.17 的工具裁剪 / http 有没有引入退化~~（已做：v0.15.1 回归验证无退化；bench 基线 v2 已随 v0.17.2 更新；v0.34.0 回归后基线升级 v3：14 题 deepseek-flash A 档，旧 A 组 ok_rate 全 1.0）
 
 ## 对齐 Pi —— 明确不做
 

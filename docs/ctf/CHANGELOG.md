@@ -2,6 +2,34 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本约定见 `VERSIONING.md`。
 
+## [0.34.0] - 2026-12-20
+
+**回归 + bench 基线 v3：`cici bench --hint` 档位过滤；v0.30–v0.33 改动后 14 题 deepseek-flash A 档回归，旧 A 组 `ok_rate` 全保持 1.0。**
+unittest 444 → 445（+1），pytest 373 不变，cici_agentui 55 不变，core-pi 277 不变。
+
+### 新增 / 变更
+
+- **`bench(...)` 新增 `hints: list[str] | None`**：只跑指定档位；`cici bench` 新增
+  `--hint A`（逗号分隔可多选），不存在的档名自动回退默认（基线里有的档）
+- **`--save` 只合并本次组合**：新增 `merge_rows_into_baseline(baseline, rows)`，只覆盖本次
+  实际跑出的 `(challenge, model, hint)`，未跑的旧组（qwen4-max 8 组、旧 B/C 组）原样保留
+  （原来调用 `collect_from_runs()` 会丢掉 runs/ 里不存在的组）
+- **bench 基线 v3**（`tests/ctf/profile/bench_baseline.json`，33 → 36 组；新增 deepseek-flash
+  A 档 misc4 / misc11 / web1）：
+  - **改善 3**：misc4（新组，22 步 / 0.3479 / 1.0）、misc5（8.67→6 步 / 0.0510→0.0443）、
+    web1（新组，6 步 / 0.0145 / 1.0）
+  - **退化 2（仅步数/成本，`ok_rate` 仍 1.0）**：
+    - misc2：4→9 步、0.0093→0.0556；`challenge.yaml` 加 `files`（`[skills, files]`）——
+      只挂 exec 会翻隐藏目录/越界并触发 suspicious，加 `read_file` 后可正常读二进制
+    - misc8：11→26 步、0.0657→0.2727；试验加 `files` 反而 29 步 / 0.323，已回退
+      （保持 `[skills]`）；两题变慢均为 v0.27 零策略 prompt + README 四段化去掉直接线索所致，
+      不恢复旧线索，基线如实记录
+  - **misc11 A（新组）**：15 步 / 0.1035 拿到 flag，但触发越界命令（`/proc`、搜 `runs/`），
+    按 suspicious 口径 `ok_rate=0.0`；旧 B 档 0.5 保留
+  - 其余旧 A 组全部 `ok_rate=1.0`（crypto1/crypto2/misc1/misc10/misc3/misc6/misc7/misc9）
+- 测试 +1：`test_hint_filter_and_fallback`（`--hint` 过滤 + 不存在档回退）
+- 实跑细节见 `docs/ctf/observations/16-bench-v3-v0.34.0.md`（含 ignored 题目数据生成说明）
+
 ## [0.33.1] - 2026-12-20
 
 **移除实验版 ctf_lite（已全部回迁主版 ctf，重复副本只增维护成本）。**

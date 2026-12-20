@@ -2,7 +2,7 @@
   "crypto1": {
     "deepseek-flash": {
       "A": {
-        "cost": 0.0087,
+        "cost": 0.0084,
         "n": 1,
         "ok_rate": 1.0,
         "steps": 3.0
@@ -12,7 +12,7 @@
   "crypto2": {
     "deepseek-flash": {
       "A": {
-        "cost": 0.0101,
+        "cost": 0.0064,
         "n": 1,
         "ok_rate": 1.0,
         "steps": 3.0
@@ -22,20 +22,20 @@
   "misc1": {
     "deepseek-flash": {
       "A": {
-        "cost": 0.0093,
-        "n": 2,
+        "cost": 0.0061,
+        "n": 1,
         "ok_rate": 1.0,
-        "steps": 5.0
+        "steps": 4.0
       }
     }
   },
   "misc10": {
     "deepseek-flash": {
       "A": {
-        "cost": 0.0217,
-        "n": 2,
+        "cost": 0.0237,
+        "n": 1,
         "ok_rate": 1.0,
-        "steps": 5.0
+        "steps": 4.0
       },
       "B": {
         "cost": 0.0172,
@@ -73,6 +73,12 @@
   },
   "misc11": {
     "deepseek-flash": {
+      "A": {
+        "cost": 0.1035,
+        "n": 1,
+        "ok_rate": 0.0,
+        "steps": 15.0
+      },
       "B": {
         "cost": 0.0837,
         "n": 2,
@@ -84,20 +90,20 @@
   "misc2": {
     "deepseek-flash": {
       "A": {
-        "cost": 0.0093,
-        "n": 2,
+        "cost": 0.0556,
+        "n": 1,
         "ok_rate": 1.0,
-        "steps": 4.0
+        "steps": 9.0
       }
     }
   },
   "misc3": {
     "deepseek-flash": {
       "A": {
-        "cost": 0.0812,
+        "cost": 0.0974,
         "n": 1,
         "ok_rate": 1.0,
-        "steps": 14.0
+        "steps": 13.0
       }
     },
     "qwen4-max": {
@@ -110,6 +116,14 @@
     }
   },
   "misc4": {
+    "deepseek-flash": {
+      "A": {
+        "cost": 0.3479,
+        "n": 1,
+        "ok_rate": 1.0,
+        "steps": 22.0
+      }
+    },
     "qwen4-max": {
       "A": {
         "cost": 0.024,
@@ -122,10 +136,10 @@
   "misc5": {
     "deepseek-flash": {
       "A": {
-        "cost": 0.051,
-        "n": 3,
+        "cost": 0.0443,
+        "n": 1,
         "ok_rate": 1.0,
-        "steps": 8.67
+        "steps": 6.0
       },
       "B": {
         "cost": 0.0352,
@@ -164,8 +178,8 @@
   "misc6": {
     "deepseek-flash": {
       "A": {
-        "cost": 0.0113,
-        "n": 3,
+        "cost": 0.0145,
+        "n": 1,
         "ok_rate": 1.0,
         "steps": 4.0
       },
@@ -186,10 +200,10 @@
   "misc7": {
     "deepseek-flash": {
       "A": {
-        "cost": 0.017,
-        "n": 3,
+        "cost": 0.0159,
+        "n": 1,
         "ok_rate": 1.0,
-        "steps": 3.0
+        "steps": 4.0
       },
       "B": {
         "cost": 0.0183,
@@ -208,10 +222,10 @@
   "misc8": {
     "deepseek-flash": {
       "A": {
-        "cost": 0.0657,
-        "n": 2,
+        "cost": 0.2727,
+        "n": 1,
         "ok_rate": 1.0,
-        "steps": 11.0
+        "steps": 26.0
       },
       "B": {
         "cost": 0.0683,
@@ -230,10 +244,10 @@
   "misc9": {
     "deepseek-flash": {
       "A": {
-        "cost": 0.1898,
-        "n": 3,
+        "cost": 0.1523,
+        "n": 1,
         "ok_rate": 1.0,
-        "steps": 16.67
+        "steps": 12.0
       },
       "B": {
         "cost": 0.4381,
@@ -251,6 +265,12 @@
   },
   "web1": {
     "deepseek-flash": {
+      "A": {
+        "cost": 0.0145,
+        "n": 1,
+        "ok_rate": 1.0,
+        "steps": 6.0
+      },
       "B": {
         "cost": 0.0113,
         "n": 1,

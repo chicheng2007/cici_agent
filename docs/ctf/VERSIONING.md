@@ -123,6 +123,7 @@
 | `0.32.0` | prtseek 对照：L1 重复失败硬拦截（`repeat_block_after=3`、`tool_blocked`）；L2 每 8 次工具结果阶段复核；L3 非交互连续 3 次无证据答完 → `stalled`；C 压缩成功后注入宿主状态（`state_facts` / `## 已失败路线`） |
 | `0.33.0` | 对齐 Pi 交付包：工具输出 50KB/10KB + grep 提示；`<model>` 去 provider 稳前缀；默认开 thinking 回传（`CICI_REPLAY_REASONING=0` 可关）；同时收入 `core/Cici-core-pi` v2.0.0 |
 | `0.33.1` | 移除实验版 ctf_lite / scripts_lite / tests/ctf_lite（已全部回迁 ctf；无行为变化） |
+| `0.34.0` | `cici bench --hint` 档位过滤 + `--save` 只合并本次组合（保留未跑组）+ bench 基线 v3（v0.30–v0.33 改动后 14 题 deepseek-flash A 档回归，misc2 加 `files`） |
 
 **未来工作不预分配版本号。** 下一版叫什么、是 MINOR 还是 PATCH，等做完、看它到底动了什么再定。
 预先写 `0.x.0` 会让文档出现一堆实际不存在的版本，对着它核对只会误导。

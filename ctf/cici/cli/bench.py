@@ -135,6 +135,21 @@ def save_baseline(data: dict, path: Path | str = BASELINE_DEFAULT) -> Path:
     return p
 
 
+def merge_rows_into_baseline(baseline: dict, rows: list[BenchRow]) -> dict:
+    """把本次跑出的组合并进基线，其余组（如未跑的模型/档）原样保留。"""
+    data = json.loads(json.dumps(baseline or {}))
+    for r in rows:
+        if r.error or not r.n:
+            continue
+        data.setdefault(r.challenge, {}).setdefault(r.model, {})[r.hint] = {
+            "steps": r.now_steps,
+            "cost": r.now_cost,
+            "ok_rate": r.now_ok,
+            "n": r.n,
+        }
+    return data
+
+
 # ---------------------------------------------------------------- 跑 + 比
 def bench(
     challenges_root: Path | str,
@@ -142,6 +157,7 @@ def bench(
     *,
     only: list[str] | None = None,
     models: list[str] | None = None,
+    hints: list[str] | None = None,
     repeats: int = 1,
     tag_prefix: str = "bench",
     quiet: bool = True,
@@ -158,8 +174,12 @@ def bench(
         base_for_ch = baseline.get(ch.name, {})
         use_models = models or list(base_for_ch) or ch.models
         for model in use_models:
-            hints = base_for_ch.get(model) or {k: None for k in ch.hints}
-            for hint_name in hints:
+            hints_src = base_for_ch.get(model) or {k: None for k in ch.hints}
+            hint_names = list(hints) if hints else list(hints_src)
+            hint_names = [h for h in hint_names if h in ch.hints]
+            if not hint_names:
+                hint_names = list(hints_src)
+            for hint_name in hint_names:
                 hint_text = ch.hints.get(hint_name)
                 steps: list[int] = []
                 costs: list[float] = []
