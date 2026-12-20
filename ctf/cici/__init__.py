@@ -42,4 +42,4 @@ __all__ = [
     "tool_calls_of", "extract_usage", "USAGE_FIELD_HINTS",
     "heal_orphan_tool_calls", "verify_pairing", "units_of", "check_rewrite",
 ]
-__version__ = "0.32.0"
+__version__ = "0.33.0"

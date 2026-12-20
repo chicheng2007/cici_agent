@@ -147,7 +147,7 @@ def system_prompt(workspace: Path, hint: str | None = None,
     if rules:
         sections.append("<rules>\n" + "\n".join(f"- {r}" for r in rules) + "\n</rules>")
     sections += [
-        f"<model>\nYou are powered by the model {model_name} (provider: {provider_name}).\n</model>",
+        f"<model>\nYou are powered by the model {model_name}.\n</model>",
         f"<cwd>\n{cwd_shown}\n</cwd>",
     ]
     if hint:

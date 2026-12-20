@@ -5,15 +5,17 @@
 
 - core：[`core/Cici-core-v1.7.1/CHANGELOG.md`](core/Cici-core-v1.7.1/CHANGELOG.md)（收录 0.1.0 → 1.7.1 全部条目）
   各历史版本目录下也有独立 CHANGELOG（`core/history/Cici-core-vX.Y.Z/`）
+  Pi 全量版：[`core/Cici-core-pi/CHANGELOG.md`](core/Cici-core-pi/CHANGELOG.md)（2.0.0）
 - ctf：[`docs/ctf/CHANGELOG.md`](docs/ctf/CHANGELOG.md)；版本约定见 [`docs/ctf/VERSIONING.md`](docs/ctf/VERSIONING.md)
 - agentui：[`cici_agentui/README.md`](cici_agentui/README.md)；版本号在 `cici_agentui/pyproject.toml` 与 `agentui/__init__.py`
 
 本文件只列每个版本的一句话摘要，细节以变更日志为准。
 
-## Cici-core（内核线，当前 v1.7.1）
+## Cici-core（内核线，原版 v1.7.1 / Pi 全量版 v2.0.0）
 
 | 版本 | 日期 | 更新说明 |
 |---|---|---|
+| `2.0.0` | 2026-12-20 | `core/Cici-core-pi/` Pi 全量版内核（MAJOR）：thinking 回传 / 工具集 `bash`·`read`·`write`·`edit` / 输出 50KB·2000 行 / Pi 分段 prompt / 审批 `exec`→`bash`。277 用例全绿。 |
 | `1.7.1` | 2026-12-10 | 代码审查（Cici-core-v1.7.0-代码审查报告.md）的问题逐条处理。277 用例全绿（命令与产物一致）。 |
 | `1.7.0` | 2026-12-09 | 审批策略（Cici内核v1.7.0审核.md）：哪些工具要问、批准后记不记、会话之间是否串。 |
 | `1.6.0` | 2026-12-09 | 流式输出 + 模型注册表（Cici内核v1.6.0审核.md）。269 用例全绿。 |
@@ -50,10 +52,11 @@
 | `0.2.0` | 2026-12-08 | 内核评审（Cici内核评审意见与可行方案.md）落地。骨架未动，只修正确性、返回顺序、 |
 | `0.1.0` | 2026-12-08 | - 内核 cici/core/kernel.py：单线程多轮循环，run(Task) / resume(path) / request_stop() 三个入口。 |
 
-## CTF 版 Cici（agent 线，当前 v0.32.0）
+## CTF 版 Cici（agent 线，当前 v0.33.0）
 
 | 版本 | 日期 | 更新说明 |
 |---|---|---|
+| `0.33.0` | 2026-12-20 | 对齐 Pi 交付包：工具输出 50KB/10KB + grep 提示；`<model>` 去 provider 稳前缀；默认开 thinking 回传（`CICI_REPLAY_REASONING=0` 可关）；同时收入 `core/Cici-core-pi` v2.0.0。 |
 | `0.32.0` | 2026-12-19 | prtseek 对照：L1 相同工具参数连续失败硬拦截（`repeat_block_after=3`，`tool_blocked`）；L2 每 8 次工具结果阶段复核；L3 非交互连续 3 次无证据答完 → `stalled`；C 压缩后注入宿主状态（`state_facts` + `## 已失败路线`）。 |
 | `0.31.0` | 2026-12-19 | 确定性：固定别名 cwd（`<cwd>` 显示 `.cici-work`，symlink/Windows mklink /J 失败退回真实路径，`CICI_CWD_ALIAS=0` 可关）+ 可选 `--temperature`（run/batch，None 不发送，summary 记录）。 |
 | `0.30.1` | 2026-12-19 | 修同 run 路径误报：`sensitive_hits` 增加 `own_root`，先抹掉本次 `runs/<tag>` 再抹 workspace；读自己的 artifacts 不算越界，别的 run 仍命中。 |
@@ -161,7 +164,8 @@
 | 目录 | 内容 |
 |---|---|
 | `core/` | 内核源码 + 20 个历史版本 + 补丁 + 审核文档 |
-| `ctf/` | CTF 版 Cici（当前 v0.32.0） |
+| `core/Cici-core-pi/` | Pi 全量版内核（v2.0.0；原版 v1.7.1 不动） |
+| `ctf/` | CTF 版 Cici（当前 v0.33.0） |
 | `forensics-kit/` | 取证版工程包（MCP 工具层 + 提示词 + 校验器） |
 | `cici_agentui/` | 通用终端聊天前端（Textual，当前 v0.8.2） |
 | `scripts/` | 一键准备 / 启动 TUI（`setup.ps1` / `start-tui.ps1` / `setup.sh`） |

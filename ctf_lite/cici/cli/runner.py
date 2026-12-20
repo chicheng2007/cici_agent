@@ -31,6 +31,21 @@ ROOT = Path(os.environ.get("CICI_ROOT") or Path(__file__).resolve().parent.paren
 WORKSPACE_ALIAS = ROOT / ".cici-work"
 
 
+def _env_bool(name: str, default: bool) -> bool:
+    """环境变量优先解析 bool；没设 / 非法就用 default。
+
+    这样把 replay_reasoning 默认改成 True 后，仍可用 CICI_REPLAY_REASONING=0 关掉。
+    """
+    raw = str(os.environ.get(name) or "").strip().lower()
+    if not raw:
+        return default
+    if raw in ("0", "false", "no", "off"):
+        return False
+    if raw in ("1", "true", "yes", "on"):
+        return True
+    return default
+
+
 #: 元 / 百万 token。官方价目（2026-12-08 查）。隐式缓存命中按输入单价 20% 计。
 MODEL_PRICES = {
     "deepseek-flash": dict(price_in=2.0, price_in_cached=0.04, price_out=8.0),
@@ -216,9 +231,10 @@ class RunSpec:
     #: MCP server 配置列表（为空则不接 MCP）
     mcp_servers: list[McpServerConfig] | None = None
     #: 推理回放（assistant.reasoning_content 进下一轮）与显式 thinking 开关
-    #: 推理回放：v0.27 实测（rev_vvvmmm）回放后 reasoning 37.9k→95.3k、步数 38→140 → 默认关。
-    #: 想重开：RunSpec(replay_reasoning=True) 或环境变量 CICI_REPLAY_REASONING=1。
-    replay_reasoning: bool = False
+    #: 默认开启 thinking 回传（对齐 Pi，让模型"接着想"、少生成推理 token）。
+    #: v0.27 单开回放曾暴涨（37.9k→95.3k），本次已配套放大输出上限 + 稳前缀。
+    #: 想关掉：RunSpec(replay_reasoning=False) 或环境变量 CICI_REPLAY_REASONING=0。
+    replay_reasoning: bool = True
     thinking: bool = True
     #: 推理强度（low/high/max）；None = 读 CICI_REASONING_EFFORT，再退回 high
     reasoning_effort: str | None = None
@@ -407,9 +423,7 @@ def run_once(spec: RunSpec, on_event=None) -> dict:
                              cwd_alias=cwd_alias),
         before_call=compactor,
         after_dispatch=annotate_tool_result,
-        replay_reasoning=(spec.replay_reasoning
-                          or str(os.environ.get("CICI_REPLAY_REASONING") or "")
-                          .strip().lower() in ("1", "true", "yes", "on")),
+        replay_reasoning=_env_bool("CICI_REPLAY_REASONING", spec.replay_reasoning),
         stagnation_threshold=spec.stagnation_threshold,
         stagnation_window=spec.stagnation_window,
         recorder=rec, on_event=emit,   # 永远挂：emit 内部再决定要不要转发给调用方

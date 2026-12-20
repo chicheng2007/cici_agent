@@ -96,10 +96,10 @@ class TestExec(ToolCase):
         self.assertIn("0001-exec.txt", out)
         self.assertNotIn(str(self.root), out)
 
-    def test_hard_cap_2000_chars(self):
-        """改法 3：进历史的输出硬上限约 2000 字符，全量落 artifact。"""
-        out = self.ex("seq 1 5000")
-        self.assertLess(len(out), 2500)
+    def test_hard_cap_50kb_chars(self):
+        """[PI-ALIGN] 进历史的输出硬上限 50KB，全量落 artifact。"""
+        out = self.ex("seq 1 20000")
+        self.assertLess(len(out), 70 * 1024)
         self.assertIn("已截断", out)
         arts = list(self.art.glob("*-exec.txt"))
         self.assertEqual(len(arts), 1)
@@ -127,9 +127,9 @@ class TestExec(ToolCase):
             "CICI_TOOL_HEAD_CHARS": "abc",
             "CICI_TOOL_TAIL_CHARS": "-5",
         }):
-            out = self.ex("seq 1 5000")
-        self.assertIn("已截断", out)
-        self.assertLess(len(out), 2500)
+            out = self.ex("seq 1 20000")
+        self.assertIn("已截断", out)  # 回退到默认 50KB 上限
+        self.assertLess(len(out), 70 * 1024)
 
     def test_binary_output_hexdumped(self):
         # 用当前解释器，不假设 PATH 里有 python3（Windows 上那是 Store 存根）
@@ -280,7 +280,7 @@ class TestFiles(ToolCase):
         """T5：大目录被截断时必须给回溯路径。"""
         d = self.work / "many"
         d.mkdir()
-        for i in range(400):
+        for i in range(6000):
             (d / f"f{i:04d}.txt").write_text("", encoding="utf-8")
         out = self.dispatch("list_dir", {"path": "many"})
         self.assertIn("已截断", out)
@@ -379,8 +379,8 @@ class TestOutputHelpers(unittest.TestCase):
             calls.append((label, len(body)))
             return f"artifacts/x-{label}.txt"
 
-        out = render(tool="list_dir", call=".", data=b"a" * 20000, art_sink=sink)
-        self.assertEqual(calls, [("list_dir", 20000)])
+        out = render(tool="list_dir", call=".", data=b"a" * (70 * 1024), art_sink=sink)
+        self.assertEqual(calls, [("list_dir", 70 * 1024)])
         self.assertIn("artifacts/x-list_dir.txt", out)
 
 

@@ -36,9 +36,9 @@ class TestSensitiveHits(unittest.TestCase):
         self.assertEqual(sensitive_hits(cmd, ws, run_dir), ["/runs/"])
         self.assertEqual(sensitive_hits(cmd, ws), ["/runs/"])   # 不传 own_root 旧行为不变
 
-    def test_replay_reasoning_default_off(self):
+    def test_replay_reasoning_default_on(self):
         spec = RunSpec(challenge_dir=Path("."), expect="flag{x}")
-        self.assertFalse(spec.replay_reasoning)
+        self.assertTrue(spec.replay_reasoning)  # [PI-ALIGN] 默认开 thinking 回传
         self.assertTrue(spec.thinking)
 
 

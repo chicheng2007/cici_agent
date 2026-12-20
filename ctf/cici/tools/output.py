@@ -12,9 +12,10 @@ from typing import Callable
 #: 单次命令留在内存里的上限，超过就 kill（防 yes / cat /dev/urandom 打爆内存）
 MAX_MEM_BYTES = 2 * 1024 * 1024
 #: 返回给模型的头 / 尾**字符数**。尾很重要：traceback、编译错误、最终结果都在尾部
-#: 硬上限约 2000 字符；环境变量 CICI_TOOL_HEAD_CHARS / CICI_TOOL_TAIL_CHARS 可覆盖
-HEAD_CHARS = 1500
-TAIL_CHARS = 500
+#: 对齐 Pi：头 50KB（一次读入大段反汇编，免 sed 分页），尾 10KB。
+#: 环境变量 CICI_TOOL_HEAD_CHARS / CICI_TOOL_TAIL_CHARS 可覆盖。
+HEAD_CHARS = 50 * 1024
+TAIL_CHARS = 10 * 1024
 #: 二进制输出转 hexdump 的长度
 HEXDUMP_BYTES = 2048
 
@@ -175,6 +176,8 @@ def render(
         if artifact:
             tip += f"，全量见 {artifact}"
         tip += "]..."
+        if artifact:
+            tip += " 读该文件时用 grep -n 关键词 精准取行，别 sed 分页通读。"
         parts.append(head)
         parts.append(tip)
         parts.append(tail)

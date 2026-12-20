@@ -51,7 +51,7 @@ class TestSystemPrompt(unittest.TestCase):
         for tag in ("<tools>", "</tools>", "<rules>", "</rules>",
                     "<model>", "</model>", "<cwd>", "</cwd>"):
             self.assertIn(tag, text)
-        self.assertIn("You are powered by the model deepseek-flash (provider: deepseek).", text)
+        self.assertIn("You are powered by the model deepseek-flash.", text)  # [PI-ALIGN] 稳前缀去 provider 名
         self.assertIn("/tmp/ws", text)
         self.assertIn("- exec:", text)
         for banned in ("skills", "hint", "记账"):

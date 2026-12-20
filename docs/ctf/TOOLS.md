@@ -173,15 +173,15 @@ exit=0 | 12 ms | 共 1,842 字节
 $ exec: binwalk firmware.bin
 exit=0 | 1.2 s | 共 4,203,881 字节
 ----------------
-[前 1500 字符]
+[前 50KB / 2000 行]
 
-...[已截断 4,193,881 字节，全量见 artifacts/0007-exec.txt]...
+...[已截断 4,193,881 字节，全量见 artifacts/0007-exec.txt]... 读该文件时用 grep -n 关键词 精准取行，别 sed 分页通读。
 
-[后 500 字符]
+[后 10KB]
 ----------------
 ```
 
-- **头 1500 + 尾 500 字符**（v0.30.0，硬上限约 2000 字符；可用 `CICI_TOOL_HEAD_CHARS` / `CICI_TOOL_TAIL_CHARS` 覆盖）：错误与结论通常在尾部（traceback、编译报错、最终结果），只留头会丢关键信息
+- **头 50KB / 尾 10KB**（v0.33.0 对齐 Pi；上限 50KB·2000 行；可用 `CICI_TOOL_HEAD_CHARS` / `CICI_TOOL_TAIL_CHARS` 覆盖）：错误与结论通常在尾部（traceback、编译报错、最终结果），只留头会丢关键信息
 - 全量落 `runs/<run_id>/artifacts/<seq>-<tool>.txt`
 - 截断提示里给相对路径，模型可以用 `read_file` 或 `exec tail` 再取
 
@@ -215,7 +215,7 @@ NameError: name 'p64' is not defined
 | 项 | 值 | 说明 |
 |---|---|---|
 | 内存内读取上限 | 2 MB | 超过即 kill 进程并标记截断 |
-| 返回给模型的 | 头 1500 + 尾 500 字符 | 中间用截断提示替代；env `CICI_TOOL_HEAD_CHARS/TAIL_CHARS` 可覆盖 |
+| 返回给模型的 | 头 50KB + 尾 10KB（2000 行上限） | 中间用截断提示替代；env `CICI_TOOL_HEAD_CHARS/TAIL_CHARS` 可覆盖 |
 | 全量落盘 | 无上限 | 直接写文件，不经内存 |
 
 实现要点：用 `Popen` **逐块读**，累计超过 2MB 立即 `kill()` 并停止读取 —— 不能先 `communicate()` 再切，否则 `yes` / `cat /dev/urandom` 能把进程打爆。
@@ -363,7 +363,7 @@ kernel = Kernel(llm=llm, dispatch=dispatch, tools=specs, ...)
 
 | # | 项 | 建议默认 | 备选 |
 |---|---|---|---|
-| 1 | 单次输出上限 | 2 MB 内存 / 头 1500 + 尾 500 字符（v0.30.0，env 可调） | 5 MB；或只保头 |
+| 1 | 单次输出上限 | 2 MB 内存 / 头 50KB + 尾 10KB（v0.33.0 对齐 Pi，env 可调） | 5 MB；或只保头 |
 | 2 | 环境变量清理范围 | `CICI_*` + `*_API_KEY` + `*_TOKEN` + `*_SECRET` | 全清只留 PATH |
 | 3 | 工具描述语言 | 中文 | 英文 |
 | 4 | `write_file` 追加模式 | 支持 `mode=w\|a` | 只覆盖 |
@@ -376,7 +376,7 @@ kernel = Kernel(llm=llm, dispatch=dispatch, tools=specs, ...)
 | 文件 | 内容 |
 |---|---|
 | `cici/tools/__init__.py` | `build(workspace, artifacts_dir) -> (specs, dispatch)`，中文 schema |
-| `cici/tools/output.py` | 截断（头 1500 + 尾 500 字符，env `CICI_TOOL_HEAD_CHARS/TAIL_CHARS` 可调）、二进制 hexdump、环境脱敏、渲染格式 |
+| `cici/tools/output.py` | 截断（头 50KB + 尾 10KB，2000 行上限，env `CICI_TOOL_HEAD_CHARS/TAIL_CHARS` 可调）、二进制 hexdump、环境脱敏、渲染格式 |
 | `cici/tools/shell.py` | `exec`：逐块读、2MB 上限 kill、超时 kill、artifacts 落盘；`win_to_wsl` + Windows `wsl: true`（v0.22.0） |
 | `cici/tools/files.py` | `read_file` / `write_file` / `list_dir`，路径越界拒绝 |
 | `cici/tools/registry.py` | 注册表 + `BuildContext`（workspace/deny/dump），`exec` 在此注册 |

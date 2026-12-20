@@ -1,6 +1,6 @@
 # CTF agent 缺口清单
 
-> 记录：2026-12-19 · 对照 `ctf/`（v0.32.0）现状盘点；测试 444 unittest + 373 pytest
+> 记录：2026-12-20 · 对照 `ctf/`（v0.33.0）现状盘点；测试 444 unittest + 373 pytest
 > 现有：多步循环（预算 / 停滞 / 脱困 / 压缩 / 交互）+ 工具（`exec`、`read_file`、`write_file`、`list_dir`、`session` PTY 会话工具、`py` 常驻解释器、`elf_evidence` ELF 静态证据采集、`disasm` 反汇编、`http` HTTP 工具、MCP 工具、`get_hint`、`skill`）+ 14 道题（11 misc + web1 + 2 crypto，flag 判据自动判）+ writeup / compare / bench / resume / probe。
 
 ## 缺口（按重要度）
@@ -16,7 +16,8 @@
 
 ## 已补（近期落地，均有 commit / CHANGELOG 佐证）
 
-- **prtseek 对照（L1/L2/L3 + C）** → v0.32.0（相同工具参数连续失败硬拦截 + `tool_blocked`；每 8 次工具结果阶段复核；非交互 3 次无证据答完 → `stalled`；压缩后注入宿主状态与失败路线；`repeat_block_after` 配置透传）
+- **对齐 Pi 交付包** → v0.33.0（输出上限 50KB/10KB + grep 提示；`<model>` 去 provider；默认开 thinking 回传 + `CICI_REPLAY_REASONING=0` 可关；同时收入 `core/Cici-core-pi` v2.0.0）
+- **prtseek 对照（L1/L2/L3 + C）** → v0.32.0（相同工具参数连续失败硬拦截 + `tool_blocked`；每 8 次工具结果阶段复核；非交互 3 次无证据答完 → `stalled`；压缩后注入宿主状态与失败路线；`repeat_block_after` 配置透传；档位 D 多 solver 并行仍不做）
 - **确定性（固定别名 cwd + 可选 temperature）** → v0.31.0（`system_prompt(cwd_alias=...)`；runner `.cici-work` 链接别名 + 清理，`CICI_CWD_ALIAS=0` 可关；`--temperature` run/batch + summary）
 - **同 run 路径误报修复** → v0.30.1（`sensitive_hits` 增加 `own_root`，先抹掉本次 `runs/<tag>` 再抹 workspace；读自己的 artifacts 不再算越界，别的 run 仍命中）
 - **根因三改（对齐 Pi）** → v0.30.0（py 解释器与 exec 统一：`CICI_PY > which python3 > which python > sys.executable` 探活；默认工具只挂 `exec`、文件三件套并入可选 `files`；工具结果进历史硬上限 1500+500 字符，env `CICI_TOOL_HEAD_CHARS/TAIL_CHARS` 可调，evidence 截断自动落 artifact；补 chat/bridge/resume `--steps<=0` = 不限）

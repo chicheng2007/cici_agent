@@ -2,6 +2,31 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本约定见 `VERSIONING.md`。
 
+## [0.33.0] - 2026-12-20
+
+**应用《Cici 对齐 Pi 交付包》：ctf/ctf_lite 对齐 Pi（输出 50KB/10KB + grep 提示、`<model>` 去 provider、默认开 thinking 回传 + `CICI_REPLAY_REASONING=0` 可关）。**
+unittest 444 不变（断言同步），pytest 373 不变，cici_agentui 55 不变；ctf_lite 36 不变；另收入 `core/Cici-core-pi/`（v2.0.0，277 用例）。
+
+### 变更（来源：`02_ctf与lite改动/ctf_lite_源码改动.patch`，语义四处）
+
+- **工具输出上限**：`HEAD_CHARS = 50 * 1024`、`TAIL_CHARS = 10 * 1024`（原 1500/500）；截断提示在给出
+  artifact 路径后追加「读该文件时用 grep -n 关键词 精准取行，别 sed 分页通读。」；env
+  `CICI_TOOL_HEAD_CHARS` / `CICI_TOOL_TAIL_CHARS` 仍可覆盖
+- **`<model>` 段稳前缀**：去掉 `(provider: …)`，只保留 `You are powered by the model <name>.`
+  （ctf + ctf_lite），system prompt 跨 provider 前缀更稳定
+- **默认开 thinking 回传**：`RunSpec.replay_reasoning` 默认 `False → True`；新增 `_env_bool`
+  使环境变量优先（`CICI_REPLAY_REASONING=0` 可关，不再出现默认 True 后关不掉）；ctf_lite 同步。
+  v0.28.2 的默认关是在输出太小 / 前缀不稳的前提下测的；本次交付包实测（rev_vvvmmm）reasoning
+  37.9k → 19.4k、缓存命中 96.4%
+- **测试断言同步**：replay 默认开、`<model>` 断言、输出上限 50KB/2000 行、evidence 小 JSON 内联
+
+### 说明
+
+- 交付包里的两个 `*_rev_vvvmmm_challenge.yaml` 未入库（仓库没有该题）；`00_结论报告/`、`03_实测数据/`
+  也未入库
+- `core/Cici-core-pi/`（v2.0.0）同版本收入：thinking 回传、工具集 `bash·read·write·edit`、
+  输出 50KB·2000 行、Pi 分段 prompt、审批 `exec→bash`；原版 `core/Cici-core-v1.7.1/` 不动
+
 ## [0.32.0] - 2026-12-19
 
 **prtseek 对照：L1 重复失败硬拦截 + L2 阶段复核 + L3 stalled + 压缩后注入宿主状态（ctf + ctf_lite 同步）。**

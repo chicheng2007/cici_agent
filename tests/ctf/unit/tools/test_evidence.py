@@ -56,8 +56,13 @@ class TestProbe(EvidenceCase):
         self.bin_path.write_bytes(_mini_elf64())
 
     def _artifact_json(self, out: str) -> dict:
-        # 硬上限约 2000 字符：JSON 截断时全量落 artifact，模型按提示路径回溯
-        self.assertIn("已截断", out)
+        # [PI-ALIGN] 输出上限 50KB：小 JSON 直接内联，超限才落 artifact
+        marker = "\u2550" * 3 + " end " + "\u2550" * 3
+        parts = out.split(marker)
+        if len(parts) >= 3:
+            candidate = parts[1].strip()
+            if candidate.startswith("{"):
+                return json.loads(candidate)
         arts = list(self.art.glob("*elf_evidence*"))
         self.assertEqual(len(arts), 1)
         self.assertIn(arts[0].name, out)
