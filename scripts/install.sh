@@ -33,7 +33,9 @@ else
     exit 1
   else
     mkdir -p "$(dirname "$DIR")"
-    git clone --depth 1 https://github.com/chicheng2007/cici_agent.git "$DIR"
+    git clone --depth 1 --filter=blob:none --sparse https://github.com/chicheng2007/cici_agent.git "$DIR" \
+      || git clone --depth 1 https://github.com/chicheng2007/cici_agent.git "$DIR"
+    git -C "$DIR" sparse-checkout set ctf cici_agentui scripts 2>/dev/null || true
   fi
 fi
 

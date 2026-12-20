@@ -35,8 +35,10 @@ if (Test-Path 'ctf\cici\__init__.py') {
     } else {
         $parent = Split-Path -Parent $Dir
         if ($parent -and -not (Test-Path $parent)) { New-Item -ItemType Directory -Force $parent | Out-Null }
-        & git clone --depth 1 https://github.com/chicheng2007/cici_agent.git $Dir
+        & git clone --depth 1 --filter=blob:none --sparse https://github.com/chicheng2007/cici_agent.git $Dir
+        if ($LASTEXITCODE -ne 0) { & git clone --depth 1 https://github.com/chicheng2007/cici_agent.git $Dir }
         if ($LASTEXITCODE -ne 0) { Write-Host '[x] git clone 失败（网络？）' -ForegroundColor Red; exit 1 }
+        & git -C $Dir sparse-checkout set ctf cici_agentui scripts
     }
 }
 

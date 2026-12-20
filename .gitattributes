@@ -14,3 +14,9 @@
 *.img binary
 *.exe binary
 *.zip binary
+
+# GitHub 的 Download ZIP / source tarball 按 export-ignore 剔除（git clone 不受影响）
+core export-ignore
+docs export-ignore
+tests export-ignore
+forensics-kit export-ignore

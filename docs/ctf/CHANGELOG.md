@@ -2,6 +2,20 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本约定见 `VERSIONING.md`。
 
+## [0.41.1] - 2026-12-20
+
+**安装瘦身：`install.sh` / `install.ps1` 改 sparse clone（只拉 `ctf` / `cici_agentui` / `scripts`，约 0.8MB vs 11.8MB；老 git 不认 `--filter` 自动回退全量 clone）；`.gitattributes` 加 `export-ignore` 让 GitHub Download ZIP / source tarball 也剔除 `core`/`docs`/`tests`/`forensics-kit`；`setup.sh --test` / `setup.ps1 -Test` 在 sparse 安装无 `tests/` 时打印提示跳过（退出码 0）。**
+测试数不变：unittest 475、pytest 373、cici_agentui 78、core-pi 277（+11 subtests）。
+
+### 变更
+
+- `scripts/install.sh`：clone 改 `git clone --depth 1 --filter=blob:none --sparse …`，失败回退 `--depth 1` 全量 clone；随后 `git sparse-checkout set ctf cici_agentui scripts`（失败忽略，兼容老 git）；已有仓库的 `git pull --ff-only` 路径不变
+- `scripts/install.ps1`：同款 sparse clone + 回退全量 + `sparse-checkout set`；已有仓库 pull 路径不变
+- `.gitattributes`：追加 `core` / `docs` / `tests` / `forensics-kit` 的 `export-ignore`（`git clone` 不受影响，`git archive` / ZIP / tarball 剔除）
+- `scripts/setup.sh`：`--test` 前判断 `tests/ctf/unit`，不存在则打印「没找到 tests/（安装默认不含测试）—— 要跑测试先：git sparse-checkout add tests」并正常退出 0；非 `--test` 路径不变
+- `scripts/setup.ps1`：`-Test` 同款判断与提示；非 `-Test` 路径不变
+- `README.md`：安装步骤默认 `setup.sh` / `setup.ps1`（不带测试），说明 sparse 安装范围（约 0.8MB）与 `git sparse-checkout add ...`；目录表标注 `core/` / `docs/` / `tests/` / `forensics-kit/` 安装默认不含
+
 ## [0.41.0] - 2026-12-20
 
 **agent 自加技能：用户技能目录 `~/.cici/skills/`（`CICI_USER_SKILLS` 可覆盖）+ 多目录加载（同名用户优先内置）+ `skill()` 调用前热载；`save_skill` 挂在 `self_tools` 且所选工具含 `skills` 时，agent 写技能立即生效并留给以后会话。**

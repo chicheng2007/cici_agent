@@ -132,6 +132,7 @@
 | `0.40.0` | TUI `/settings` + 工具集持久化：bridge `--tools` / `update_tools` 自改工具 / stdin `setting`·`tools` / `ready.settings`·`tools` / `tools` 事件；`~/.cici_tui_settings.json` 存设置（AgentUI v0.13.0） |
 | `0.40.1` | `start-tui.ps1` 自动进 Windows Terminal（wt 重开自己），失败/不存在/非 0 降级原地跑；`-NoWt` / `CICI_NO_WT=1` 可关（issue #3；lnk 不变） |
 | `0.41.0` | agent 自加技能：多目录加载（内置 `ctf/skills/` + 用户 `~/.cici/skills/`，同名用户优先；`CICI_USER_SKILLS` 可覆盖）+ `SkillBook.reload()` / `skill()` 热载 + `save_skill`（仅 `self_tools` 且工具含 `skills`；原子写用户目录，立即生效）；AgentUI v0.13.1 文案 |
+| `0.41.1` | 安装瘦身：`install.*` sparse clone 只拉 `ctf` / `cici_agentui` / `scripts`（老 git 回退全量）+ `.gitattributes` `export-ignore` 剔 `core`/`docs`/`tests`/`forensics-kit`；`setup --test/-Test` 无 `tests/` 时提示跳过（退出码 0） |
 
 **未来工作不预分配版本号。** 下一版叫什么、是 MINOR 还是 PATCH，等做完、看它到底动了什么再定。
 预先写 `0.x.0` 会让文档出现一堆实际不存在的版本，对着它核对只会误导。

@@ -34,11 +34,15 @@ if (-not (Test-Path "$Root\ctf\.env")) {
 
 # 5) -Test：三套测试（Windows 上 PTY 类会 skip，只用 exit code 判定，别写死条数）
 if ($Test) {
-    Push-Location "$Root\ctf";            & $run -m unittest discover -s ..\tests\ctf\unit; $a = $LASTEXITCODE; Pop-Location
-    Push-Location $Root;                  & $run -m pytest tests\ctf\legacy -q;             $b = $LASTEXITCODE; Pop-Location
-    Push-Location "$Root\cici_agentui";   & $run -m pytest tests -q;                        $c = $LASTEXITCODE; Pop-Location
-    if ($a -or $b -or $c) { Write-Host '[x] 有测试失败' -ForegroundColor Red; exit 1 }
-    Write-Host '[ok] 测试全过' -ForegroundColor Green
+    if (Test-Path "$Root\tests\ctf\unit") {
+        Push-Location "$Root\ctf";            & $run -m unittest discover -s ..\tests\ctf\unit; $a = $LASTEXITCODE; Pop-Location
+        Push-Location $Root;                  & $run -m pytest tests\ctf\legacy -q;             $b = $LASTEXITCODE; Pop-Location
+        Push-Location "$Root\cici_agentui";   & $run -m pytest tests -q;                        $c = $LASTEXITCODE; Pop-Location
+        if ($a -or $b -or $c) { Write-Host '[x] 有测试失败' -ForegroundColor Red; exit 1 }
+        Write-Host '[ok] 测试全过' -ForegroundColor Green
+    } else {
+        Write-Host '[*] 没找到 tests\（安装默认不含测试）—— 要跑测试先：git sparse-checkout add tests' -ForegroundColor DarkGray
+    }
 }
 # 6) 桌面快捷方式（带 cici 图标；-NoShortcut 跳过）
 if (-not $NoShortcut) {

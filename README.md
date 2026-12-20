@@ -10,14 +10,14 @@
 
 | 目录 | 是什么 | 版本 |
 |---|---|---|
-| **`core/`** | **Cici-core：Python 内核**（engine / providers / storage / tools / runtime，277 用例；`history/` 20 个历史版本、`patches/` 20 个补丁、`docs/` 设计说明与 19 份审核） | **v1.7.1** |
+| **`core/`** | **Cici-core：Python 内核**（engine / providers / storage / tools / runtime，277 用例；`history/` 20 个历史版本、`patches/` 20 个补丁、`docs/` 设计说明与 19 份审核）（安装默认不含） | **v1.7.1** |
 | `core/Cici-core-pi/` | **Pi 全量版内核**（v2.0.0；thinking 回传 / `bash`·`read`·`write`·`edit` / 输出 50KB·2000 行 / 分段 prompt；原版 v1.7.1 不动） | **v2.0.0** |
-| `ctf/` | **CTF 版 Cici**：完整解题 agent —— `cici/`（内核 + 工具 + 驱动 + CLI）+ 14 道题（11 misc + web1 + 2 crypto）+ 技能（内置 `ctf/skills/` + 用户/agent 自写 `~/.cici/skills/`，同名优先）+ MCP 接线；`--multi N` 多 solver 并行（默认关）、`update_tools` / `save_skill`（`/settings` 的 `self_tools` 打开后才挂） | **v0.41.0** |
-| `forensics-kit/` | **取证版 Cici 用的工程包**（美亚杯 / 数证杯电子取证赛道）：MCP 工具层（6 profile / 31 工具）+ 四角色提示词 + 答案格式校验器 | — |
+| `ctf/` | **CTF 版 Cici**：完整解题 agent —— `cici/`（内核 + 工具 + 驱动 + CLI）+ 14 道题（11 misc + web1 + 2 crypto）+ 技能（内置 `ctf/skills/` + 用户/agent 自写 `~/.cici/skills/`，同名优先）+ MCP 接线；`--multi N` 多 solver 并行（默认关）、`update_tools` / `save_skill`（`/settings` 的 `self_tools` 打开后才挂） | **v0.41.1** |
+| `forensics-kit/` | **取证版 Cici 用的工程包**（美亚杯 / 数证杯电子取证赛道）：MCP 工具层（6 profile / 31 工具）+ 四角色提示词 + 答案格式校验器（安装默认不含） | — |
 | `cici_agentui/` | **通用终端聊天前端**（Textual，淡蓝×淡紫）：协议 v1 / Backend 接口 / 适配器（demo、通用 JSONL、cici bridge）/ app / widgets；命令 `/settings` `/resume` `/multi` `/login` `/update`；设置存 `~/.cici_tui_settings.json`；图标在 `assets/` | v0.14.0 |
 | `scripts/` | **一键准备 / 启动 TUI / 单行安装器**：`setup.ps1` / `setup.sh` / `start-tui.ps1` / `install.ps1` / `install.sh`；桌面快捷方式 `Cici TUI.lnk` 带 cici 图标，`start-tui.ps1` 自动切进 Windows Terminal（失败降级，`-NoWt` 关） | — |
-| `tests/` | **ctf 的测试工具**：475 unittest + 373 pytest + fuzz + 出题/验收脚本 + bench 基线 | — |
-| `docs/` | **工程文档**：CTF 版 Cici 的 KERNEL / TOOLS / CLI / CHANGELOG / 观察 / 报告 / 审核 | — |
+| `tests/` | **ctf 的测试工具**：475 unittest + 373 pytest + fuzz + 出题/验收脚本 + bench 基线（安装默认不含） | — |
+| `docs/` | **工程文档**：CTF 版 Cici 的 KERNEL / TOOLS / CLI / CHANGELOG / 观察 / 报告 / 审核（安装默认不含） | — |
 
 ```
 .
@@ -36,15 +36,15 @@
 Windows（PowerShell）：
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File scripts\setup.ps1            # .venv + 依赖 + ctf\.env
-powershell -ExecutionPolicy Bypass -File scripts\setup.ps1 -Test      # 再跑全部测试
+powershell -ExecutionPolicy Bypass -File scripts\setup.ps1            # .venv + 依赖 + ctf\.env（默认不跑测试）
+powershell -ExecutionPolicy Bypass -File scripts\setup.ps1 -Test      # 有 tests/ 时再跑全部测试（sparse 安装会提示跳过）
 powershell -ExecutionPolicy Bypass -File scripts\start-tui.ps1        # 起 TUI（默认优先 WT 重开，失败降级；-NoWt 可关；工作区默认 %USERPROFILE%\cici-workspace）
 ```
 
 Linux / WSL：
 
 ```bash
-bash scripts/setup.sh --test
+bash scripts/setup.sh                 # 默认不跑测试；有 tests/ 时加 --test
 ```
 
 `setup.ps1` / `setup.sh` 不会帮你装 git —— 缺 git 时 TUI 的 `/update` 不可用，自动检查更新退化为远端版本号对比（`install.*` 脚本则会直接报「需要 git」）。
@@ -76,11 +76,13 @@ bash scripts/setup.sh --test
 - 有 git：`install.sh` / `install.ps1` 走 clone 安装 → TUI 启动自动检查新版本、`/update` 一键拉取更新（`git pull --ff-only`；更新后重启 TUI 生效）；
 - 没 git：能跑（手动下 zip 也行），但 `/update` 不可用；启动检查退回「对比远端版本号」提示（`⬆ 有新版本（远端 vX）`），更新只能重新下载；
 - 装 git：Windows <https://git-scm.com/downloads>；Ubuntu/Debian `sudo apt install git`；macOS `xcode-select --install`（或 `brew install git`）。
+- 安装范围：只拉 `ctf` / `cici_agentui` / `scripts`（约 0.8MB，原来 11.8MB）；其余 `core/` / `docs/` / `tests/` / `forensics-kit/` 在 GitHub 上看，或 `git sparse-checkout add core docs tests forensics-kit`。
 
-1. **跑准备脚本**（建 `.venv`、装依赖、生成 `ctf/.env`、跑全部测试）
-   - Linux / WSL：`bash scripts/setup.sh --test`
-   - Windows PowerShell：`powershell -ExecutionPolicy Bypass -File scripts\setup.ps1 -Test`
-   - 通过判据（退出码 0）：
+1. **跑准备脚本**（建 `.venv`、装依赖、生成 `ctf/.env`；默认不跑测试）
+   - Linux / WSL：`bash scripts/setup.sh`
+   - Windows PowerShell：`powershell -ExecutionPolicy Bypass -File scripts\setup.ps1`
+   - 要跑测试加 `--test` / `-Test`（sparse 安装默认不带 `tests/`，`--test` 会提示跳过；要跑先 `git sparse-checkout add tests`）
+   - 通过判据（退出码 0；sparse 安装跳过测试属正常）：
      - Linux / WSL：unittest `475 OK`、legacy `373 passed`、agentui `78 passed`
      - Windows：unittest 允许若干 skipped（PTY 类只在 POSIX 跑）、legacy `373 passed`、agentui `78 passed`
    - 之后一律用 `.venv` 里的 python：`.venv/bin/python`（WSL）/ `.venv\Scripts\python.exe`（Windows）
