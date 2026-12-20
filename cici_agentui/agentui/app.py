@@ -28,6 +28,24 @@ BLUE = "#7dd3fc"; PURPLE = "#c4b5fd"; DEEP = "#a78bfa"
 DIM = "#6b7290"; TEXT = "#d7e6f5"; ASST = "#ddd6fe"; ERR = "#e88a8a"
 SPINNER = ["✢", "✳", "✶", "✻", "✽"]
 
+# cici TUI logo（来自 assets/ 的 cici-tui-icon.txt，Rich markup）
+# 大号版：4 行 × 14 列，欢迎页 / 启动画面
+LOGO_BIG = "\n".join([
+    "[#7dd3fc]█[/][#7dd3fc]█[/][#7dd3fc]█[/][#7dd3fc]█[/][#7dd3fc]█[/][#7dd3fc]█[/]  "
+    "[#a78bfa]█[/][#a78bfa]█[/][#a78bfa]█[/][#a78bfa]█[/][#a78bfa]█[/][#a78bfa]█[/]",
+    "[#8ecdf5]█[/][#8ecdf5]█[/]    [#c4b5fd]█[/][#c4b5fd]█[/]    [#c4b5fd]█[/][#c4b5fd]█[/]",
+    "[#8ecdf5]█[/][#8ecdf5]█[/]    [#c4b5fd]█[/][#c4b5fd]█[/]    [#c4b5fd]█[/][#c4b5fd]█[/]",
+    "[#8ecdf5]█[/][#8ecdf5]█[/][#8ecdf5]█[/][#8ecdf5]█[/][#8ecdf5]█[/][#8ecdf5]█[/]  "
+    "[#c4b5fd]█[/][#c4b5fd]█[/][#c4b5fd]█[/][#c4b5fd]█[/][#c4b5fd]█[/][#c4b5fd]█[/]",
+])
+# 紧凑版：2 行 × 7 列，顶栏
+LOGO_SMALL = "\n".join([
+    "[#7dd3fc on #8ecdf5]▀[/][#7dd3fc]▀[/][#7dd3fc]▀[/][#c4b5fd]▄[/]"
+    "[#a78bfa]▀[/][#a78bfa]▀[/][#a78bfa on #c4b5fd]▀[/]",
+    "[#8ecdf5 on #8ecdf5]▀[/][#8ecdf5]▄[/][#8ecdf5]▄[/][#c4b5fd]▀[/]"
+    "[#c4b5fd]▄[/][#c4b5fd]▄[/][#c4b5fd on #c4b5fd]▀[/]",
+])
+
 # (name, args, 说明)
 COMMANDS = [
     ("help", "", "显示本帮助"),
@@ -180,7 +198,7 @@ class AgentUI(App):
     # ---------- 布局 ----------
     def compose(self) -> ComposeResult:
         with Horizontal(id="topbar"):
-            yield Static(f"◆ {self._title}", classes="brand")
+            yield Static(f"{LOGO_SMALL}\n[b]{self._title}[/b]", classes="brand")
             yield Static(f"v{__version__}", classes="ver")
             yield Static("connecting…", id="status", classes="status")
         with VerticalScroll(id="transcript"):
@@ -337,6 +355,7 @@ class AgentUI(App):
 
     # ---------- 用户输入 ----------
     def _show_welcome(self) -> None:
+        self._scroll(Static(LOGO_BIG, id="welcome-logo"))
         self._scroll(Static(
             f"[b]{self._title} v{__version__}[/b] · 后端: {escape(self.backend.label)}\n"
             f"[dim]通用 TUI · 协议 v{protocol.PROTOCOL_VERSION} · /help 查看命令[/dim]",

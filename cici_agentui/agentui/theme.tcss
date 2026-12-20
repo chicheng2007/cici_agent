@@ -5,7 +5,8 @@ Screen {
 }
 
 #topbar {
-    height: 1;
+    height: auto;
+    min-height: 2;
     background: #1a1a2e;
     border-bottom: solid #2a2a44;
     padding: 0 1;
@@ -72,6 +73,10 @@ Screen {
     margin: 0 0 1 0;
 }
 
+#welcome-logo {
+    margin: 0 0 1 0;
+    padding: 0 1;
+}
 #welcome {
     margin: 0 0 1 0;
     padding: 0 1;

@@ -1,5 +1,7 @@
 # cici_agentui/ — AgentUI：通用终端聊天前端
 
+![cici](assets/cici-icon-transparent-128.png)
+
 淡蓝 × 淡紫、Claude Code 风格的 TUI。**通用**：不绑定任何特定后端；
 **模块化**：协议 / 接口 / 适配器 / 组件 / 应用分层；**不抢活**：核心零后端业务，
 后端输出到事件的翻译全部在适配器层完成。
