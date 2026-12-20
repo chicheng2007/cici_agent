@@ -367,7 +367,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_chat)
 
     p = sub.add_parser("bridge", help="JSONL over stdio（桌面端用的桥）")
-    p.add_argument("--workdir", default=".")
+    p.add_argument("--workdir", default=".", help="模板工作目录（默认拷到 runs/<tag>/workspace）")
+    p.add_argument("--in-place", action="store_true",
+                   help="直接在 --workdir 里干活（旧行为；默认每会话新建 runs/<tag>/workspace）")
     p.add_argument("--model", default=None,
                    help="模型（默认取 .env 的 CICI_MODEL，再退回 deepseek-flash）")
     p.add_argument("--tag")

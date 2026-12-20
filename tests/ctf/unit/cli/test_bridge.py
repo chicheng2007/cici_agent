@@ -1,11 +1,19 @@
-"""bridge 的 stdin 行翻译：user / exit / cancel / budget。"""
+"""bridge 的 stdin 行翻译 + 每会话新建工作区。"""
 from __future__ import annotations
 
+import contextlib
+import importlib
 import io
+import json
 import queue
 import sys
+import tempfile
 import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 
+from cici.cli import bridge as bridge_mod
 from cici.cli.bridge import _stdin_reader
 
 
@@ -51,3 +59,84 @@ class TestStdinReader(unittest.TestCase):
             on_multi=got.append)
         self.assertEqual(got, [3, 0])
         self.assertEqual(items, ["hi", None])
+
+
+class _FakeLLM:
+    def __init__(self, **kw):
+        self.kw = kw
+
+
+class _FakeKernel:
+    def __init__(self, **kw):
+        self.rec = kw.get("recorder")
+
+    def run(self, task):
+        self.task = task
+        return SimpleNamespace(reason="answer", steps=1, cost=0.0,
+                               answer="ok", usage={})
+
+    def request_stop(self):
+        pass
+
+    def close(self):
+        if self.rec is not None:
+            self.rec.close()
+
+
+class TestBridgeWorkspace(unittest.TestCase):
+    def _run(self, extra_args=()):
+        main_mod = importlib.import_module("cici.cli.main")
+        td = tempfile.TemporaryDirectory()
+        self.addCleanup(td.cleanup)
+        base = Path(td.name)
+        root = base / "root"
+        root.mkdir()
+        template = base / "template"
+        template.mkdir()
+        (template / "note.txt").write_text("hello", encoding="utf-8")
+        tag = "t-ws"
+        args = main_mod.build_parser().parse_args(
+            ["bridge", "--workdir", str(template), "--tag", tag, *extra_args])
+        built_ws = []
+        out = io.StringIO()
+        with mock.patch.object(bridge_mod.runner, "ROOT", root), \
+             mock.patch.object(bridge_mod.runner, "load_env",
+                               lambda: {"DEEPSEEK_API_KEY": "fake"}), \
+             mock.patch.object(bridge_mod, "OpenAILLM", _FakeLLM), \
+             mock.patch.object(bridge_mod, "Kernel", _FakeKernel), \
+             mock.patch.object(bridge_mod, "load_skills", lambda *a: []), \
+             mock.patch.object(bridge_mod, "system_prompt", lambda *a, **k: "SYS"), \
+             mock.patch.object(bridge_mod, "build",
+                               lambda ws, artifacts=None, **kw: (
+                                   built_ws.append(ws) or [], lambda n, a: "")), \
+             mock.patch.object(sys, "stdin",
+                               io.StringIO('{"type":"user","text":"hi"}\n'
+                                           '{"type":"exit"}\n')), \
+             mock.patch.object(sys, "stdout", out):
+            with contextlib.redirect_stdout(out):
+                rc = bridge_mod.bridge(args)
+        events = [json.loads(line) for line in out.getvalue().splitlines() if line.strip()]
+        ready = next(e for e in events if e.get("kind") == "ready")
+        return rc, ready, built_ws, template, root / "runs" / tag
+
+    def test_default_copies_template_to_session_workspace(self):
+        rc, ready, built_ws, template, run_dir = self._run()
+        ws = run_dir / "workspace"
+        self.assertEqual(rc, 0)
+        self.assertEqual(ready["workspace"], str(ws))
+        self.assertEqual((ws / "note.txt").read_text(encoding="utf-8"), "hello")
+        self.assertEqual(built_ws[0], ws)
+        # 模板目录保持原样（没被改）
+        self.assertEqual((template / "note.txt").read_text(encoding="utf-8"), "hello")
+        self.assertEqual({p.name for p in template.iterdir()}, {"note.txt"})
+
+    def test_in_place_works_directly_in_workdir(self):
+        rc, ready, built_ws, template, run_dir = self._run(("--in-place",))
+        self.assertEqual(rc, 0)
+        self.assertEqual(ready["workspace"], str(template.resolve()))
+        self.assertEqual(built_ws[0], template.resolve())
+        self.assertFalse((run_dir / "workspace").exists())
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

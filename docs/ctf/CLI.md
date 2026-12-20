@@ -65,6 +65,22 @@ challenge=misc5 expect='flag{aes_chunk_h1dd3n_0k}' kp_resistant=True
 共 6 组、6 次请求，成本上限 不限
 ```
 
+### bridge
+
+桌面端 / TUI 用的 JSONL over stdio 桥（每行一个 JSON，stdin 收 `user` / `cancel` / `budget` /
+`multi` / `exit`）：
+
+```bash
+python3 -m cici bridge --workdir ./work --model deepseek-flash [--multi 3]
+```
+
+- `--workdir` 是**模板目录**：默认每次会话把模板拷到 `runs/<tag>/workspace` 作为本次工作区
+  （会话内多轮共用；`ready.workspace` 指向它，模板目录不被修改）；`--in-place` 回到旧行为
+  （直接在 `--workdir` 里干活）。
+- `--multi N` 或运行中 stdin `{"type":"multi","n":N}`：多 solver 并行（默认关；每条用户消息
+  一次独立 fan-out，无跨轮对话记忆；`/multi off` 回单 agent 交互）。
+- 多 solver 模式下每个 solver 仍会从本次会话工作区再拷一份到 `runs/<tag>-m{k}-s{i}/workspace`。
+
 ### batch
 
 扫 `<root>` 下所有含 `challenge.yaml` 的子目录，依次跑，最后写 `runs/aggregate.md`：

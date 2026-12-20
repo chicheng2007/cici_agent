@@ -2,6 +2,26 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本约定见 `VERSIONING.md`。
 
+## [0.37.0] - 2026-12-20
+
+**bridge 每次会话新建工作区：`--workdir` 变为模板目录，默认拷到 `runs/<tag>/workspace` 作为本次会话工作区（会话内多轮共用、模板不被改）；`--in-place` 回旧行为。**
+unittest 456 → 458（+2 bridge workspace），pytest 373 不变，cici_agentui 56 不变，core-pi 277（+11 subtests）不变。
+
+### 变更
+
+- `bridge.py`：`bridge(args)` 开头把 `src = Path(args.workdir).resolve()` 当模板（不存在照旧 fatal）；
+  默认 `ws = runs/<tag>/workspace` 并 `runner.prepare_workspace(src, ws)` 拷贝（排除项沿用默认）；
+  `--in-place` 时 `ws = src`（旧行为）。之后 build / system_prompt / Task.workspace / `_snapshot` /
+  `_deliverables` / multi `challenge_dir=ws` 全部自然指向新会话工作区，`ready.workspace` 指向它；
+  复制失败 emit fatal
+- `main.py`：bridge parser 新增 `--in-place`（help 说明默认每会话新建 `runs/<tag>/workspace`）；
+  `--workdir` help 注明是模板目录
+- `bridge.py` docstring 说明 `--workdir` = 模板、`runs/<tag>/workspace` = 本次工作区、`--in-place` 旧行为
+- 测试 +2（`tests/ctf/unit/cli/test_bridge.py`）：默认拷贝到 `runs/<tag>/workspace` 且模板未改、
+  `ready.workspace` 指向新工作区；`--in-place` 时 `ws == --workdir` 且不建 session workspace
+- 多 solver 线不变：`multi` 仍把本轮会话工作区（`ws`）再拷到每个 solver 的 `runs/<tag>-m{k}-s{i}/workspace`；
+  `scripts/start-tui.ps1` 无需改（默认新行为）；agentui 不 bump
+
 ## [0.36.0] - 2026-12-20
 
 **多 solver 并行下注（对齐 prtseek chat.go:131）：「cici run --multi N」/「bridge --multi N」/ TUI「/multi <N|off>」，默认关；N 个互补方向 solver 并行、共享 cost 预算按 C/N，先出 flag 即软停其余。**

@@ -26,7 +26,9 @@ cancel 语义：软停。正在跑的模型调用/工具会跑完当前这一步
 
     python3 -m cici bridge --workdir ./work --model deepseek-flash [--multi 3]
 
-multi 模式：每条用户消息 = 一次独立 multi 跑（每个 solver 一份 workspace 拷贝
+--workdir 是模板目录：默认每次会话把模板拷到 runs/<tag>/workspace 作为本次工作区
+（会话内多轮共用，模型写的脚本下一轮仍在；--in-place 回到直接在 --workdir 里干活的旧行为）。
+multi 模式：每条用户消息 = 一次独立 multi 跑（每个 solver 再拿一份 workspace 拷贝
 runs/<tag>-m{k}-s{i}/workspace），无跨轮对话记忆；要连续对话用 TUI /multi off。
 """
 from __future__ import annotations
@@ -137,9 +139,9 @@ def _deliverables(ws: Path, before: dict[str, float]) -> list[dict]:
 
 
 def bridge(args) -> int:
-    ws = Path(args.workdir).resolve()
-    if not ws.exists():
-        _emit({"kind": "fatal", "data": {"error": f"工作目录不存在：{ws}"}})
+    src = Path(args.workdir).resolve()                  # 用户给的模板目录
+    if not src.exists():
+        _emit({"kind": "fatal", "data": {"error": f"工作目录不存在：{src}"}})
         return 1
 
     env = runner.load_env()
@@ -155,6 +157,16 @@ def bridge(args) -> int:
     tag = args.tag or f"chat-{time.strftime('%Y%m%d-%H%M%S')}"
     run_dir = runner.ROOT / "runs" / tag
     run_dir.mkdir(parents=True, exist_ok=True)
+    if getattr(args, "in_place", False):
+        ws = src                                          # 旧行为：直接在 --workdir 里干活
+    else:
+        ws = run_dir / "workspace"                        # 默认：每次会话一份新工作区
+        try:
+            runner.prepare_workspace(src, ws)             # 拷一份（排除项沿用默认）
+        except Exception as e:
+            _emit({"kind": "fatal",
+                   "data": {"error": f"复制工作区失败：{type(e).__name__}: {e}"}})
+            return 1
 
     skill_book = SkillBook(load_skills(runner.skills_dir()))
     specs, dispatch = build(ws, run_dir / "artifacts",

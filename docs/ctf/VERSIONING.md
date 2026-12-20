@@ -126,6 +126,7 @@
 | `0.34.0` | `cici bench --hint` 档位过滤 + `--save` 只合并本次组合（保留未跑组）+ bench 基线 v3（v0.30–v0.33 改动后 14 题 deepseek-flash A 档回归，misc2 加 `files`） |
 | `0.35.0` | 预算耗尽收尾（对齐 prtseek worker.go:156）：steps/tokens/cost/seconds 撞线先做一次不带工具的纯文本 wrapup（`budget_wrapup` 可关；交互式跳过；收尾含 flag 可转 success；`budget` 事件新增 `limit=wrapup_failed`） |
 | `0.36.0` | 多 solver 并行（对齐 prtseek chat.go:131）：`run` / `bridge --multi N` + TUI `/multi <N\|off>`，默认关；方向卡、独立 tag/别名/workspace、cost 按 C/N，先出 flag 即软停其余；`runs/multi-<tag>.json` |
+| `0.37.0` | bridge 每次会话新建工作区：`--workdir` 变模板目录（默认拷到 `runs/<tag>/workspace`，会话内多轮共用）；`--in-place` 回旧行为；`ready.workspace` 指向新会话目录 |
 
 **未来工作不预分配版本号。** 下一版叫什么、是 MINOR 还是 PATCH，等做完、看它到底动了什么再定。
 预先写 `0.x.0` 会让文档出现一堆实际不存在的版本，对着它核对只会误导。

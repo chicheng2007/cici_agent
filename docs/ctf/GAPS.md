@@ -1,6 +1,6 @@
 # CTF agent 缺口清单
 
-> 记录：2026-12-20 · 对照 `ctf/`（v0.36.0）现状盘点；测试 456 unittest + 373 pytest
+> 记录：2026-12-20 · 对照 `ctf/`（v0.37.0）现状盘点；测试 458 unittest + 373 pytest
 > 现有：多步循环（预算 / 预算耗尽收尾 / 停滞 / 脱困 / 压缩 / 交互）+ 多 solver 并行（run/bridge --multi、TUI /multi）+ 工具（`exec`、`read_file`、`write_file`、`list_dir`、`session` PTY 会话工具、`py` 常驻解释器、`elf_evidence` ELF 静态证据采集、`disasm` 反汇编、`http` HTTP 工具、MCP 工具、`get_hint`、`skill`）+ 14 道题（11 misc + web1 + 2 crypto，flag 判据自动判）+ writeup / compare / bench / resume / probe。
 
 ## 缺口（按重要度）
@@ -16,6 +16,7 @@
 
 ## 已补（近期落地，均有 commit / CHANGELOG 佐证）
 
+- **bridge 每会话新建工作区** → v0.37.0（`--workdir` 变模板目录，默认拷到 `runs/<tag>/workspace` 作本次会话工作区、模板不被改；`--in-place` 回旧行为；`ready.workspace` 指向新会话目录）
 - **多 solver 并行** → v0.36.0（对齐 prtseek chat.go:131：`run --multi N` / `bridge --multi N` / TUI `/multi <N|off>`，默认关；static / dynamic / structure 方向卡、独立 tag/别名/workspace、cost 按 C/N，先出 flag 即软停其余；`runs/multi-<tag>.json`；AgentUI v0.9.0 协议 + `/multi`）
 - **预算耗尽收尾** → v0.35.0（对齐 prtseek worker.go:156：`steps` / `tokens` / `cost` / `seconds` 撞线时先给模型一次不带工具的纯文本收尾，写出已确认结论；收尾含 flag 可直接转 `success`；交互式不做；`budget_wrapup` 可关；`budget` 事件新增 `limit=wrapup_failed`）
 - **回归 + bench 基线 v3** → v0.34.0（`bench --hint` 档位过滤 + 不存在档回退；`--save` 只合并本次组合、保留未跑组；v0.30–v0.33 改动后 14 题 deepseek-flash A 档回归：旧 A 组 `ok_rate` 全 1.0，misc2 加 `files`，misc8 试 `files` 更差已回退，misc11 A 越界判 0；基线 33→36 组）
