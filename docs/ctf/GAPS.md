@@ -61,17 +61,18 @@
 - system prompt 的分段差分缓存（一次 run 里 system 不变，没收益）；
 - `--profile` 开关（改动一律代码级减法）。
 
-## 站点后续（chicheng2007.github.io，v1 已上线，暂缓）
+## 站点后续（chicheng2007.github.io，v2 已完成 2026-12-20）
 
 > 站点仓库 `chicheng2007.github.io`（首页 / `cici_agent/` 项目页 / `blog/` + `style.css` 已上线）。
-> 不在 ctf 范围内，记这里备忘；方案已定稿，要做时照单执行。
+> 2026-12-20 已完成视觉升级与内容同步（assets 图标 + og.png、双主题、特性卡片、v0.41.0 / agentui v0.14.0、blog v0.41）。
 
-- [ ] **favicon**：根目录加 `favicon.svg`（`cc` 渐变方块），三页 `<head>` 加
-      `<link rel="icon" href="/favicon.svg" type="image/svg+xml">`（现在浏览器标签页没图标）
-- [ ] **og 分享卡**：`og.png`（1200×630，WSL Pillow 一次性生成，`make_og.py`）+ 三页
+- [x] **favicon**：`assets/favicon.ico`（由 cici-icon.ico 复制）+ `assets/cici-icon.svg`；所有页面 `<head>` 加
+      favicon.ico / svg 图标 / apple-touch-icon（透明 256）。
+- [x] **og 分享卡**：`assets/og.png`（1200×630，`assets/make_og.py` 一次性生成）+ 所有页面
       `og:title/description/url/image`、`twitter:card=summary_large_image`、`theme-color`
-      （og:image 必须是绝对 URL 且为 PNG/JPG）
-- [ ] **亮/暗双主题**：`style.css` 加 `@media (prefers-color-scheme: light)` 变量覆盖
+      （og:image 是绝对 URL 且为 PNG）。
+- [x] **亮/暗双主题**：`style.css` 加 `@media (prefers-color-scheme: light)` 变量覆盖
       （`--bg/--fg/--line/--dim/--faint/--blue/--purple`）+ 浅色底修正（`.term`、`.term-bar`、
-      `article pre`、`p code`）+ `html{color-scheme:light dark}`；纯 CSS 跟随系统，手动切换按钮以后再说
+      `article pre`、`p code`）+ `html{color-scheme:light dark}`；同时加 `.avatar-img`、`.cards` 特性网格、
+      `h2` 渐变竖条、`::selection`、`a:focus-visible` 与页脚更新日期。
 - [ ] （可选，后议）给 `cici_agent` 开独立 `gh-pages` 项目页 / 自定义域名 `CNAME`
