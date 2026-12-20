@@ -2,7 +2,10 @@
 from __future__ import annotations
 
 import asyncio
+import json
+import os
 import threading
+from pathlib import Path
 
 from textual.widgets import Markdown, Static
 
@@ -113,6 +116,24 @@ def _run(coro):
 
 def _markdown_sources(app: AgentUI) -> list[str]:
     return [str(getattr(m, "source", "") or "") for m in app.query(Markdown)]
+
+
+def _make_runs(base: Path, specs) -> Path:
+    """造假 runs/<tag>；specs = [(tag, mtime, summary_or_None)]。"""
+    runs = base / "runs"
+    runs.mkdir(parents=True, exist_ok=True)
+    for tag, ts, summary in specs:
+        d = runs / tag
+        d.mkdir()
+        model = (summary or {}).get("model") or "deepseek-flash"
+        (d / "transcript.jsonl").write_text(
+            json.dumps({"v": 1, "model": model, "kind": "message"}) + "\n",
+            encoding="utf-8")
+        if summary is not None:
+            (d / "summary.json").write_text(json.dumps(summary, ensure_ascii=False),
+                                           encoding="utf-8")
+        os.utime(d, (ts, ts))
+    return runs
 
 
 def test_smoke_chat_help_clear():
@@ -614,8 +635,10 @@ def test_step_command_shows_current_and_usage():
     _run(run())
 
 
-def test_resume_command_sends_tag():
+def test_resume_command_sends_tag(tmp_path):
     backend = ScriptedBackend()
+    (tmp_path / "runs").mkdir()
+    backend._cwd = str(tmp_path)
     app = AgentUI(backend=backend)
 
     async def run():
@@ -633,8 +656,127 @@ def test_resume_command_sends_tag():
             await pilot.press("enter")
             await pilot.pause()
             assert backend.resumes == ["chat-x"]
+            assert app._resume_pick is None
             texts = [str(s.content) for s in app.query(Static)]
-            assert any("用法：/resume <tag>" in t for t in texts)
+            assert any("runs/ 里没有可续跑的记录" in t for t in texts)
+
+    _run(run())
+
+
+def test_resume_picker_menu_and_number_select(tmp_path):
+    specs = [(f"chat-{i}", 1000 + i, {
+        "model": "deepseek-flash", "challenge": "misc1", "reason": "success",
+        "steps": i + 1, "cost": 0.01 * (i + 1),
+    }) for i in range(9)]
+    _make_runs(tmp_path, specs)
+    backend = ScriptedBackend()
+    backend._cwd = str(tmp_path)
+    app = AgentUI(backend=backend)
+
+    async def run():
+        async with app.run_test(size=(100, 30)) as pilot:
+            await pilot.pause()
+            entry = app.query_one("#entry", HistoryInput)
+            sug = app.query_one("#suggest", Static)
+            entry.value = "/resume"
+            await pilot.press("enter")
+            await pilot.pause()
+            assert app._resume_pick is not None
+            assert sug.display is True
+            content = str(sug.content)
+            assert "chat-8" in content
+            assert "↓ 还有 3 条" in content
+            assert "↑ 还有" not in content
+            assert "9步" in content and "¥0.09" in content
+
+            entry.value = "2"
+            await pilot.press("enter")
+            await pilot.pause()
+            assert backend.resumes == ["chat-7"]
+            assert app._resume_pick is None
+            assert sug.display is False
+
+    _run(run())
+
+
+def test_resume_picker_enter_highlight_and_q_cancel(tmp_path):
+    _make_runs(tmp_path, [
+        ("chat-old", 1000, {"model": "deepseek-flash", "reason": "steps",
+                            "steps": 5, "cost": 0.05}),
+        ("chat-new", 2000, {"model": "deepseek-flash", "reason": "answer",
+                            "steps": 2, "cost": 0.01}),
+    ])
+    backend = ScriptedBackend()
+    backend._cwd = str(tmp_path)
+    app = AgentUI(backend=backend)
+
+    async def run():
+        async with app.run_test(size=(100, 30)) as pilot:
+            await pilot.pause()
+            entry = app.query_one("#entry", HistoryInput)
+            entry.value = "/resume"
+            await pilot.press("enter")
+            await pilot.pause()
+            assert app._resume_pick["idx"] == 0
+            await pilot.press("down")
+            await pilot.pause()
+            assert app._resume_pick["idx"] == 1
+            await pilot.press("enter")           # 空输入 Enter → 选高亮项 chat-old
+            await pilot.pause()
+            assert backend.resumes == ["chat-old"]
+            assert app._resume_pick is None
+
+            entry.value = "/resume"
+            await pilot.press("enter")
+            await pilot.pause()
+            entry.value = "q"
+            await pilot.press("enter")
+            await pilot.pause()
+            assert app._resume_pick is None
+            assert backend.resumes == ["chat-old"]
+            texts = [str(s.content) for s in app.query(Static)]
+            assert any("已取消 /resume" in t for t in texts)
+
+    _run(run())
+
+
+def test_resume_picker_scroll_esc_and_direct_tag(tmp_path):
+    specs = [(f"chat-{i}", 1000 + i, {
+        "model": "deepseek-flash", "reason": "answer", "steps": 1, "cost": 0.01,
+    }) for i in range(9)]
+    _make_runs(tmp_path, specs)
+    backend = ScriptedBackend()
+    backend._cwd = str(tmp_path)
+    app = AgentUI(backend=backend)
+
+    async def run():
+        async with app.run_test(size=(100, 30)) as pilot:
+            await pilot.pause()
+            entry = app.query_one("#entry", HistoryInput)
+            sug = app.query_one("#suggest", Static)
+            entry.value = "/resume"
+            await pilot.press("enter")
+            await pilot.pause()
+            await pilot.press("up")             # 0 → 8（绕到最旧 chat-0）
+            await pilot.pause()
+            assert app._resume_pick["idx"] == 8
+            content = str(sug.content)
+            assert "↑ 还有 3 条" in content
+            assert any("›" in ln and "chat-0" in ln for ln in content.splitlines())
+            await pilot.press("escape")
+            await pilot.pause()
+            assert app._resume_pick is None
+            assert sug.display is False
+            assert backend.resumes == []
+
+            entry.value = "/resume"
+            await pilot.press("enter")
+            await pilot.pause()
+            entry.value = "chat-direct"
+            await pilot.press("enter")
+            await pilot.pause()
+            assert backend.resumes == ["chat-direct"]
+            assert app._resume_pick is None
 
     _run(run())
 

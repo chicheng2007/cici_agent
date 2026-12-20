@@ -45,3 +45,43 @@ def test_platform_for_model_official_keys_win():
     assert platform_for_model("MiniMax-M4", {"MINIMAX_API_KEY": "x"}) == "minimax"
     assert platform_for_model("x", {"CICI_BASE_URL": "https://x/v1"}) == "custom"
     assert platform_for_model("", {}) == ""
+
+
+def test_list_runs_sorts_fields_and_limit(tmp_path):
+    import json
+    import os
+    import time
+    from agentui.app import list_runs
+
+    runs = tmp_path / "runs"
+    runs.mkdir()
+    a = runs / "chat-a"
+    a.mkdir()
+    (a / "transcript.jsonl").write_text(
+        json.dumps({"v": 1, "model": "old-model", "kind": "message"}) + "\n",
+        encoding="utf-8")
+    (a / "summary.json").write_text(json.dumps({
+        "model": "deepseek-flash", "challenge": "misc1", "reason": "success",
+        "steps": 8, "cost": 0.03,
+    }), encoding="utf-8")
+    b = runs / "chat-b"
+    b.mkdir()
+    (b / "transcript.jsonl").write_text(
+        json.dumps({"v": 1, "model": "fallback-model", "kind": "message"}) + "\n",
+        encoding="utf-8")
+    (runs / "not-a-run.txt").write_text("x", encoding="utf-8")
+    os.utime(a, (1000, 1000))
+    os.utime(b, (2000, 2000))
+
+    out = list_runs(runs)
+    assert [x["tag"] for x in out] == ["chat-b", "chat-a"]
+    assert out[0]["model"] == "fallback-model"
+    assert out[0]["challenge"] is None
+    assert out[0]["reason"] is None and out[0]["steps"] is None and out[0]["cost"] is None
+    assert out[0]["when"] == time.strftime("%m-%d %H:%M", time.localtime(2000))
+    assert out[1]["model"] == "deepseek-flash"
+    assert out[1]["challenge"] == "misc1"
+    assert out[1]["reason"] == "success" and out[1]["steps"] == 8 and out[1]["cost"] == 0.03
+    assert out[1]["when"] == time.strftime("%m-%d %H:%M", time.localtime(1000))
+    assert [x["tag"] for x in list_runs(runs, limit=1)] == ["chat-b"]
+    assert list_runs(runs / "missing") == []

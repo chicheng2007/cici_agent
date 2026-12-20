@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "agentui"
-version = "0.10.2"
+version = "0.11.0"
 description = "通用终端聊天前端（淡蓝×淡紫），后端经适配器接入，核心零业务"
 requires-python = ">=3.10"
 dependencies = ["textual>=0.60"]

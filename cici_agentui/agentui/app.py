@@ -22,6 +22,7 @@ from textual.widgets import Markdown, Static
 
 from . import __version__, envfile, protocol
 from .backend import Backend
+from .runs_list import list_runs
 from .widgets import HistoryInput
 
 BLUE = "#7dd3fc"; PURPLE = "#c4b5fd"; DEEP = "#a78bfa"
@@ -206,6 +207,7 @@ class AgentUI(App):
         self._suggest_idx = 0
         self._skip_suggest_once = False
         self._login: Optional[dict] = None
+        self._resume_pick: Optional[dict] = None
 
     # ---------- 布局 ----------
     def compose(self) -> ComposeResult:
@@ -382,6 +384,10 @@ class AgentUI(App):
             entry.value = ""
             self._login_input(text)
             return
+        if self._resume_pick is not None:
+            entry.value = ""
+            self._resume_input(text)
+            return
         if not text:
             return
         entry.push(text)
@@ -452,13 +458,120 @@ class AgentUI(App):
             self.call_from_thread(self._sys,
                 f"[{ERR}]✗ 更新失败[/] {escape(out[:200])}")
 
+    def _runs_dir(self) -> Optional[Path]:
+        """runs 目录：后端 _cwd/runs 优先，回退仓库 ctf/runs；都不是目录 → None。"""
+        cwd = getattr(self.backend, "_cwd", None)
+        if cwd:
+            p = Path(cwd) / "runs"
+            if p.is_dir():
+                return p
+        p = Path(__file__).resolve().parents[2] / "ctf" / "runs"
+        return p if p.is_dir() else None
+
     def _cmd_resume(self, arg: str) -> None:
         tag = arg.strip().lstrip("/")
         if not tag:
-            self._sys("用法：/resume <tag>（ctf/runs/ 下的目录名）", ERR)
+            self._start_resume_picker()
             return
         self.backend.resume(tag)
         self._sys(f"[{DIM}]· 续跑 runs/{escape(tag)} …[/]")
+
+    # ---------- /resume 选择器 ----------
+    def _start_resume_picker(self) -> None:
+        rd = self._runs_dir()
+        items = list_runs(rd) if rd is not None else []
+        if not items:
+            self._sys("runs/ 里没有可续跑的记录", ERR)
+            return
+        self._suggestions = []
+        self._suggest_idx = 0
+        self._resume_pick = {"idx": 0, "items": items}
+        self._render_resume_menu()
+        self._sys("[dim]已进入 /resume —— ↑↓ 选 · 数字/Enter 确认 · q 取消[/]")
+
+    def _render_resume_menu(self) -> None:
+        if not self._resume_pick:
+            return
+        items = self._resume_pick["items"]
+        idx = self._resume_pick["idx"]
+        n = len(items)
+        start, vis = suggest_window(n, idx, SUGGEST_VISIBLE)
+        lines = []
+        if start > 0:
+            lines.append(f"[{DIM}]  ↑ 还有 {start} 条[/]")
+        for i in range(start, start + vis):
+            it = items[i]
+            mark = f"[{BLUE}]›[/]" if i == idx else " "
+            tag_s = str(it.get("tag") or "")
+            model = str(it.get("model") or "—")
+            if len(model) > 12:
+                model = model[:11] + "…"
+            steps = it.get("steps")
+            steps_s = "—" if steps is None else f"{steps}步"
+            cost = it.get("cost")
+            try:
+                cost_s = "—" if cost is None else f"¥{float(cost):.2f}"
+            except (TypeError, ValueError):
+                cost_s = "—"
+            when = str(it.get("when") or "—")
+            lines.append(
+                f"{mark} {i + 1:<2} {escape(tag_s):<28} {escape(model):<13} "
+                f"{steps_s:>5} {cost_s:>7}  {escape(when)}"
+            )
+        tail = n - (start + vis)
+        if tail > 0:
+            lines.append(f"[{DIM}]  ↓ 还有 {tail} 条[/]")
+        lines.append("↑↓ 移动 · Enter/数字 选择 · q/Esc 取消")
+        w = self.query_one("#suggest", Static)
+        w.update("\n".join(lines))
+        w.display = True
+
+    def move_resume(self, delta: int) -> None:
+        if not self._resume_pick:
+            return
+        n = len(self._resume_pick["items"])
+        if not n:
+            return
+        self._resume_pick["idx"] = (self._resume_pick["idx"] + delta) % n
+        self._render_resume_menu()
+
+    def _finish_resume_picker(self) -> None:
+        self._resume_pick = None
+        self._hide_suggest()
+
+    def _cancel_resume_picker(self) -> None:
+        self._resume_pick = None
+        self._hide_suggest()
+        self._sys("[dim]已取消 /resume[/]")
+
+    def _resume_input(self, text: str) -> None:
+        if not self._resume_pick:
+            return
+        items = self._resume_pick["items"]
+        raw = text.strip()
+        low = raw.lower()
+        if low in ("q", "quit", "cancel", "取消"):
+            self._cancel_resume_picker()
+            return
+        tag = None
+        if raw == "":
+            idx = self._resume_pick["idx"]
+            if 0 <= idx < len(items):
+                tag = items[idx]["tag"]
+        elif raw.isdigit():
+            n = int(raw)
+            if 1 <= n <= len(items):
+                tag = items[n - 1]["tag"]
+            else:
+                self._sys(f"[{ERR}]编号超出范围（1-{len(items)}）[/]", ERR, "sys-err")
+                return
+        else:
+            tag = raw
+        if not tag:
+            return
+        self.backend.resume(tag)
+        self._sys(f"[{DIM}]· 续跑 runs/{escape(tag)} …[/]")
+        self._finish_resume_picker()
 
     def _cmd_step(self, arg: str) -> None:
         cur = "不限" if self._step_limit is None else str(self._step_limit)
@@ -684,7 +797,7 @@ class AgentUI(App):
     # ---------- 命令补全 ----------
     @on(HistoryInput.Changed)
     def _on_entry_changed(self, m: HistoryInput.Changed) -> None:
-        if self._login is not None:
+        if self._login is not None or self._resume_pick is not None:
             return
         if self._skip_suggest_once:
             self._skip_suggest_once = False
@@ -745,6 +858,9 @@ class AgentUI(App):
 
     # ---------- 快捷键 ----------
     def action_esc(self) -> None:
+        if self._resume_pick is not None:
+            self._cancel_resume_picker()
+            return
         if self._login is not None:
             self._cancel_login()
             self._sys("[dim]已取消 /login[/]")

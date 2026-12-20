@@ -95,7 +95,7 @@ Screen {
     border-top: solid #2a2a44;
     color: #8ea6c8;
     padding: 0 1;
-    max-height: 8;
+    max-height: 9;     /* 6 行窗口 + 上下提示（≤2）+ 末行操作提示 */
 }
 
 #composer {

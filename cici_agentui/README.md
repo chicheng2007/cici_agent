@@ -12,6 +12,7 @@ cici_agentui/
 ├── agentui/
 │   ├── protocol.py        # 唯一契约：规范化事件 + JSONL 编解码（纯函数）
 │   ├── envfile.py         # ctf/.env 文本读写（/login 用，保注释保顺序）
+│   ├── runs_list.py       # 列出 ctf/runs 可续跑记录（/resume 菜单，纯函数）
 │   ├── backend.py         # Backend 抽象接口（start/send/cancel/set_budget/shutdown）
 │   ├── adapters/          # 后端翻译层（核心不知道它们的存在）
 │   │   ├── subprocess_jsonl.py  # 通用子进程适配器：任何会说本协议的命令都能接
@@ -45,8 +46,10 @@ python -m agentui --adapter cici \
 经 `{"type":"budget","steps":N}` 发给后端（cici bridge 下一步生效；`/restart` 后回到 CLI 参数）。
 `/multi <N|off>` 设多 solver 并行（`off`/`0` = 关，默认关；N>=2 经 `{"type":"multi","n":N}` 发给后端；
 cici bridge 在 multi 模式下每条用户消息独立 fan-out、无跨轮记忆，`/multi off` 回单 agent 交互保留连续对话）。
-`/resume <tag>` 续跑已有 run（`tag` 是 `ctf/runs/` 下的目录名，经 `{"type":"resume","tag":"<tag>"}`
+`/resume [tag]` 续跑已有 run（`tag` 是 `ctf/runs/` 下的目录名，经 `{"type":"resume","tag":"<tag>"}`
 发给后端；cici bridge 会切到那条历史并立刻续跑一次模型，旧会话不显示“会话已结束”；tag 不存在只报 fatal 不退出）。
+不带 tag 时会弹出可续跑记录菜单（按 mtime 倒序的滚动窗口：`↑↓` 选、数字或 Enter 确认、`q`/Esc 取消，
+也可直接输入 tag）；有 tag 时仍直接续跑。
 `/update` 在后台执行 `git pull --ff-only` 更新仓库，结果显示为一行系统消息；
 更新完需重启 TUI 生效（`/quit` 再打开）。
 输入 `/` 时输入框上方弹出命令候选（继续打字实时过滤，`↑/↓` 选择，`Tab` 采纳，`Esc` 关闭；
@@ -138,4 +141,4 @@ AgentUI(backend=MyBackend()).run()
 python -m pytest tests/ -q
 ```
 
-当前 60 条（protocol 12 + adapters 11 + pilot 冒烟 24 + update 4 + commands 5 + envfile 4）。
+当前 64 条（protocol 12 + adapters 11 + pilot 冒烟 27 + update 4 + commands 6 + envfile 4）。
