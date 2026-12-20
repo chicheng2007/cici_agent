@@ -28,6 +28,9 @@ BLUE = "#7dd3fc"; PURPLE = "#c4b5fd"; DEEP = "#a78bfa"
 DIM = "#6b7290"; TEXT = "#d7e6f5"; ASST = "#ddd6fe"; ERR = "#e88a8a"
 SPINNER = ["✢", "✳", "✶", "✻", "✽"]
 
+#: 命令候选列表的滚动窗口行数（+ 上下提示行 ≤ 8 = #suggest 的 max-height）
+SUGGEST_VISIBLE = 6
+
 # cici TUI logo（来自 assets/ 的 cici-tui-icon.txt，Rich markup）
 # 大号版：4 行 × 14 列，欢迎页 / 启动画面
 LOGO_BIG = "\n".join([
@@ -112,6 +115,15 @@ def match_commands(text: str) -> list[tuple[str, str, str]]:
         return []
     prefix = text[1:].lower()
     return [c for c in COMMANDS if c[0].startswith(prefix)]
+
+
+def suggest_window(n: int, idx: int, vis: int = SUGGEST_VISIBLE) -> tuple[int, int]:
+    """候选列表滚动窗口：返回 (start, vis)；让高亮项尽量留在窗口内。"""
+    if n <= 0 or vis <= 0:
+        return 0, 0
+    v = min(vis, n)
+    start = max(0, min(idx - v // 2, n - v))
+    return start, v
 
 
 def _build_help() -> str:
@@ -693,11 +705,19 @@ class AgentUI(App):
 
     def _render_suggest(self) -> None:
         w = self.query_one("#suggest", Static)
+        n = len(self._suggestions)
+        start, vis = suggest_window(n, self._suggest_idx, SUGGEST_VISIBLE)
         lines = []
-        for i, (name, args, desc) in enumerate(self._suggestions):
+        if start > 0:
+            lines.append(f"[{DIM}]  ↑ 还有 {start} 条[/]")
+        for i in range(start, start + vis):
+            name, args, desc = self._suggestions[i]
             mark = f"[{BLUE}]›[/]" if i == self._suggest_idx else " "
             cmd = f"/{name}" + (f" {args}" if args else "")
             lines.append(f"{mark} {escape(cmd):<22}{escape(desc)}")
+        tail = n - (start + vis)
+        if tail > 0:
+            lines.append(f"[{DIM}]  ↓ 还有 {tail} 条[/]")
         w.update("\n".join(lines))
 
     def _hide_suggest(self) -> None:

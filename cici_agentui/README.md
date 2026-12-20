@@ -50,7 +50,8 @@ cici bridge 在 multi 模式下每条用户消息独立 fan-out、无跨轮记�
 `/update` 在后台执行 `git pull --ff-only` 更新仓库，结果显示为一行系统消息；
 更新完需重启 TUI 生效（`/quit` 再打开）。
 输入 `/` 时输入框上方弹出命令候选（继续打字实时过滤，`↑/↓` 选择，`Tab` 采纳，`Esc` 关闭；
-没有候选时 `↑/↓` 仍然翻输入历史）。
+没有候选时 `↑/↓` 仍然翻输入历史）。候选超过 6 条时只显示滚动窗口（带 `↑/↓ 还有 N 条` 提示），
+高亮项始终留在窗口内。
 `/login` 打开平台菜单（DeepSeek / 阿里云百炼 / 智谱 GLM / Moonshot Kimi / MiniMax / 自定义）：
 `↑↓` 移动，数字选平台后粘贴 API key（输入不回显）→ 写入 `ctf/.env`（持久，下次还在）；
 `Ctrl+S`（或输入 `*编号`）把高亮平台设为默认（写 `CICI_MODEL`）；`Esc` / `q` 取消。
@@ -137,4 +138,4 @@ AgentUI(backend=MyBackend()).run()
 python -m pytest tests/ -q
 ```
 
-当前 58 条（protocol 12 + adapters 11 + pilot 冒烟 23 + update 4 + commands 4 + envfile 4）。
+当前 60 条（protocol 12 + adapters 11 + pilot 冒烟 24 + update 4 + commands 5 + envfile 4）。

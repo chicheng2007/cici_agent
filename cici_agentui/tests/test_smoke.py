@@ -346,6 +346,40 @@ def test_tab_completes_and_arrows_move_suggestions():
     _run(run())
 
 
+def test_suggest_window_render_and_hints():
+    """候选超过 6 条时只渲染滚动窗口，并带上下还有 N 条提示。"""
+    app = AgentUI(backend=ScriptedBackend())
+    sugs = [(f"cmd{i}", "", f"说明{i}") for i in range(8)] + [("quit", "", "退出")]
+
+    async def run():
+        async with app.run_test(size=(100, 30)) as pilot:
+            await pilot.pause()
+            sug = app.query_one("#suggest", Static)
+            app._suggestions = list(sugs)
+
+            app._suggest_idx = 8
+            app._render_suggest()
+            content = str(sug.content)
+            lines = content.splitlines()
+            assert any("↑ 还有 3 条" in line for line in lines)
+            assert any("›" in line and "/quit" in line for line in lines)
+            assert "↓ 还有" not in content
+
+            app._suggest_idx = 0
+            app._render_suggest()
+            content = str(sug.content)
+            assert any("↓ 还有 3 条" in line for line in content.splitlines())
+            assert "↑ 还有" not in content
+
+            app._suggest_idx = 3
+            app._render_suggest()
+            content = str(sug.content)
+            assert any("›" in line and "/cmd3" in line for line in content.splitlines())
+            assert "/quit" not in content
+
+    _run(run())
+
+
 def test_esc_closes_suggestions_without_exiting():
     app = AgentUI(backend=ScriptedBackend())
 

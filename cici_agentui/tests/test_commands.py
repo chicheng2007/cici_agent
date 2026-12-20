@@ -21,6 +21,15 @@ def test_match_commands_prefix_and_non_command():
     assert "login" in [c[0] for c in COMMANDS]
 
 
+def test_suggest_window():
+    from agentui.app import SUGGEST_VISIBLE, suggest_window
+    assert suggest_window(9, 8, SUGGEST_VISIBLE) == (3, 6)
+    assert suggest_window(9, 0, SUGGEST_VISIBLE) == (0, 6)
+    assert suggest_window(9, 3, SUGGEST_VISIBLE) == (0, 6)
+    assert suggest_window(3, 2, SUGGEST_VISIBLE) == (0, 3)
+    assert suggest_window(0, 0, SUGGEST_VISIBLE) == (0, 0)
+
+
 def test_help_text_generated_from_commands():
     for name, _args, _desc in COMMANDS:
         assert f"/{name}" in HELP_TEXT
