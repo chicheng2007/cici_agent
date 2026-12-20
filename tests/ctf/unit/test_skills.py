@@ -95,6 +95,73 @@ class TestBook(unittest.TestCase):
         self.assertIn("没有可用的技能", b.listing())
 
 
+class TestMultiDirAndReload(unittest.TestCase):
+    def test_load_skills_multi_dir_user_overrides_builtin(self):
+        from cici.skills import load_all_skills
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            builtin, user = base / "builtin", base / "user"
+            builtin.mkdir(); user.mkdir()
+            write(builtin, "alpha.md", "---\nname: alpha\n---\n内置 alpha\n")
+            write(builtin, "shared.md", "---\nname: shared\n---\n内置版本\n")
+            write(user, "shared.md", "---\nname: shared\n---\n用户版本\n")
+            write(user, "beta.md", "---\nname: beta\n---\n用户 beta\n")
+            skills = load_skills([builtin, user])
+            by = {s.name: s for s in skills}
+            names2 = [s.name for s in load_all_skills([builtin, user])]
+        self.assertEqual([s.name for s in skills], ["alpha", "beta", "shared"])
+        self.assertIn("内置 alpha", by["alpha"].body)
+        self.assertIn("用户版本", by["shared"].body)
+        self.assertNotIn("内置版本", by["shared"].body)
+        self.assertIn("用户 beta", by["beta"].body)
+        self.assertEqual(names2, ["alpha", "beta", "shared"])
+
+    def test_skill_book_reload_sees_new_skill_and_tolerates_bad(self):
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            builtin, user = base / "builtin", base / "user"
+            builtin.mkdir(); user.mkdir()
+            write(builtin, "a.md", "---\nname: a\n---\nA\n")
+            dirs = [builtin, user]
+            book = SkillBook(load_skills(dirs), dirs=dirs)
+            self.assertNotIn("fresh", book.listing())
+            write(user, "fresh.md", "---\nname: fresh\nwhen: 新场景\n---\n新步骤\n")
+            book.reload()
+            self.assertIn("fresh", book.listing())
+            self.assertIn("新步骤", book.get("fresh"))
+            write(user, "broken.md", "---\nname: bad\n---\n\n")
+            book.reload()
+            self.assertNotIn("bad", book.listing())
+
+    def test_skill_tool_hot_reloads_each_call(self):
+        from cici.tools import build
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            builtin, user = base / "builtin", base / "user"
+            builtin.mkdir(); user.mkdir()
+            write(builtin, "a.md", "---\nname: a\n---\nA\n")
+            dirs = [builtin, user]
+            book = SkillBook(load_skills(dirs), dirs=dirs)
+            specs, dispatch = build(base, base / "art", skills=book)
+            self.assertIn("skill", [s["function"]["name"] for s in specs])
+            self.assertNotIn("later", dispatch("skill", {}))
+            write(user, "later.md", "---\nname: later\n---\n后写的步骤\n")
+            self.assertIn("later", dispatch("skill", {}))
+            self.assertIn("后写的步骤", dispatch("skill", {"name": "later"}))
+
+    def test_user_skills_dir_env_override(self):
+        import os
+        from unittest import mock
+        from cici.cli import runner
+        with tempfile.TemporaryDirectory() as td:
+            with mock.patch.dict(os.environ, {"CICI_USER_SKILLS": td}):
+                self.assertEqual(runner.user_skills_dir(), Path(td))
+            with mock.patch.dict(os.environ, {}, clear=False):
+                os.environ.pop("CICI_USER_SKILLS", None)
+                self.assertEqual(runner.user_skills_dir(),
+                                 Path.home() / ".cici" / "skills")
+
+
 class TestTools(unittest.TestCase):
     def test_tools_only_mounted_when_skills_present(self):
         from cici.tools import build

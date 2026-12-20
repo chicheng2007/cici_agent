@@ -21,7 +21,8 @@
 - **不自动注入**。技能是"模型自己判断用不用"的，而不是每次都塞进 prompt——
   否则 20 个技能会把上下文吃光（misc5–8 的 hint 实验已经证明：静态给方向没有收益）。
 - **正文只在调用时进上下文**，且用 `skill(name)` 的返回值带进去，天然留在历史里。
-- 技能目录可以是引擎根下的 `skills/`，也可以由 `--skills-dir` 指定。
+- 技能目录可以是引擎根下的 `skills/`，也可以由 `--skills-dir` 指定；`load_skills(dirs)` 支持多目录，
+  后加载的目录同名覆盖先加载的（如 `[内置 skills/, ~/.cici/skills/]` → 用户技能优先）。
 """
 from __future__ import annotations
 
@@ -88,27 +89,50 @@ def load_skill_file(path: Path) -> Skill | None:
     )
 
 
-def load_skills(root: Path | str | None) -> list[Skill]:
-    """扫描目录下的 *.md，按名字排序。目录不存在就返回空。"""
+def _as_dirs(root) -> list[Path]:
     if not root:
         return []
-    d = Path(root)
-    if not d.is_dir():
+    if isinstance(root, (str, Path)):
+        return [Path(root)]
+    try:
+        return [Path(d) for d in root if d]
+    except TypeError:
         return []
-    out: list[Skill] = []
-    for f in sorted(d.glob("*.md")):
-        s = load_skill_file(f)
-        if s:
-            out.append(s)
-    out.sort(key=lambda s: s.name)
-    return out
+
+
+def load_skills(root: Path | str | None) -> list[Skill]:
+    """扫描一个或多个目录下的 *.md，按名字排序；目录不存在就跳过。
+
+    多目录时按传入顺序加载，后面的同名技能覆盖前面的（调用方传 [内置, 用户] 即用户优先）。
+    """
+    merged: dict[str, Skill] = {}
+    for d in _as_dirs(root):
+        if not d.is_dir():
+            continue
+        for f in sorted(d.glob("*.md")):
+            s = load_skill_file(f)
+            if s:
+                merged[s.name] = s
+    return sorted(merged.values(), key=lambda s: s.name)
+
+
+def load_all_skills(dirs) -> list[Skill]:
+    """load_skills 的多目录别名（语义同：后加载的目录同名覆盖前面的）。"""
+    return load_skills(dirs)
 
 
 class SkillBook:
     """技能集合 + 两个工具的实现。"""
 
-    def __init__(self, skills: list[Skill]):
+    def __init__(self, skills: list[Skill], dirs: list[Path | str] | None = None):
         self.skills = {s.name: s for s in skills}
+        #: 记住加载目录：reload() 重新 load_skills(self.dirs)（用户目录优先的 dirs 顺序由调用方给）
+        self.dirs: list[Path] = [Path(d) for d in (dirs or [])]
+
+    def reload(self) -> None:
+        """重新加载 self.dirs（agent 刚写的 skill 下一次调用就能看到）。"""
+        if self.dirs:
+            self.skills = {s.name: s for s in load_skills(self.dirs)}
 
     def __bool__(self) -> bool:
         return bool(self.skills)

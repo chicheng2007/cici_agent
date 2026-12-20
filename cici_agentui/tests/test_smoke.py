@@ -707,7 +707,7 @@ def test_settings_menu_toggle_persist_and_quit(tmp_path, monkeypatch):
             assert sug.display is True
             content = str(sug.content)
             assert "self_tools" in content and "[关]" in content
-            assert "Agent 自己改工具" in content
+            assert "Agent 自己改工具" in content and "save_skill" in content
 
             await pilot.press("enter")     # 空 Enter 切换高亮项
             await pilot.pause()

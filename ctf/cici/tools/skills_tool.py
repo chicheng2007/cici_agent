@@ -35,6 +35,10 @@ def register(reg: Registry, ctx: BuildContext) -> None:
         return
 
     def handler(args: dict) -> str:
+        try:
+            book.reload()          # 技能没几个文件（毫秒级）：agent 刚写的也能立刻看到
+        except Exception:
+            pass
         name = str((args or {}).get("name") or "").strip()
         if not name:
             return render_text("skill", book.listing())

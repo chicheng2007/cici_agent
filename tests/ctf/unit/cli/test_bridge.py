@@ -17,6 +17,7 @@ from cici import __version__ as cici_version
 from cici.cli import bridge as bridge_mod
 from cici.cli.bridge import _load_resume, _stdin_reader
 from cici.core import Recorder
+from cici.skills import MAX_BODY, SkillBook, load_skills
 
 
 class TestStdinReader(unittest.TestCase):
@@ -199,6 +200,67 @@ class TestToolRuntime(unittest.TestCase):
         self.assertEqual(rt.dispatch("exec", {}), "call:exec")
         state["kernel"] = None
         self.assertIn("当前会话未就绪", rt.dispatch("update_tools", {"tools": ["py"]}))
+
+    def test_specs_for_save_skill_gating(self):
+        rt, state, _k, _events = self._rt(self_tools=False)
+        names = {s["function"]["name"] for s in rt.specs_for(["py", "skills"])[1]}
+        self.assertNotIn("update_tools", names)
+        self.assertNotIn("save_skill", names)
+        state["settings"]["self_tools"] = True
+        names = {s["function"]["name"] for s in rt.specs_for(["py", "skills"])[1]}
+        self.assertIn("update_tools", names)
+        self.assertIn("save_skill", names)
+        names_py = {s["function"]["name"] for s in rt.specs_for(["py"])[1]}
+        self.assertIn("update_tools", names_py)
+        self.assertNotIn("save_skill", names_py)
+
+    def test_save_skill_writes_user_dir_frontmatter_and_reloads(self):
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            builtin, user = base / "builtin", base / "user"
+            builtin.mkdir(); user.mkdir()
+            (builtin / "a.md").write_text("---\nname: a\n---\nA\n", encoding="utf-8")
+            dirs = [builtin, user]
+            book = SkillBook(load_skills(dirs), dirs=dirs)
+            rt, state, k, events = self._rt(self_tools=True)
+            rt.skill_book = book
+            rt.skill_dir = user
+            rt.apply(["py", "skills"], k)
+            msg = rt.dispatch("save_skill", {
+                "name": "my-skill", "when": "遇到 X", "tags": ["a", "b"],
+                "body": "步骤一\n步骤二"})
+            self.assertIn("已保存并生效", msg)
+            p = user / "my-skill.md"
+            self.assertTrue(p.exists())
+            text = p.read_text(encoding="utf-8")
+            self.assertIn("name: my-skill", text)
+            self.assertIn("when: 遇到 X", text)
+            self.assertIn("tags: a, b", text)
+            self.assertIn("步骤一", text)
+            self.assertNotIn(".tmp", " ".join(x.name for x in user.iterdir()))
+            self.assertIn("my-skill", book.listing())
+            self.assertIn("步骤一", book.get("my-skill"))
+
+    def test_save_skill_rejects_bad_name_and_big_body(self):
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            user = base / "user"
+            user.mkdir()
+            dirs = [user]
+            book = SkillBook(load_skills(dirs), dirs=dirs)
+            rt, _state, _k, _events = self._rt(self_tools=True)
+            rt.skill_book = book
+            rt.skill_dir = user
+            for bad in ("../x", "", "a/b", "x" * 41, "名字"):
+                msg = rt.dispatch("save_skill", {"name": bad, "body": "x"})
+                self.assertIn("name", msg)
+                self.assertTrue(any(x.name.endswith(".md") for x in user.iterdir()) is False)
+            msg = rt.dispatch("save_skill", {"name": "ok", "body": "x" * (MAX_BODY + 1)})
+            self.assertIn("超过", msg)
+            self.assertFalse((user / "ok.md").exists())
+            msg = rt.dispatch("save_skill", {"name": "ok", "body": "   "})
+            self.assertIn("body", msg)
+            self.assertFalse((user / "ok.md").exists())
 
     def test_handle_setting_ignores_unknown_key(self):
         rt, state, k, events = self._rt()

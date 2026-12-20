@@ -46,6 +46,7 @@ from __future__ import annotations
 import json
 import os
 import queue
+import re
 import sys
 import threading
 import time
@@ -54,7 +55,7 @@ from pathlib import Path
 from .. import __version__ as cici_version
 from ..core import Budget, Kernel, OpenAILLM, Recorder, Task, load_state
 from ..drivers import annotate_tool_result, make_check, system_prompt
-from ..skills import SkillBook, load_skills
+from ..skills import MAX_BODY, SkillBook, load_skills
 from ..tools import build
 from . import multi, runner
 
@@ -77,6 +78,16 @@ SPEC_UPDATE_TOOLS = {"type": "function", "function": {
                    "required": ["tools"]}}}
 
 
+SPEC_SAVE_SKILL = {"type": "function", "function": {
+    "name": "save_skill",
+    "description": "给自己新增/覆盖一条技能（写入 ~/.cici/skills/<name>.md，立即生效并留给以后的会话）。",
+    "parameters": {"type": "object", "required": ["name", "body"],
+                   "properties": {"name": {"type": "string"},
+                                  "when": {"type": "string"},
+                                  "tags": {"type": "array", "items": {"type": "string"}},
+                                  "body": {"type": "string"}}}}}
+
+
 def _clean_tools(sel) -> list[str]:
     if isinstance(sel, str):
         sel = sel.split(",")
@@ -94,11 +105,14 @@ def _clean_tools(sel) -> list[str]:
 class _ToolRuntime:
     """工具开关的唯一入口：按当前选择过滤全量 specs，维护 kernel.tools/tool_names 与 state。"""
 
-    def __init__(self, specs_all, dispatch_all, state: dict, emit=None):
+    def __init__(self, specs_all, dispatch_all, state: dict, emit=None,
+                 skill_book=None, skill_dir=None):
         self.specs_all = specs_all or []
         self.dispatch_all = dispatch_all
         self.state = state
         self.emit = emit or _emit
+        self.skill_book = skill_book
+        self.skill_dir = skill_dir
 
     def specs_for(self, sel):
         clean = _clean_tools(sel)
@@ -109,6 +123,8 @@ class _ToolRuntime:
                  if (s.get("function") or {}).get("name") in names]
         if self.state.get("settings", {}).get("self_tools"):
             specs = specs + [SPEC_UPDATE_TOOLS]
+            if "skills" in clean:
+                specs = specs + [SPEC_SAVE_SKILL]
         return clean, specs
 
     def apply(self, sel, kernel, notify: bool = True) -> str:
@@ -127,6 +143,8 @@ class _ToolRuntime:
                 + f"（{len(specs)} 个）")
 
     def dispatch(self, name, args):
+        if name == "save_skill":
+            return self._save_skill(args)
         if name == "update_tools":
             want = (args or {}).get("tools")
             if not isinstance(want, list) or not all(isinstance(x, str) for x in want):
@@ -138,6 +156,57 @@ class _ToolRuntime:
             self.emit({"kind": "status", "data": {"text": msg}})
             return msg
         return self.dispatch_all(name, args)
+
+    def _save_skill(self, args) -> str:
+        args = args if isinstance(args, dict) else {}
+        name = str(args.get("name") or "").strip()
+        body = args.get("body")
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,40}", name):
+            return "save_skill: name 必须匹配 ^[A-Za-z0-9_-]{1,40}$（不能含路径分隔符）"
+        if not isinstance(body, str) or not body.strip():
+            return "save_skill: body 不能为空"
+        if len(body.encode("utf-8")) > MAX_BODY:
+            return f"save_skill: body 超过 {MAX_BODY // 1024}KB 上限"
+        when = args.get("when")
+        when = " ".join(str(when).splitlines()).strip() if when else ""
+        raw_tags = args.get("tags")
+        if isinstance(raw_tags, str):
+            raw_tags = re.split(r"[,，]", raw_tags)
+        tags: list[str] = []
+        if isinstance(raw_tags, (list, tuple)):
+            for t in raw_tags:
+                t2 = " ".join(str(t).splitlines()).strip()
+                if t2:
+                    tags.append(t2)
+        base = Path(self.skill_dir) if self.skill_dir else runner.user_skills_dir()
+        lines = ["---", f"name: {name}"]
+        if when:
+            lines.append(f"when: {when}")
+        if tags:
+            lines.append("tags: " + ", ".join(tags))
+        lines.append("---")
+        text = "\n".join(lines) + "\n" + body.strip() + "\n"
+        try:
+            base.mkdir(parents=True, exist_ok=True)
+            path = base / f"{name}.md"
+            tmp = base / f".{name}.md.tmp"
+            try:
+                tmp.write_text(text, encoding="utf-8")
+                os.replace(tmp, path)
+            finally:
+                try:
+                    if tmp.exists():
+                        tmp.unlink()
+                except OSError:
+                    pass
+        except OSError as e:
+            return f"save_skill: 写入失败：{type(e).__name__}: {e}"
+        if self.skill_book is not None:
+            try:
+                self.skill_book.reload()
+            except Exception:
+                pass
+        return f"已保存并生效：{path}（用 skill({name}) 可读）"
 
 
 def _handle_setting(state: dict, key: str, on: bool, apply_tools, emit=None) -> bool:
@@ -325,7 +394,9 @@ def bridge(args) -> int:
                    "data": {"error": f"复制工作区失败：{type(e).__name__}: {e}"}})
             return 1
 
-    skill_book = SkillBook(load_skills(runner.skills_dir()))
+    user_skills = runner.user_skills_dir()
+    skill_dirs = [runner.skills_dir(), user_skills]
+    skill_book = SkillBook(load_skills(skill_dirs), dirs=skill_dirs)
     specs_all, dispatch_all = build(
         ws, run_dir / "artifacts", tools=ALL_TOOLS,
         skills=skill_book if len(skill_book) else None)
@@ -343,7 +414,8 @@ def bridge(args) -> int:
     if raw_tools is None:
         raw_tools = "py,elf_evidence,skills"
     initial_sel = _clean_tools(raw_tools)
-    tool_rt = _ToolRuntime(specs_all, dispatch_all, state, _emit)
+    tool_rt = _ToolRuntime(specs_all, dispatch_all, state, _emit,
+                           skill_book=skill_book, skill_dir=user_skills)
     _apply_tools = tool_rt.apply
     _dispatch = tool_rt.dispatch
 

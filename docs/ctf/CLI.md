@@ -87,7 +87,10 @@ python3 -m cici bridge --workdir ./work --model deepseek-flash [--multi 3] [--to
   `exec` 永远在）。
 - stdin `{"type":"setting","key":"self_tools","on":true}`：开关「Agent 自己改工具」（默认关；未知 key 忽略）；
   打开时单 agent 会话挂 `update_tools` 工具，agent 可用 `{"tools":[...]}` 自改本会话工具集（会替换列表；
-  非法参数返回错误文本不崩）；仅单 agent 交互会话，multi 不接。
+  非法参数返回错误文本不崩）；若当前工具含 `skills` 还挂 `save_skill`（写技能到用户目录并立即生效）；
+  仅单 agent 交互会话，multi 不接。
+- 技能目录：内置 `ctf/skills/` + 用户/agent 自写 `~/.cici/skills/`（`CICI_USER_SKILLS` 可覆盖，home 下
+  `git pull` 清不掉）；多目录合并加载、同名用户优先；`skill()` 每次调用前自动 reload。
 - stdin `{"type":"tools","list":["py","disasm"]}`：直接替换当前工具集（去重保序、未知名字丢弃、`exec` 永远在）；
   工具集变化会 emit `{"kind":"tools","data":{"tools":[...]}}`。
 - `ready` 事件：

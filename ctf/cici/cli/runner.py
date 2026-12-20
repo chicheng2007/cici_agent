@@ -60,6 +60,12 @@ def skills_dir() -> Path:
         return bundled
     return ROOT / "skills"
 
+
+def user_skills_dir() -> Path:
+    """agent/用户自写技能目录（home，git pull 清不掉）；CICI_USER_SKILLS 可覆盖。"""
+    env = (os.environ.get("CICI_USER_SKILLS") or "").strip()
+    return Path(env) if env else (Path.home() / ".cici" / "skills")
+
 #: 元 / 百万 token。官方价目（2026-12-08 查）。隐式缓存命中按输入单价 20% 计。
 MODEL_PRICES = {
     "deepseek-flash": dict(price_in=2.0, price_in_cached=0.04, price_out=8.0),

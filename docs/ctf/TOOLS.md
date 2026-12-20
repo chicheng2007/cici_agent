@@ -37,11 +37,19 @@
 | `http` | HTTP 请求：cookie 跨调用保留（像浏览器），4xx/5xx 照常返回（v0.14.0） | `http` |
 | `session` | PTY 交互会话，`action=start/send/recv/close`（v0.13.0 四个并成一个，仅 POSIX） | `pty` |
 | `skill` | 不带 `name` 列技能、带 `name` 取正文（v0.13.0 两个并成一个） | `skills` |
+| `save_skill` | 新增/覆盖一条用户技能（写 `~/.cici/skills/<name>.md`，立即生效；仅 bridge 且 `self_tools` 开 + 工具含 `skills`；v0.41.0） | `skills` + `self_tools` |
 | `get_hint` | 分步提示（`hint_library` 非空才有） | `hint` |
 | MCP 工具 | `mcp__<server>__<tool>` | `mcp` |
 
 14 题 challenge.yaml 未改（v0.30.0）；想保留旧的文件工具体验，在 `tools:` 里加 `files`。
 工具越少，模型选错的概率越低（国模在 >6 时开始选错）。
+
+**用户技能目录（v0.41.0）**：技能从内置 `ctf/skills/` 与用户/agent 自写 `~/.cici/skills/`
+（`CICI_USER_SKILLS` 可覆盖）合并加载，同名时用户目录优先；`skill()` 每次调用前自动 reload，
+agent 刚写的技能下一次调用即可见。`save_skill(name, body, when?, tags?)` 仅在 cici bridge 单 agent
+交互会话且 `self_tools` 开、当前工具含 `skills` 时挂出：校验 `name`（`^[A-Za-z0-9_-]{1,40}$`）与
+body（非空、≤ 32KB），写 frontmatter（name/when/tags）+ 正文到用户目录（tmp + `os.replace` 原子写，
+不碰仓库 `ctf/skills/`），成功后 reload，返回「已保存并生效：<path>（用 skill(<name>) 可读）」。
 
 **不提供**：`grep`、`glob`、`http`。
 理由：`exec` 能覆盖，减少工具选择成本；`http` 留到 web 阶段作为独立能力引入。

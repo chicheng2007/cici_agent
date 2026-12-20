@@ -1,6 +1,6 @@
 # CTF agent 缺口清单
 
-> 记录：2026-12-20 · 对照 `ctf/`（v0.40.1）现状盘点；测试 468 unittest + 373 pytest
+> 记录：2026-12-20 · 对照 `ctf/`（v0.41.0）现状盘点；测试 475 unittest + 373 pytest
 > 现有：多步循环（预算 / 预算耗尽收尾 / 停滞 / 脱困 / 压缩 / 交互）+ 多 solver 并行（run/bridge --multi、TUI /multi）+ 工具（`exec`、`read_file`、`write_file`、`list_dir`、`session` PTY 会话工具、`py` 常驻解释器、`elf_evidence` ELF 静态证据采集、`disasm` 反汇编、`http` HTTP 工具、MCP 工具、`get_hint`、`skill`）+ 14 道题（11 misc + web1 + 2 crypto，flag 判据自动判）+ writeup / compare / bench / resume / probe。
 
 ## 缺口（按重要度）
@@ -16,6 +16,7 @@
 
 ## 已补（近期落地，均有 commit / CHANGELOG 佐证）
 
+- **agent 自加技能** → v0.41.0（用户技能目录 `~/.cici/skills/`（`CICI_USER_SKILLS` 可覆盖）+ 内置 `ctf/skills/` 多目录合并、同名用户优先；`skill()` 调用前热载；`save_skill` 仅 `self_tools` 开且所选工具含 `skills`，原子写 frontmatter + 正文，立即生效；AgentUI v0.13.1 文案）
 - **start-tui 自动进 Windows Terminal** → v0.40.1（issue #3：不在 WT 内且 wt.exe 可用时 wt 重开自己，失败/不存在/非 0 降级原地跑；`-NoWt` / `CICI_NO_WT=1` 可关；lnk 不变）
 - **TUI /settings + 工具集持久化** → v0.40.0（bridge `--tools` / `update_tools` 自改工具 / stdin `setting`·`tools` / `ready.settings`·`tools` / `tools` 事件；`~/.cici_tui_settings.json` 存 self_tools 与工具集，不在仓库里；AgentUI v0.13.0 `/settings` 菜单）
 - **TUI 显示引擎名和版本** → v0.39.0（bridge `ready` 增 `engine`/`engine_version` 可选字段；AgentUI v0.12.0 顶栏 + ready 行显示，默认标题 `Cici AgentUI`，旧后端无字段保持空白）

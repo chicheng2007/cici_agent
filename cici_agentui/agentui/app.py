@@ -53,7 +53,7 @@ LOGO_SMALL = "\n".join([
 
 # /settings 菜单项：(key, 标题, 说明)
 SETTINGS_ITEMS = [
-    ("self_tools", "Agent 自己改工具", "打开后 agent 可调用 update_tools 自己开关工具（默认关）"),
+    ("self_tools", "Agent 自己改工具", "打开后 agent 可调用 update_tools / save_skill 自己改工具与技能（默认关）"),
 ]
 
 # (name, args, 说明)

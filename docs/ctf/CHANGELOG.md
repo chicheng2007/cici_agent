@@ -2,6 +2,36 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本约定见 `VERSIONING.md`。
 
+## [0.41.0] - 2026-12-20
+
+**agent 自加技能：用户技能目录 `~/.cici/skills/`（`CICI_USER_SKILLS` 可覆盖）+ 多目录加载（同名用户优先内置）+ `skill()` 调用前热载；`save_skill` 挂在 `self_tools` 且所选工具含 `skills` 时，agent 写技能立即生效并留给以后会话。**
+unittest 468 → 475（+7：多目录/热载 4 + save_skill 3），pytest 373 不变，cici_agentui 74 不变（仅描述文案，v0.13.1），core-pi 277（+11 subtests）不变。
+
+### 新增 / 变更
+
+- **`cici/skills.py`**：
+  - `load_skills(dirs)` 支持单目录或多目录（`load_all_skills` 别名）；按传入顺序加载，
+    后面的同名技能覆盖前面的（`[内置 ctf/skills/, 用户 ~/.cici/skills/]` → 用户优先）；
+    单目录调用与旧行为一致
+  - `SkillBook(skills, dirs=None)` 记住 `dirs`，新增 `reload()` 重新 `load_skills(self.dirs)`
+  - 坏 frontmatter / 空正文仍跳过，不打断加载
+- **`cici/cli/runner.py`**：新增 `user_skills_dir()`（`CICI_USER_SKILLS` 覆盖，否则
+  `~/.cici/skills`；home 下，`git pull` 清不掉）；`skills_dir()` 保持内置目录
+- **`cici/tools/skills_tool.py`**：`skill` handler 每次调用前 `book.reload()`（毫秒级），
+  agent 刚写的技能下一次 `skill()` 直接可见，无需重启
+- **`cici/cli/bridge.py`**：
+  - skill_book 改为从 `[runner.skills_dir(), runner.user_skills_dir()]` 加载并把 dirs 传给 SkillBook
+  - 新增 `SPEC_SAVE_SKILL` / `_ToolRuntime._save_skill`：仅 `self_tools` 开 **且** 当前工具含
+    `skills` 时出现在 `specs_for`；`name` 必须匹配 `^[A-Za-z0-9_-]{1,40}$`（防路径穿越）、
+    `body` 非空且 ≤ `skills.MAX_BODY`（32KB）、`when`/`tags` 可选；写 frontmatter（name/when/tags）
+    + 正文到用户技能目录（`tmp` + `os.replace` 原子写，不留 `.tmp`）；成功后 `book.reload()`，
+    返回「已保存并生效：<path>（用 skill(<name>) 可读）」；非法输入/写失败返回错误文本不崩
+  - 只写 `~/.cici/skills/`，不碰 repo `ctf/skills/`；multi 不接
+- **AgentUI v0.13.1**：`SETTINGS_ITEMS` 的 `self_tools` 描述更新为
+  「打开后 agent 可调用 update_tools / save_skill 自己改工具与技能（默认关）」；逻辑不变
+- 测试 +7：`test_skills.py` 多目录用户覆盖/`reload()`/skill 工具热载/`user_skills_dir`；
+  `test_bridge.py` `save_skill` 落盘+frontmatter+reload、非法 name/超限 body、`specs_for` gating
+
 ## [0.40.1] - 2026-12-20
 
 **`start-tui.ps1` 自动进 Windows Terminal，失败降级（issue #3）：不在 WT 内且 `wt.exe` 可用时用 wt 重开自己；wt 拉不起来（不存在 / 抛异常 / 非 0 退出）就在当前经典窗口继续跑，不弹错。**

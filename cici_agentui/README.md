@@ -52,7 +52,8 @@ cici bridge 在 multi 模式下每条用户消息独立 fan-out、无跨轮记�
 不带 tag 时会弹出可续跑记录菜单（按 mtime 倒序的滚动窗口：`↑↓` 选、数字或 Enter 确认、`q`/Esc 取消，
 也可直接输入 tag）；有 tag 时仍直接续跑。
 `/settings` 打开设置菜单（`↑↓` 选、数字或 Enter 切换、`q`/Esc 退出）：第一项 `self_tools`
-「Agent 自己改工具」（默认关；打开后 cici bridge 给单 agent 会话挂 `update_tools`，agent 可自改工具集）。
+「Agent 自己改工具」（默认关；打开后 cici bridge 给单 agent 会话挂 `update_tools` 和 `save_skill`，
+agent 可自改工具集，并在工具含 `skills` 时把新技能写到 `~/.cici/skills/` 立即生效、以后会话沿用）。
 设置与 agent 改过的工具集持久化在 `~/.cici_tui_settings.json`（用户主目录，不在仓库里，`/update`
 拉代码不会清）；下次 `/restart`、重开 TUI 自动沿用（multi 不接 self_tools/update_tools）。
 `/update` 在后台执行 `git pull --ff-only` 更新仓库，结果显示为一行系统消息；
