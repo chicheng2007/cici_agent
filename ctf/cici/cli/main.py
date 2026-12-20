@@ -19,7 +19,7 @@ from .. import __version__
 from ..core import Kernel, OpenAILLM, Recorder, Task, Budget
 from ..drivers import annotate_tool_result, make_check, system_prompt, write_writeup
 from ..tools import build
-from . import bridge, chat, config, runner
+from . import bridge, chat, config, multi, runner
 
 
 def _load_mcp(path: str | None) -> list:
@@ -85,27 +85,37 @@ def cmd_run(args) -> int:
             base = f"{args.tag}-{m}-{k}" if args.tag else f"{ch.name}-{m}-{k}"
             tag = base + (f"-r{r}" if reps > 1 else "")
             print(f"== {tag}")
+            spec = runner.RunSpec(
+                challenge_dir=ch.path, expect=ch.expect, expect_sha256=ch.expect_sha256, flag=ch.flag,
+                model=m, hint=v,
+                hint_name=k, tag=tag, force=args.force,
+                stagnation_threshold=(args.stagnation if args.stagnation is not None
+                                      else ch.stagnation_threshold),
+                stagnation_window=ch.stagnation_window,
+                hints_library=ch.hint_library, hint_budget=ch.hint_budget,
+                escape_hint="" if args.no_escape else ch.escape_hint,
+                escape_skill="" if args.no_escape else ch.escape_skill,
+                escape_after=ch.escape_after,
+                pty=ch.pty, secret_files=ch.secret_files, tools=ch.tools,
+                steps=steps, cost=cost, seconds=seconds,
+                reasoning_effort=args.reasoning_effort,
+                temperature=args.temperature,
+                thinking_hint=ch.thinking_hint,
+                repeat_block_after=ch.repeat_block_after,
+                budget_wrapup=ch.budget_wrapup,
+                mcp_servers=_load_mcp(args.mcp_config),
+            )
+            if args.multi and args.multi >= 2:
+                res = multi.run_multi(spec, args.multi,
+                                      on_event=None if args.quiet else _print_event)
+                print(f"  → multi {args.multi}: winner={res['winner']} " + " | ".join(
+                    f"s{s['i']} {s['reason']} {s['steps']}步 ¥{s['cost']:.4f}"
+                    for s in res["solvers"]))
+                if res["winner_row"]:
+                    rows.append(res["winner_row"])
+                continue
             try:
-                s = runner.run_once(runner.RunSpec(
-                    challenge_dir=ch.path, expect=ch.expect, expect_sha256=ch.expect_sha256, flag=ch.flag,
-                    model=m, hint=v,
-                    hint_name=k, tag=tag, force=args.force,
-                    stagnation_threshold=(args.stagnation if args.stagnation is not None
-                                          else ch.stagnation_threshold),
-                    stagnation_window=ch.stagnation_window,
-                    hints_library=ch.hint_library, hint_budget=ch.hint_budget,
-                    escape_hint="" if args.no_escape else ch.escape_hint,
-                    escape_skill="" if args.no_escape else ch.escape_skill,
-                    escape_after=ch.escape_after,
-                    pty=ch.pty, secret_files=ch.secret_files, tools=ch.tools,
-                    steps=steps, cost=cost, seconds=seconds,
-                    reasoning_effort=args.reasoning_effort,
-                    temperature=args.temperature,
-                    thinking_hint=ch.thinking_hint,
-                    repeat_block_after=ch.repeat_block_after,
-                    budget_wrapup=ch.budget_wrapup,
-                    mcp_servers=_load_mcp(args.mcp_config),
-                ), on_event=None if args.quiet else _print_event)
+                s = runner.run_once(spec, on_event=None if args.quiet else _print_event)
             except runner.RunnerError as e:
                 print(f"  ! {e}")
                 continue
@@ -312,6 +322,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("challenge")
     p.add_argument("--model", action="append", help="覆盖 challenge.yaml 的 models")
     p.add_argument("--hint", help="只跑指定 hint（A/B/C，逗号分隔）")
+    p.add_argument("--multi", type=int, default=0,
+                   help="多 solver 并行下注（N>=2 启用，默认关）：每 solver 一个方向卡+独立 tag/别名，先出 flag 即软停其他")
     p.add_argument("--steps", type=int, default=None,
                    help="步数上限（默认用 challenge.yaml；0 或负数 = 不限）")
     p.add_argument("--cost", type=float, default=None, help="覆盖成本上限，元（默认不限）")
@@ -365,6 +377,8 @@ def build_parser() -> argparse.ArgumentParser:
                    help="步数上限（默认不限；0 或负数 = 不限）")
     p.add_argument("--cost", type=float, default=None, help="成本上限，元（默认不限）")
     p.add_argument("--seconds", type=float, default=None, help="时间上限，秒（默认不限）")
+    p.add_argument("--multi", type=int, default=0,
+                   help="多 solver 并行下注（N>=2 启用，默认关）：每 solver 一个方向卡+独立 tag/别名，先出 flag 即软停其他")
     p.add_argument("--reasoning-effort", choices=["low", "high", "max"], default=None,
                    help="推理强度（默认 high；环境变量 CICI_REASONING_EFFORT 可覆盖）")
     p.set_defaults(func=cmd_bridge)

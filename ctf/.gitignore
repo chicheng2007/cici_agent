@@ -4,7 +4,7 @@ __pycache__/
 venv/
 .env
 runs/
-.cici-work
+.cici-work*
 artifacts/
 *.jsonl
 .DS_Store

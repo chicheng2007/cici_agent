@@ -90,6 +90,9 @@ class SubprocessJsonlBackend(Backend):
     def set_budget(self, steps=None, cost=None, seconds=None) -> None:
         self._write(protocol.encode_budget(steps=steps, cost=cost, seconds=seconds))
 
+    def set_multi(self, n: int) -> None:
+        self._write(protocol.encode_multi(n))
+
     def shutdown(self) -> None:
         proc = self._proc
         if proc is None or proc.poll() is not None:

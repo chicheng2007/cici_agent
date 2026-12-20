@@ -33,6 +33,15 @@ python3 -m cici run challenges/misc5 --repeats 3
 
 # 显式开启预算上限（默认不限；challenge.yaml 写了 budget: 才按写的来）
 python3 -m cici run challenges/misc5 --steps 20 --cost 1.5 --seconds 600
+
+# 多 solver 并行下注（N>=2 启用，默认关）：方向卡 static/dynamic/structure，
+# 每 solver 独立 runs/<tag>-s{i>/ 与 cwd 别名；--cost C 每 solver 分 C/N，
+# --steps/--seconds 每 solver 各自一份；先出 flag 即软停其余，汇总落 runs/multi-<tag>.json
+python3 -m cici run challenges/misc5 --multi 3 --cost 1.5
+
+# bridge（TUI/桌面端 JSONL 桥）启动时开启 / 运行中经 stdin 切换
+python3 -m cici bridge --workdir ./work --model deepseek-flash --multi 3
+# stdin: {"type":"multi","n":3} 开启；{"type":"multi","n":0} 关闭；multi 每次用户消息独立 fan-out
 ```
 
 跑完会打印聚合表（`+-` 后是标准差）：
@@ -194,6 +203,8 @@ runs/<tag>/
 cici/cli/
 ├── config.py   challenge.yaml 解析与校验（Challenge / BudgetCfg / validate）
 ├── runner.py   run_once()：Kernel + tools + driver；价格表与 provider 推断
+├── multi.py    多 solver 并行编排（run = run_multi；先出即软停；runs/multi-<tag>.json）
+├── bridge.py   TUI/桌面端 JSONL over stdio 桥（支持 multi / cancel / budget）
 ├── probe.py    供应商体检（usage 字段 / tool_calls / thinking / 跨模型）
 └── main.py     argparse 子命令
 cici/__main__.py   python3 -m cici

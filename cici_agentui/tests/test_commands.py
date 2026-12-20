@@ -6,8 +6,8 @@ from agentui.app import COMMANDS, HELP_TEXT, match_commands
 
 def test_match_commands_slash_lists_all_commands():
     sugs = match_commands("/")
-    assert [c[0] for c in sugs] == ["help", "clear", "restart", "step", "update", "login", "quit"]
-    assert len(sugs) == 7
+    assert [c[0] for c in sugs] == ["help", "clear", "restart", "step", "multi", "update", "login", "quit"]
+    assert len(sugs) == 8
 
 
 def test_match_commands_prefix_and_non_command():

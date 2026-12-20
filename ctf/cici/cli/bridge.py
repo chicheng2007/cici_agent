@@ -8,6 +8,8 @@
                                        内核 reason="interrupted"，桥发 finished 并退出）
     stdin  <- {"type":"budget","steps":60}  → 运行时改预算（字段可省：steps/cost/seconds/tokens；
                                             0/null = 不限）；下一步生效（不打断当前步）
+    stdin  <- {"type":"multi","n":3}   → 设多 solver 并行（N>=2 启用；0/1 关，默认关）；
+                                          multi 模式每条用户消息独立 fan-out，不保留跨轮对话记忆
     stdout -> {"kind":"ready","run":"chat-20261209-150000","workspace":"..."}
     stdout -> {"kind":"tool_start","step":1,"data":{...}}
     stdout -> {"kind":"assistant","step":1,"data":{"content":"..."}}
@@ -22,7 +24,10 @@ cancel 语义：软停。正在跑的模型调用/工具会跑完当前这一步
 为什么单独做一个命令：桌面端（Rust）只需要「spawn + 逐行读写」，
 不用解析终端里的自然语言输出，也不用 PTY。
 
-    python3 -m cici bridge --workdir ./work --model deepseek-flash
+    python3 -m cici bridge --workdir ./work --model deepseek-flash [--multi 3]
+
+multi 模式：每条用户消息 = 一次独立 multi 跑（每个 solver 一份 workspace 拷贝
+runs/<tag>-m{k}-s{i}/workspace），无跨轮对话记忆；要连续对话用 TUI /multi off。
 """
 from __future__ import annotations
 
@@ -38,7 +43,7 @@ from ..core import Budget, Kernel, OpenAILLM, Recorder, Task
 from ..drivers import annotate_tool_result, make_check, system_prompt
 from ..skills import SkillBook, load_skills
 from ..tools import build
-from . import runner
+from . import multi, runner
 
 # Windows 上 Python 的 stdin/stdout 走管道时默认是 cp936（GBK），
 # 不是 UTF-8。桌面端发的是 UTF-8 JSON，不显式改就会变成「浣犲ソ」这种乱码。
@@ -61,7 +66,8 @@ def _emit(obj: dict) -> None:
             pass          # 前端关了，不用闹
 
 
-def _stdin_reader(inbox: "queue.Queue[str | None]", on_cancel=None, on_budget=None) -> None:
+def _stdin_reader(inbox: "queue.Queue[str | None]", on_cancel=None, on_budget=None,
+                  on_multi=None) -> None:
     """把 stdin 的 JSON 行翻译成 inbox 消息。"""
     for line in sys.stdin:
         line = line.strip()
@@ -82,6 +88,14 @@ def _stdin_reader(inbox: "queue.Queue[str | None]", on_cancel=None, on_budget=No
         if kind == "budget":
             if on_budget is not None:
                 on_budget(obj)
+            continue
+        if kind == "multi":
+            if on_multi is not None:
+                try:
+                    n = int(obj.get("n") or 0)
+                except (TypeError, ValueError):
+                    n = 0
+                on_multi(n)
             continue
         if kind == "user":
             text = obj.get("text")
@@ -149,11 +163,32 @@ def bridge(args) -> int:
     llm = OpenAILLM(base_url=runner.base_url_for(provider, env), api_key=key,
                     model=model, timeout=300, thinking=runner.thinking_supported(provider),
                     reasoning_effort=getattr(args, "reasoning_effort", None))
-    rec = Recorder(run_dir / "transcript.jsonl", model=model)
     inbox: queue.Queue[str | None] = queue.Queue()
     budget = Budget(steps=(args.steps if (args.steps or 0) > 0 else None),
                     cost=args.cost, seconds=args.seconds,
                     **runner.MODEL_PRICES.get(model, runner.FALLBACK_PRICE))
+    state = {"multi": max(0, int(getattr(args, "multi", 0) or 0)),
+             "cancel": threading.Event(), "kernel": None}
+
+    def _forward_event(e) -> None:
+        _emit({"kind": e.kind, "step": e.step,
+               "data": getattr(e, "data", None)})
+
+    def _make_kernel():
+        rec = Recorder(run_dir / "transcript.jsonl", model=model)
+        k = Kernel(
+            llm=llm, dispatch=dispatch, tools=specs,
+            system=system_prompt(ws, has_skills=bool(len(skill_book)),
+                                 tools=specs, model=model, provider=provider,
+                                 wsl=(os.name == "nt")),
+            after_dispatch=annotate_tool_result,
+            replay_reasoning=False,
+            recorder=rec,
+            on_event=_forward_event,
+            inbox=inbox,
+            interactive=True,
+        )
+        return k, rec
 
     def _on_budget(d: dict) -> None:
         for k in ("steps", "cost", "seconds", "tokens"):
@@ -161,59 +196,127 @@ def bridge(args) -> int:
                 v = d[k]
                 setattr(budget, k, None if v in (None, 0) else v)
 
-    kernel = Kernel(
-        llm=llm, dispatch=dispatch, tools=specs,
-        system=system_prompt(ws, has_skills=bool(len(skill_book)),
-                             tools=specs, model=model, provider=provider,
-                             wsl=(os.name == "nt")),
-        after_dispatch=annotate_tool_result,
-        replay_reasoning=False,
-        recorder=rec,
-        on_event=lambda e: _emit({"kind": e.kind, "step": e.step,
-                                  "data": getattr(e, "data", None)}),
-        inbox=inbox,
-        interactive=True,
-    )
+    def _stop_single() -> None:
+        k = state.get("kernel")
+        if k is not None:
+            try:
+                k.request_stop()
+            except Exception:
+                pass
+
+    def _on_cancel() -> None:
+        state["cancel"].set()
+        _stop_single()
+
+    def _on_multi(n: int) -> None:
+        state["multi"] = max(0, int(n or 0))
+        if state["multi"] >= 2:
+            _stop_single()          # 让当前单 agent 交互回合收尾，转到 multi 循环
+
+    kernel, rec = _make_kernel()
+    single_used = False
 
     _emit({"kind": "ready", "run": tag, "workspace": str(ws),
            "model": model, "transcript": str(run_dir / "transcript.jsonl")})
 
     threading.Thread(target=_stdin_reader,
-                     args=(inbox, kernel.request_stop, _on_budget), daemon=True).start()
+                     args=(inbox, _on_cancel, _on_budget, _on_multi), daemon=True).start()
 
     before = _snapshot(ws)      # 跑之前有哪些文件（用来算交付物）
-
-    # 没有开场白时，等用户的第一条消息当 instruction。
-    # 不能给个默认值（比如 "你好"）——那样用户自己再说一句，历史里就有两条了。
     instruction = (args.task or "").strip()
-    if not instruction:
-        first = inbox.get()
-        if first is None:
-            _emit({"kind": "finished", "data": {
-                "reason": "interrupted", "steps": 0, "cost": 0.0,
-                "answer": None, "usage": {}, "run": tag,
-            }})
-            return 0
-        instruction = first
+    k_multi = 0
+
+    def _finished_interrupted() -> int:
+        _emit({"kind": "finished", "data": {
+            "reason": "interrupted", "steps": 0, "cost": 0.0,
+            "answer": None, "usage": {}, "run": tag,
+        }})
+        return 0
 
     try:
-        result = kernel.run(Task(
-            instruction=instruction,
-            workspace=ws,
-            success=make_check(args.check) if args.check else None,
-            budget=budget,
-        ))
-    except Exception as e:              # 桥不能把 traceback 甩给前端
-        _emit({"kind": "fatal", "data": {"error": f"{type(e).__name__}: {e}"}})
-        return 1
-    finally:
-        kernel.close()
+        while True:
+            if state["multi"] >= 2:
+                # multi：每条用户消息 = 一次独立 fan-out，无跨轮对话记忆
+                if kernel is not None and not single_used:
+                    try:
+                        kernel.close()
+                    except Exception:
+                        pass
+                    kernel = None
+                    rec = None
+                    state["kernel"] = None
+                text = instruction or None
+                instruction = ""
+                if text is None:
+                    text = inbox.get()
+                if text is None:
+                    return _finished_interrupted()
+                if state["multi"] < 2:
+                    instruction = text
+                    continue
+                state["cancel"].clear()
+                base_tag = f"{tag}-m{k_multi}"
+                res = multi.run_multi(runner.RunSpec(
+                    challenge_dir=ws, instruction=text, expect="", expect_sha256="",
+                    flag="", model=model, tag=base_tag,
+                    tools=["py", "elf_evidence", "skills"],
+                    steps=(args.steps if (args.steps or 0) > 0 else None),
+                    cost=args.cost, seconds=args.seconds,
+                    reasoning_effort=getattr(args, "reasoning_effort", None),
+                    temperature=getattr(args, "temperature", None),
+                    budget_wrapup=True,
+                ), n=state["multi"], on_event=_forward_event, stop_flag=state["cancel"])
+                k_multi += 1
+                _emit({"kind": "assistant", "data": {
+                    "text": str(res["winner_row"].get("answer") or "")}})
+                _emit({"kind": "status", "data": {"text": "multi: " + " | ".join(
+                    f"s{s['i']} {s['reason']} {s['steps']}步 ¥{s['cost']:.4f}"
+                    for s in res["solvers"])}})
+                _emit({"kind": "ask", "data": {"text": ""}})      # 等下一句
+                continue
 
-    # 内核自己会 emit done；这里用 finished 带汇总，避免同名冲突
-    _emit({"kind": "finished", "data": {
-        "reason": result.reason, "steps": result.steps,
-        "cost": result.cost, "answer": result.answer,
-        "usage": result.usage, "run": tag,
-        "files": _deliverables(ws, before),
-    }})
-    return 0
+            # 单 agent 交互模式（multi 关闭时与原路径一致）
+            if kernel is None or single_used:
+                kernel, rec = _make_kernel()
+                single_used = False
+            state["kernel"] = kernel          # 等首句期间 cancel / multi 也能软停
+            if not instruction:
+                first = inbox.get()
+                if first is None:
+                    return _finished_interrupted()
+                instruction = first
+            if state["multi"] >= 2:
+                continue                      # 刚切到 multi：这句留给 multi 循环
+            single_used = True
+            try:
+                result = kernel.run(Task(
+                    instruction=instruction,
+                    workspace=ws,
+                    success=make_check(args.check) if args.check else None,
+                    budget=budget,
+                ))
+            except Exception as e:            # 桥不能把 traceback 甩给前端
+                _emit({"kind": "fatal", "data": {"error": f"{type(e).__name__}: {e}"}})
+                return 1
+            finally:
+                state["kernel"] = None
+                kernel.close()
+                kernel = None
+                rec = None
+            instruction = ""
+            if state["multi"] >= 2:
+                continue                      # 被 /multi 切走：不结束会话，进入多 solver
+            # 内核自己会 emit done；这里用 finished 带汇总，避免同名冲突
+            _emit({"kind": "finished", "data": {
+                "reason": result.reason, "steps": result.steps,
+                "cost": result.cost, "answer": result.answer,
+                "usage": result.usage, "run": tag,
+                "files": _deliverables(ws, before),
+            }})
+            return 0
+    finally:
+        if kernel is not None:
+            try:
+                kernel.close()
+            except Exception:
+                pass

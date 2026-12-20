@@ -34,6 +34,7 @@ COMMANDS = [
     ("clear", "", "清屏（仅界面，不影响后端）"),
     ("restart", "", "重启后端连接"),
     ("step", "<N|off>", "临时设步数上限（本会话）"),
+    ("multi", "<N|off>", "多 solver 并行（off = 关，默认关）"),
     ("update", "", "git pull 更新仓库（重启 TUI 生效）"),
     ("login", "[平台]", "配置 API key / 设默认 API"),
     ("quit", "", "退出（Ctrl+Q / 空闲 esc×2）"),
@@ -384,6 +385,8 @@ class AgentUI(App):
             self._restart_backend()
         elif name == "step":
             self._cmd_step(arg.strip())
+        elif name == "multi":
+            self._cmd_multi(arg.strip())
         elif name == "update":
             self._sys(f"[{DIM}]↻ 正在更新仓库：git pull …[/]")
             threading.Thread(target=self._do_update, daemon=True).start()
@@ -433,6 +436,17 @@ class AgentUI(App):
             self._sys(f"[dim]步数上限 → {n}（下一步生效）[/]")
             return
         self._sys(f"[{ERR}]用法：/step <N|off>（例如 /step 60 或 /step off）[/]", ERR, "sys-err")
+
+    def _cmd_multi(self, arg: str) -> None:
+        n = 0 if arg.lower() in ("off", "0", "") else None
+        if n is None:
+            try:
+                n = int(arg)
+            except ValueError:
+                self._sys("用法：/multi <N|off>", ERR)
+                return
+        self.backend.set_multi(max(0, n))
+        self._sys(f"[{DIM}]· 多 solver 并行：{'关' if n < 2 else f'{n} 个'}[/]")
 
     # ---------- /login ----------
     @staticmethod

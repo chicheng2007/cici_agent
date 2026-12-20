@@ -12,7 +12,7 @@ finished …），但负载字段不同，必须在这里翻译成 protocol 规�
   {"kind":"finished","data":{...汇总...}}       丢弃（内核 done 已经结束过回合）
   {"kind":"user_input",...}                     丢弃（界面已渲染用户消息）
 
-输入方向：{"type":"user","text"}、{"type":"exit"}、{"type":"cancel"}。
+输入方向：{"type":"user","text"}、{"type":"exit"}、{"type":"cancel"}、{"type":"multi","n":N}。
 cancel 是软停：bridge 调 kernel.request_stop()，当前模型调用/工具跑完这一步后内核发
 done(reason="interrupted")、桥发 finished 并退出——本次 bridge 会话结束，要继续聊
 需 /restart 重连新会话。

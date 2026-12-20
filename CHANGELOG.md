@@ -52,10 +52,11 @@
 | `0.2.0` | 2026-12-08 | 内核评审（Cici内核评审意见与可行方案.md）落地。骨架未动，只修正确性、返回顺序、 |
 | `0.1.0` | 2026-12-08 | - 内核 cici/core/kernel.py：单线程多轮循环，run(Task) / resume(path) / request_stop() 三个入口。 |
 
-## CTF 版 Cici（agent 线，当前 v0.35.0）
+## CTF 版 Cici（agent 线，当前 v0.36.0）
 
 | 版本 | 日期 | 更新说明 |
 |---|---|---|
+| `0.36.0` | 2026-12-20 | 多 solver 并行下注（对齐 prtseek chat.go:131）：`run --multi N` / `bridge --multi N` / TUI `/multi <N\|off>`，默认关；方向卡、独立 tag/别名/workspace、cost 按 C/N，先出 flag 即软停其余；`runs/multi-<tag>.json`；测试 456。 |
 | `0.35.0` | 2026-12-20 | 预算耗尽收尾（对齐 prtseek worker.go:156）：steps/tokens/cost/seconds 撞线先给一次不带工具的纯文本 wrapup 写已确认结论（含 flag 可转 success；交互式跳过；`budget_wrapup` 可关；`budget` 事件新增 `limit=wrapup_failed`）；测试 449。 |
 | `0.34.0` | 2026-12-20 | 回归 + bench 基线 v3：`bench --hint` 档位过滤 + `--save` 只合并本次组合；v0.30–v0.33 改动后 14 题 deepseek-flash A 档回归（旧 A 组 ok_rate 全 1.0；misc2 加 `files`，misc8 退化如实记录，misc11 A 越界判 0）；基线 33→36 组，测试 445。 |
 | `0.33.1` | 2026-12-20 | 移除实验版副本（已全部回迁主版 ctf；无行为变化）。 |
@@ -141,10 +142,11 @@
 | `0.2.0` | 2026-12-08 | 内核评审（Cici内核评审意见与可行方案.md）落地。骨架未动，只修正确性、返回顺序、 |
 | `0.1.0` | 2026-12-08 | - 内核 cici/core/kernel.py：单线程多轮循环，run(Task) / resume(path) / request_stop() 三个入口。 |
 
-## AgentUI（TUI 线，当前 v0.8.2）
+## AgentUI（TUI 线，当前 v0.9.0）
 
 | 版本 | 日期 | 更新说明 |
 |---|---|---|
+| `0.9.0` | 2026-12-20 | 多 solver 并行：`/multi <N\|off>`、protocol `{"type":"multi","n":N}` + `encode_multi`、`Backend.set_multi` / `SubprocessJsonlBackend`；56 测试。 |
 | `0.8.2` | 2026-12-19 | 修 0.8.1：process-exit 提示改 `/restart`、输入框不再置灰（原来 `/new` 不存在且按钮被禁）；55 测试。 |
 | `0.8.1` | 2026-12-19 | 子进程 EOF 后 `proc.wait` 取退出码并放进 DONE（process-exit, code）；TUI 收到后显示「会话已结束（reason=…）；输入 /new 重新开始」并置灰输入框；55 测试。 |
 | `0.8.0` | 2026-12-19 | 启动时后台 `git fetch` 检查新版，落后提示 `/update`（`AGENTUI_NO_UPDATE_CHECK=1` 可关）；55 测试。 |
@@ -168,9 +170,9 @@
 |---|---|
 | `core/` | 内核源码 + 20 个历史版本 + 补丁 + 审核文档 |
 | `core/Cici-core-pi/` | Pi 全量版内核（v2.0.0；原版 v1.7.1 不动） |
-| `ctf/` | CTF 版 Cici（当前 v0.35.0） |
+| `ctf/` | CTF 版 Cici（当前 v0.36.0） |
 | `forensics-kit/` | 取证版工程包（MCP 工具层 + 提示词 + 校验器） |
-| `cici_agentui/` | 通用终端聊天前端（Textual，当前 v0.8.2） |
+| `cici_agentui/` | 通用终端聊天前端（Textual，当前 v0.9.0） |
 | `scripts/` | 一键准备 / 启动 TUI（`setup.ps1` / `start-tui.ps1` / `setup.sh`） |
-| `tests/` | ctf 测试（449 unittest + 373 pytest）+ fuzz + 出题脚本 |
+| `tests/` | ctf 测试（456 unittest + 373 pytest）+ fuzz + 出题脚本 |
 | `docs/` | 工程文档（KERNEL / TOOLS / CLI / CHANGELOG / GAPS / 观察 / 报告） |

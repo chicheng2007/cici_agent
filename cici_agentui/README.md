@@ -41,6 +41,8 @@ python -m agentui --adapter cici \
 `/help` · `/clear` · `/restart` · `/quit`；
 `/step <N|off>` 临时设当前会话步数上限（`/step off` 或 `/step 0` 回不限；`/step` 看当前），
 经 `{"type":"budget","steps":N}` 发给后端（cici bridge 下一步生效；`/restart` 后回到 CLI 参数）。
+`/multi <N|off>` 设多 solver 并行（`off`/`0` = 关，默认关；N>=2 经 `{"type":"multi","n":N}` 发给后端；
+cici bridge 在 multi 模式下每条用户消息独立 fan-out、无跨轮记忆，`/multi off` 回单 agent 交互保留连续对话）。
 `/update` 在后台执行 `git pull --ff-only` 更新仓库，结果显示为一行系统消息；
 更新完需重启 TUI 生效（`/quit` 再打开）。
 输入 `/` 时输入框上方弹出命令候选（继续打字实时过滤，`↑/↓` 选择，`Tab` 采纳，`Esc` 关闭；
@@ -87,7 +89,7 @@ python -m agentui --adapter cici \
 
 输入方向（TUI → 后端，stdin）：`{"type":"user","text":...}`、
 `{"type":"cancel"}`、`{"type":"budget","steps":N,"cost":...,"seconds":...}`（字段可省；0/null = 不限）、
-`{"type":"shutdown"}`。
+`{"type":"multi","n":N}`（设多 solver 并行；0/1 = 关）、`{"type":"shutdown"}`。
 
 兼容：类型键可用 kind/type/event；负载放 data 或平级键；未知 kind 降级为 log。
 
@@ -102,6 +104,7 @@ python -m agentui --adapter cici \
   内核发 done(reason="interrupted")、桥发 finished 并退出——**会话结束**，要继续聊用
   `/restart` 重连新会话。done 事件带 `cost` 时，结束行显示耗时与成本。
   `/step` 发 `{"type":"budget"}`（bridge v0.18.0 起认）调整当前会话步数上限。
+  `/multi` 发 `{"type":"multi","n":N}`（bridge v0.36.0 起认）：每条用户消息独立 fan-out 多 solver。
   `--adapter cici` 未指定 `--cwd` 时默认指向仓库的 `ctf/`。
 
 ## 接一个新后端（示例）
@@ -127,4 +130,4 @@ AgentUI(backend=MyBackend()).run()
 python -m pytest tests/ -q
 ```
 
-当前 55 条（protocol 10 + adapters 11 + pilot 冒烟 22 + update 4 + commands 4 + envfile 4）。
+当前 56 条（protocol 11 + adapters 11 + pilot 冒烟 22 + update 4 + commands 4 + envfile 4）。

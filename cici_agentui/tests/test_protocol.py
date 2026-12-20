@@ -59,6 +59,11 @@ def test_encode_budget():
     assert json.loads(protocol.encode_budget()) == {"type": "budget"}
 
 
+def test_encode_multi():
+    assert json.loads(protocol.encode_multi(3)) == {"type": "multi", "n": 3}
+    assert protocol.encode_multi(3) == '{"type": "multi", "n": 3}\n'
+
+
 def test_protocol_document():
     doc = protocol.protocol_document()
     assert "ready" in doc and "assistant" in doc and "cancel" in doc

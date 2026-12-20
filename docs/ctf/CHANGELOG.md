@@ -2,6 +2,37 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本约定见 `VERSIONING.md`。
 
+## [0.36.0] - 2026-12-20
+
+**多 solver 并行下注（对齐 prtseek chat.go:131）：「cici run --multi N」/「bridge --multi N」/ TUI「/multi <N|off>」，默认关；N 个互补方向 solver 并行、共享 cost 预算按 C/N，先出 flag 即软停其余。**
+unittest 449 → 456（+7：test_multi 6 + bridge stdin multi 1），pytest 373 不变，cici_agentui 55 → 56（+1 protocol），core-pi 277（+11 subtests）不变。
+
+### 新增 / 变更
+
+- **`cici/cli/multi.py` `run_multi(base_spec, n, *, on_event=None, stop_flag=None)`**：
+  N 个 solver 用 `dataclasses.replace` 生成独立 spec（tag `-s{i}`、`alias_suffix=-s{i}`、`force=True`、
+  `thinking_hint` 拼 static / dynamic / structure 方向卡、`cost=C/N`，`steps` / `seconds` 每 solver 各自一份）；
+  `ThreadPoolExecutor` 并行跑 `runner.run_once`；先出 flag（`reason=="success"` 或 `flag`/`answer`
+  与 `expect` 相等）即记 winner 并对其余已建 kernel 调 `request_stop()`；全失败时取第一个 `answer`
+  solver 作展示 winner；`stop_flag` / 取消通过 `on_kernel` 句柄与 watcher 软停、不再提交新 solver；
+  写 `runs/multi-<tag>.json`（`{"winner": ..., "solvers": [...]}`）
+- **`runner.RunSpec` 三个口子**：`alias_suffix`（cwd 别名 `ROOT/.cici-work<suffix>`，默认空 = `.cici-work`）、
+  `on_kernel`（Kernel 建好后回调，异常吞掉）、`instruction`（覆盖 README 指令）；根与 `ctf/` 的
+  `.gitignore` 改 `.cici-work*`
+- **runner 并发安全**：隐藏目录改为进程级引用计数 + setup 协调（所有 solver 读完 `.env` / 复制
+  workspace 后才统一隐藏，最后一个 solver 结束才 `unhide`；隐藏期间新 run 等待），多 solver 下
+  `challenges/` / `.env` 不打架、隔离与记账不变
+- **`cici run --multi N`**（N>=2 启用，默认关；batch / bench / chat 不动）：每组 plan 走 `run_multi`，
+  只把 `winner_row` 收进汇总；`--cost C` 每 solver 分 `C/N`，`--steps` / `--seconds` 原样
+- **`cici bridge --multi N` + stdin `{"type":"multi","n":N}`**：multi 模式每条用户消息 = 一次独立
+  fan-out（每 solver 一份 `runs/<tag>-m{k}-s{i}/workspace`，无跨轮对话记忆；`/multi off` 回单 agent
+  交互保留连续对话）；事件转发、winner assistant、`multi: s? …` status 汇总与 ask；cancel 软停本次
+  fan-out；`scripts/start-tui.ps1 -Multi N`
+- **AgentUI v0.9.0**：protocol 新增 `encode_multi(n)` / 输入 `{"type":"multi","n":N}`；`Backend.set_multi`
+  + `SubprocessJsonlBackend.set_multi`；TUI 命令 `/multi <N|off>`（COMMANDS 的 step 之后）
+- 测试：`tests/ctf/unit/cli/test_multi.py` 6 条、`test_bridge.py` stdin multi 1 条、
+  `cici_agentui/tests/test_protocol.py` encode_multi 1 条；test_commands 命令表加 multi
+
 ## [0.35.0] - 2026-12-20
 
 **预算耗尽收尾：steps / tokens / cost / seconds 撞线时先给模型一次不带工具的纯文本收尾（对齐 prtseek worker.go:156），写出已确认结论；收尾若含 flag 可直接翻成 success。**

@@ -10,9 +10,11 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any, Callable
 
 from ..core import Budget, Kernel, OpenAILLM, Recorder, Task
 from ..core.llm import resolve_reasoning_effort
@@ -265,6 +267,12 @@ class RunSpec:
     repeat_block_after: int = 3
     #: 预算耗尽收尾：给模型一次不带工具的纯文本收尾机会（默认开）
     budget_wrapup: bool = True
+    #: cwd 别名后缀：ROOT/.cici-work<suffix>（多 solver 并行时各用各的；默认空 = .cici-work）
+    alias_suffix: str = ""
+    #: Kernel 建好后的回调（多 solver 用来拿句柄做软停）
+    on_kernel: Callable[[Any], None] | None = None
+    #: 覆盖指令（None = 读 workspace/README.md；bridge multi 直接传用户消息）
+    instruction: str | None = None
 
 
 #: 越界访问的命令特征（模型试图翻答案 / 别的 run / 环境变量）
@@ -342,10 +350,89 @@ def compose_escape(hint: str, skill_name: str, book) -> str:
     return (hint + "\n\n" if hint else "") + f"【技能：{s.name}】\n{body}"
 
 
+class _RunLifecycle:
+    """一次 run_once 的隐藏目录/初始化协调状态。"""
+
+    __slots__ = ("in_setup", "hidden")
+
+    def __init__(self) -> None:
+        self.in_setup = True
+        self.hidden = False
+
+
+#: 同进程并发 run_once（multi solver）共享隐藏目录：
+#: - 所有 solver 先完成 setup（读 .env / challenges 复制 workspace），再统一隐藏；
+#: - 隐藏期间用引用计数，最后一个 solver 结束才 unhide；
+#: - 隐藏期间新来的 run_once 等 unhide 后再做 setup。
+_lifecycle_cond = threading.Condition()
+_setup_active = 0
+_hide_depth = 0
+_shared_hide: Path | None = None
+
+
+def _lifecycle_enter() -> _RunLifecycle:
+    global _setup_active
+    lc = _RunLifecycle()
+    with _lifecycle_cond:
+        while _hide_depth > 0:
+            _lifecycle_cond.wait()
+        if _setup_active == 0:
+            # 上次被 kill 后留下的隐藏目录：先把 challenges/ .env 救回来
+            try:
+                recover_stale_hides(ROOT)
+            except Exception:
+                pass
+        _setup_active += 1
+    return lc
+
+
+def _lifecycle_acquire_hide(lc: _RunLifecycle) -> Path | None:
+    global _setup_active, _hide_depth, _shared_hide
+    with _lifecycle_cond:
+        if lc.in_setup:
+            lc.in_setup = False
+            _setup_active -= 1
+            _lifecycle_cond.notify_all()
+        while _setup_active > 0:
+            _lifecycle_cond.wait()
+        if _hide_depth == 0:
+            _shared_hide = hide_paths(ROOT)
+        _hide_depth += 1
+        lc.hidden = True
+        return _shared_hide
+
+
+def _lifecycle_release(lc: _RunLifecycle) -> None:
+    global _setup_active, _hide_depth, _shared_hide
+    with _lifecycle_cond:
+        if lc.hidden:
+            lc.hidden = False
+            _hide_depth -= 1
+            if _hide_depth == 0:
+                hide = _shared_hide
+                _shared_hide = None
+                try:
+                    unhide(hide)
+                except Exception:
+                    pass
+            _lifecycle_cond.notify_all()
+        elif lc.in_setup:
+            lc.in_setup = False
+            _setup_active -= 1
+            _lifecycle_cond.notify_all()
+
+
 def run_once(spec: RunSpec, on_event=None) -> dict:
+    lc = _lifecycle_enter()
+    try:
+        return _run_once_impl(spec, on_event, lc)
+    finally:
+        _lifecycle_release(lc)
+
+
+def _run_once_impl(spec: RunSpec, on_event=None, lc: _RunLifecycle | None = None) -> dict:
+    lc = lc or _RunLifecycle()
     env = load_env()
-    # 上次被 kill 后留下的隐藏目录：先把 challenges/ .env 救回来
-    recover_stale_hides(ROOT)
     provider = provider_of(spec.model, env)
     key = key_for(provider, env)
     if not key:
@@ -380,11 +467,13 @@ def run_once(spec: RunSpec, on_event=None) -> dict:
         )
 
     # 固定 cwd 别名：同一题同配置 → 喂给模型的 <cwd> 字节级相同；
-    # 真实执行目录仍是 ws（隔离/记账不变），alias 只是链接。同一时间只支持一个 run。
+    # 真实执行目录仍是 ws（隔离/记账不变），alias 只是链接。
+    # 多 solver 用 alias_suffix 区分（ROOT/.cici-work-s0 …）。
+    alias = ROOT / f".cici-work{spec.alias_suffix}"
     alias_on = (bool(getattr(spec, "cwd_alias", True))
                 and str(os.environ.get("CICI_CWD_ALIAS", "1")).strip() != "0"
-                and _link_alias(WORKSPACE_ALIAS, ws))
-    cwd_alias = str(WORKSPACE_ALIAS) if alias_on else None
+                and _link_alias(alias, ws))
+    cwd_alias = str(alias) if alias_on else None
 
     # 技能目录：引擎根下的 skills/（没有就空）
     skill_book = SkillBook(load_skills(skills_dir()))
@@ -479,17 +568,25 @@ def run_once(spec: RunSpec, on_event=None) -> dict:
         budget_wrapup=spec.budget_wrapup,
     )
     compactor.on_usage = kernel.report_external_usage
+    if spec.on_kernel is not None:
+        try:
+            spec.on_kernel(kernel)
+        except Exception:
+            pass
 
-    instruction = ""
-    readme = ws / "README.md"
-    if readme.exists():
-        instruction = readme.read_text(encoding="utf-8")
+    if spec.instruction is not None:
+        instruction = spec.instruction
+    else:
+        instruction = ""
+        readme = ws / "README.md"
+        if readme.exists():
+            instruction = readme.read_text(encoding="utf-8")
 
     t0 = time.monotonic()
     # 跑题期间把 challenges/ 和 .env 挪走（同分区 rename，很快）：
     # 模型 cat challenge.yaml / grep 隔壁 transcript 这些顺手动作会落空。
     # 挡不住 `find /`，那由 suspicious 兜底。
-    hide = hide_paths(ROOT)
+    _lifecycle_acquire_hide(lc)
     try:
         result = kernel.run(Task(
             instruction=instruction,
@@ -504,8 +601,8 @@ def run_once(spec: RunSpec, on_event=None) -> dict:
         if cleanup:
             cleanup()          # 关掉 PTY 会话 / MCP server，别留孤儿进程
         if alias_on:
-            _unlink_alias(WORKSPACE_ALIAS)
-        unhide(hide)           # 把 challenges/ 和 .env 放回去（可重入）
+            _unlink_alias(alias)
+        _lifecycle_release(lc)   # 最后一个 solver 结束才收紧隐藏目录；可重入
     elapsed = time.monotonic() - t0
 
     from ..drivers import find_flag
