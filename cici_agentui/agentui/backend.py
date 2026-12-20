@@ -32,6 +32,9 @@ class Backend(ABC):
     def set_multi(self, n: int) -> None:
         """请求后端设多 solver 并行数（0/1 关；默认 no-op，支持的后端覆盖）。"""
 
+    def resume(self, tag: str) -> None:
+        """请求后端切到已有 run 续跑（runs/<tag>；默认 no-op，支持的后端覆盖）。"""
+
     @abstractmethod
     def shutdown(self) -> None:
         """干净关闭后端，不应长时间阻塞。"""

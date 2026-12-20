@@ -14,16 +14,18 @@ from types import SimpleNamespace
 from unittest import mock
 
 from cici.cli import bridge as bridge_mod
-from cici.cli.bridge import _stdin_reader
+from cici.cli.bridge import _load_resume, _stdin_reader
+from cici.core import Recorder
 
 
 class TestStdinReader(unittest.TestCase):
-    def _feed(self, text, on_cancel=None, on_budget=None, on_multi=None):
+    def _feed(self, text, on_cancel=None, on_budget=None, on_multi=None,
+              on_resume=None):
         q: queue.Queue = queue.Queue()
         orig = sys.stdin
         sys.stdin = io.StringIO(text)
         try:
-            _stdin_reader(q, on_cancel, on_budget, on_multi)
+            _stdin_reader(q, on_cancel, on_budget, on_multi, on_resume)
         finally:
             sys.stdin = orig
         items = []
@@ -59,6 +61,59 @@ class TestStdinReader(unittest.TestCase):
             on_multi=got.append)
         self.assertEqual(got, [3, 0])
         self.assertEqual(items, ["hi", None])
+
+    def test_resume_calls_callback_and_ignores_empty(self):
+        got = []
+        items = self._feed(
+            '{"type":"resume","tag":"chat-x"}\n'
+            '{"type":"resume","tag":""}\n'
+            '{"type":"user","text":"hi"}\n',
+            on_resume=got.append)
+        self.assertEqual(got, ["chat-x"])
+        self.assertEqual(items, ["hi", None])
+
+
+class TestLoadResume(unittest.TestCase):
+    def _make_run(self, root, tag="t1"):
+        rd = root / "runs" / tag
+        (rd / "workspace").mkdir(parents=True)
+        tp = rd / "transcript.jsonl"
+        with Recorder(tp, model="m") as rec:
+            rec.append("message", 0, {"role": "system", "content": "SYS"})
+            rec.append("message", 0, {"role": "user", "content": "hi"})
+        (rd / "summary.json").write_text(json.dumps({
+            "model": "m", "expect": "flag{x}", "hint": "H",
+        }, ensure_ascii=False), encoding="utf-8")
+        return rd, tp
+
+    def test_load_resume_reads_state_and_summary(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            rd, tp = self._make_run(root)
+            events = []
+            with mock.patch.object(bridge_mod.runner, "ROOT", root), \
+                 mock.patch.object(bridge_mod, "_emit", events.append):
+                r = _load_resume("t1")
+        self.assertIsNotNone(r)
+        self.assertEqual(r["ws"], rd / "workspace")
+        self.assertEqual(r["transcript"], tp)
+        self.assertEqual(r["model"], "m")
+        self.assertEqual(r["system"], "SYS")
+        self.assertEqual(r["expect"], "flag{x}")
+        self.assertEqual(r["hint"], "H")
+        self.assertEqual(r["n_msgs"], 2)
+        self.assertEqual(events, [])
+
+    def test_load_resume_missing_emits_fatal(self):
+        events = []
+        with tempfile.TemporaryDirectory() as td:
+            with mock.patch.object(bridge_mod.runner, "ROOT", Path(td)), \
+                 mock.patch.object(bridge_mod, "_emit", events.append):
+                r = _load_resume("nope")
+        self.assertIsNone(r)
+        self.assertEqual(events[0]["kind"], "fatal")
+        self.assertIn("没有 runs/nope/transcript.jsonl",
+                      events[0]["data"]["error"])
 
 
 class _FakeLLM:

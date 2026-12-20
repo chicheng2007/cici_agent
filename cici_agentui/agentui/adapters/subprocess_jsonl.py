@@ -93,6 +93,9 @@ class SubprocessJsonlBackend(Backend):
     def set_multi(self, n: int) -> None:
         self._write(protocol.encode_multi(n))
 
+    def resume(self, tag: str) -> None:
+        self._write(protocol.encode_resume(tag))
+
     def shutdown(self) -> None:
         proc = self._proc
         if proc is None or proc.poll() is not None:

@@ -18,6 +18,7 @@
   {"type": "cancel"}                请求取消当前回合（如何中断由后端决定）
   {"type": "budget", "steps": 60}   运行时改预算（steps/cost/seconds 任选；0/null = 不限）
   {"type": "multi", "n": 3}         设多 solver 并行（N>=2 启用；0/1 关，默认关）
+  {"type": "resume", "tag": "<tag>"} 续跑已有 run（tag 是 ctf/runs/ 下的目录名，不带路径）
   {"type": "shutdown"}              干净退出
 
 兼容性：事件类型键可用 kind / type / event 之一；负载放 data 里或与类型键平级。
@@ -104,6 +105,10 @@ def encode_budget(steps=None, cost=None, seconds=None) -> str:
 
 def encode_multi(n: int) -> str:
     return json.dumps({"type": "multi", "n": int(n)}, ensure_ascii=False) + "\n"
+
+
+def encode_resume(tag: str) -> str:
+    return json.dumps({"type": "resume", "tag": tag}, ensure_ascii=False) + "\n"
 
 
 def encode_shutdown() -> str:

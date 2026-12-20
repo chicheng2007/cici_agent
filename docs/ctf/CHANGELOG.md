@@ -2,6 +2,34 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本约定见 `VERSIONING.md`。
 
+## [0.38.0] - 2026-12-20
+
+**TUI /resume：bridge stdin 新增 `{"type":"resume","tag":"chat-…"}`，可切到任意已有 run（`runs/<tag>`）续跑；被切走的会话不 emit finished（也不把旧会话的 done 发给 TUI），改发 loaded status。**
+unittest 458 → 461（+3：stdin resume 1 + `_load_resume` 2），pytest 373 不变，cici_agentui 56 → 58（+2：protocol encode_resume + `/resume` 命令冒烟），core-pi 277（+11 subtests）不变。
+
+### 新增 / 变更
+
+- **`bridge.py` stdin `resume`**：`_stdin_reader(..., on_resume=None)` 收到 `{"type":"resume","tag":...}`
+  调 `on_resume(tag)`（空 tag 忽略）；docstring 写明 `/resume <tag>` = 用那条历史接着跑
+  （`kernel.resume` 立刻调一次模型，同 CLI `cici resume`），只看历史请在 TUI 外看 transcript / `cici resume`
+- **`_load_resume(tag)`**（模块级纯逻辑）：读 `runs/<tag>/transcript.jsonl`（无则 emit fatal）、
+  `summary.json`（可缺省）与 `load_state`；返回 `{ws, transcript, model, system, expect, hint, n_msgs}`：
+  workspace 优先 `runs/<tag>/workspace`，否则 summary 的 `workdir` 再退回 run 目录；system 复用老
+  transcript 首条 system（chat 会话无 summary/hint 也保真）；空历史/坏文件 emit fatal 返回 None
+- **bridge 主流程**：`state` 增 `pending_resume`（+现有 `kernel` 句柄）；`on_resume(tag)` 记待续跑 tag、
+  `state["cancel"].set()`（停 multi fan-out）并 `request_stop` 当前 kernel（软停 0.5s 内退出）；
+  外层循环优先处理 pending_resume：失败（None）emit fatal 但不退出，成功则按目标 run 的 ws/model
+  重建 build / OpenAILLM / Recorder / Kernel（system 优先复用历史），emit status
+  `已载入 runs/<tag>（N 条历史），继续。` 后调 `kernel.resume(transcript, Task(instruction="",
+  success=make_check(expect)))`；期间再次 /resume 则继续切换，旧会话不 emit finished 且抑制 done 事件；
+  会话正常结束（exit/cancel）才 emit finished（run=`<tag>`）
+- **空闲等待可被 /resume 唤醒**：新增 `_take_inbox()` 0.1s 轮询 pending_resume；首句等待与 multi 等下一句
+  都走它，收到 /resume 时若恰有用户消息则放回 inbox 留给续跑后的会话
+- 测试 +3（`tests/ctf/unit/cli/test_bridge.py`）：stdin resume 回调/空 tag 忽略；`_load_resume` 读 state +
+  summary（ws/system/model/expect/hint/n_msgs）与不存在 tag → fatal
+- **cici_agentui v0.10.0**：`protocol.encode_resume(tag)` + 输入协议行；`Backend.resume` /
+  `SubprocessJsonlBackend.resume`；TUI `/resume <tag>` 命令（COMMANDS restart 后，`lstrip("/")`、空 tag 用法提示）
+
 ## [0.37.0] - 2026-12-20
 
 **bridge 每次会话新建工作区：`--workdir` 变为模板目录，默认拷到 `runs/<tag>/workspace` 作为本次会话工作区（会话内多轮共用、模板不被改）；`--in-place` 回旧行为。**

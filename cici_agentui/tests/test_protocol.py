@@ -64,6 +64,11 @@ def test_encode_multi():
     assert protocol.encode_multi(3) == '{"type": "multi", "n": 3}\n'
 
 
+def test_encode_resume():
+    assert json.loads(protocol.encode_resume("t1")) == {"type": "resume", "tag": "t1"}
+    assert protocol.encode_resume("t1") == '{"type": "resume", "tag": "t1"}\n'
+
+
 def test_protocol_document():
     doc = protocol.protocol_document()
     assert "ready" in doc and "assistant" in doc and "cancel" in doc

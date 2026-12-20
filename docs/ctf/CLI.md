@@ -68,7 +68,7 @@ challenge=misc5 expect='flag{aes_chunk_h1dd3n_0k}' kp_resistant=True
 ### bridge
 
 桌面端 / TUI 用的 JSONL over stdio 桥（每行一个 JSON，stdin 收 `user` / `cancel` / `budget` /
-`multi` / `exit`）：
+`multi` / `resume` / `exit`）：
 
 ```bash
 python3 -m cici bridge --workdir ./work --model deepseek-flash [--multi 3]
@@ -80,6 +80,9 @@ python3 -m cici bridge --workdir ./work --model deepseek-flash [--multi 3]
 - `--multi N` 或运行中 stdin `{"type":"multi","n":N}`：多 solver 并行（默认关；每条用户消息
   一次独立 fan-out，无跨轮对话记忆；`/multi off` 回单 agent 交互）。
 - 多 solver 模式下每个 solver 仍会从本次会话工作区再拷一份到 `runs/<tag>-m{k}-s{i}/workspace`。
+- stdin `{"type":"resume","tag":"chat-…"}`：切到已有 `runs/<tag>` 续跑（`tag` 是 `runs/` 下的目录名，
+  不带路径）；被切走的会话不 emit `finished`（改发 `已载入 runs/<tag>（N 条历史），继续。` status）；
+  `kernel.resume` 会立刻调一次模型（同 `cici resume` 语义）；tag 不存在时发 fatal 但进程不退出。
 
 ### batch
 

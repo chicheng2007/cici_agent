@@ -10,6 +10,11 @@
                                             0/null = 不限）；下一步生效（不打断当前步）
     stdin  <- {"type":"multi","n":3}   → 设多 solver 并行（N>=2 启用；0/1 关，默认关）；
                                           multi 模式每条用户消息独立 fan-out，不保留跨轮对话记忆
+    stdin  <- {"type":"resume","tag":"chat-…"} → 切到 runs/<tag> 续跑（tag 是 runs/ 下目录名，不带路径）；
+                                          被切走的会话不 emit finished，改发 loaded status。
+                                          /resume <tag> = 用那条历史接着跑（kernel.resume 会立刻调
+                                          一次模型，同 CLI cici resume）；想只看历史在 TUI 外看
+                                          transcript / cici resume
     stdout -> {"kind":"ready","run":"chat-20261209-150000","workspace":"..."}
     stdout -> {"kind":"tool_start","step":1,"data":{...}}
     stdout -> {"kind":"assistant","step":1,"data":{"content":"..."}}
@@ -41,7 +46,7 @@ import threading
 import time
 from pathlib import Path
 
-from ..core import Budget, Kernel, OpenAILLM, Recorder, Task
+from ..core import Budget, Kernel, OpenAILLM, Recorder, Task, load_state
 from ..drivers import annotate_tool_result, make_check, system_prompt
 from ..skills import SkillBook, load_skills
 from ..tools import build
@@ -69,7 +74,7 @@ def _emit(obj: dict) -> None:
 
 
 def _stdin_reader(inbox: "queue.Queue[str | None]", on_cancel=None, on_budget=None,
-                  on_multi=None) -> None:
+                  on_multi=None, on_resume=None) -> None:
     """把 stdin 的 JSON 行翻译成 inbox 消息。"""
     for line in sys.stdin:
         line = line.strip()
@@ -98,6 +103,11 @@ def _stdin_reader(inbox: "queue.Queue[str | None]", on_cancel=None, on_budget=No
                 except (TypeError, ValueError):
                     n = 0
                 on_multi(n)
+            continue
+        if kind == "resume":
+            tag = str(obj.get("tag") or "").strip()
+            if tag and on_resume is not None:
+                on_resume(tag)
             continue
         if kind == "user":
             text = obj.get("text")
@@ -136,6 +146,39 @@ def _deliverables(ws: Path, before: dict[str, float]) -> list[dict]:
                         "created": name not in before})
     changed.sort(key=lambda x: (-x["size"], x["name"]))
     return changed[:20]
+
+
+def _load_resume(tag: str):
+    """读 runs/<tag>：返回 {ws, transcript, model, system, expect, hint, n_msgs} 或 None（并 emit fatal）。"""
+    rd_ = runner.ROOT / "runs" / tag
+    tp = rd_ / "transcript.jsonl"
+    if not tp.exists():
+        _emit({"kind": "fatal", "data": {"error": f"没有 runs/{tag}/transcript.jsonl"}})
+        return None
+    summary_path = rd_ / "summary.json"
+    try:
+        summary = (json.loads(summary_path.read_text(encoding="utf-8"))
+                   if summary_path.exists() else {})
+    except (OSError, json.JSONDecodeError):
+        summary = {}
+    try:
+        st = load_state(tp)
+    except Exception as e:
+        _emit({"kind": "fatal",
+               "data": {"error": f"读取 runs/{tag}/transcript.jsonl 失败：{type(e).__name__}: {e}"}})
+        return None
+    msgs, meta = st["messages"], st["meta"]
+    if not msgs:
+        _emit({"kind": "fatal", "data": {"error": f"runs/{tag}/transcript.jsonl 没有消息"}})
+        return None
+    ws = rd_ / "workspace" if (rd_ / "workspace").exists() else Path(summary.get("workdir") or rd_)
+    model = summary.get("model") or meta.get("model") or None
+    # 老 transcript 首条是 system → 原样复用（chat 会话没有 summary/hint 也能保真）
+    system = (msgs[0].get("content")
+              if msgs[0].get("role") == "system" else None)
+    return {"ws": ws, "transcript": tp, "model": model, "system": system,
+            "expect": summary.get("expect") or "", "hint": summary.get("hint"),
+            "n_msgs": len(msgs)}
 
 
 def bridge(args) -> int:
@@ -180,9 +223,11 @@ def bridge(args) -> int:
                     cost=args.cost, seconds=args.seconds,
                     **runner.MODEL_PRICES.get(model, runner.FALLBACK_PRICE))
     state = {"multi": max(0, int(getattr(args, "multi", 0) or 0)),
-             "cancel": threading.Event(), "kernel": None}
+             "cancel": threading.Event(), "kernel": None, "pending_resume": None}
 
     def _forward_event(e) -> None:
+        if state.get("pending_resume") and getattr(e, "kind", "") == "done":
+            return                      # 被 /resume 切走：旧会话的 done 不往 TUI 发
         _emit({"kind": e.kind, "step": e.step,
                "data": getattr(e, "data", None)})
 
@@ -225,6 +270,29 @@ def bridge(args) -> int:
         if state["multi"] >= 2:
             _stop_single()          # 让当前单 agent 交互回合收尾，转到 multi 循环
 
+    def _on_resume(tag: str) -> None:
+        tag = str(tag or "").strip()
+        if not tag:
+            return
+        state["pending_resume"] = tag
+        state["cancel"].set()       # multi 模式：先停当前 fan-out
+        _stop_single()              # 单 agent：软停当前会话（_await_user 0.5s 内返回）
+
+    def _take_inbox():
+        """等一条用户消息/None；期间收到 /resume 优先返回 ("resume", None)。"""
+        while True:
+            if state["pending_resume"]:
+                return "resume", None
+            try:
+                item = inbox.get(timeout=0.1)
+            except queue.Empty:
+                continue
+            if state["pending_resume"]:
+                if item is not None:
+                    inbox.put(item)     # 留给续跑后的会话
+                return "resume", None
+            return "item", item
+
     kernel, rec = _make_kernel()
     single_used = False
 
@@ -232,7 +300,8 @@ def bridge(args) -> int:
            "model": model, "transcript": str(run_dir / "transcript.jsonl")})
 
     threading.Thread(target=_stdin_reader,
-                     args=(inbox, _on_cancel, _on_budget, _on_multi), daemon=True).start()
+                     args=(inbox, _on_cancel, _on_budget, _on_multi, _on_resume),
+                     daemon=True).start()
 
     before = _snapshot(ws)      # 跑之前有哪些文件（用来算交付物）
     instruction = (args.task or "").strip()
@@ -247,6 +316,71 @@ def bridge(args) -> int:
 
     try:
         while True:
+            if state["pending_resume"]:
+                state_tag = state["pending_resume"]
+                state["pending_resume"] = None
+                if kernel is not None:
+                    try:
+                        kernel.close()
+                    except Exception:
+                        pass
+                    kernel = None
+                    rec = None
+                    state["kernel"] = None
+                r = _load_resume(state_tag)
+                if r is None:
+                    continue
+                ws = r["ws"]
+                model = r["model"] or model
+                provider = runner.provider_of(model, env)
+                key = runner.key_for(provider, env) or key
+                specs, dispatch = build(ws, r["transcript"].parent / "artifacts",
+                                        tools=["py", "elf_evidence", "skills"])
+                llm = OpenAILLM(base_url=runner.base_url_for(provider, env), api_key=key,
+                                model=model, timeout=300,
+                                thinking=runner.thinking_supported(provider))
+                rec = Recorder(r["transcript"], model=model)
+                kernel = Kernel(
+                    llm=llm, dispatch=dispatch, tools=specs,
+                    system=r["system"] or system_prompt(
+                        ws, r["hint"], model=model, provider=provider,
+                        wsl=(os.name == "nt")),
+                    after_dispatch=annotate_tool_result,
+                    replay_reasoning=False,
+                    recorder=rec, inbox=inbox,
+                    interactive=True, on_event=_forward_event,
+                )
+                state["kernel"] = kernel
+                single_used = True
+                before = _snapshot(ws)
+                _emit({"kind": "status", "data": {
+                    "text": f"已载入 runs/{state_tag}（{r['n_msgs']} 条历史），继续。"}})
+                try:
+                    result = kernel.resume(
+                        r["transcript"],
+                        Task(instruction="", success=make_check(r["expect"] or None)))
+                except Exception as e:
+                    _emit({"kind": "fatal", "data": {
+                        "error": f"{type(e).__name__}: {e}"}})
+                    return 1
+                finally:
+                    state["kernel"] = None
+                    kernel.close()
+                    kernel = None
+                    rec = None
+                instruction = ""
+                if state["pending_resume"]:
+                    continue
+                if state["multi"] >= 2:
+                    continue
+                _emit({"kind": "finished", "data": {
+                    "reason": result.reason, "steps": result.steps,
+                    "cost": result.cost, "answer": result.answer,
+                    "usage": result.usage, "run": state_tag,
+                    "files": _deliverables(ws, before),
+                }})
+                return 0
+
             if state["multi"] >= 2:
                 # multi：每条用户消息 = 一次独立 fan-out，无跨轮对话记忆
                 if kernel is not None and not single_used:
@@ -260,9 +394,15 @@ def bridge(args) -> int:
                 text = instruction or None
                 instruction = ""
                 if text is None:
-                    text = inbox.get()
-                if text is None:
-                    return _finished_interrupted()
+                    kind, text = _take_inbox()
+                    if kind == "resume":
+                        continue
+                    if text is None:
+                        return _finished_interrupted()
+                if state["pending_resume"]:
+                    if text:
+                        inbox.put(text)
+                    continue
                 if state["multi"] < 2:
                     instruction = text
                     continue
@@ -279,6 +419,8 @@ def bridge(args) -> int:
                     budget_wrapup=True,
                 ), n=state["multi"], on_event=_forward_event, stop_flag=state["cancel"])
                 k_multi += 1
+                if state["pending_resume"]:
+                    continue
                 _emit({"kind": "assistant", "data": {
                     "text": str(res["winner_row"].get("answer") or "")}})
                 _emit({"kind": "status", "data": {"text": "multi: " + " | ".join(
@@ -291,12 +433,19 @@ def bridge(args) -> int:
             if kernel is None or single_used:
                 kernel, rec = _make_kernel()
                 single_used = False
-            state["kernel"] = kernel          # 等首句期间 cancel / multi 也能软停
+            state["kernel"] = kernel          # 等首句期间 cancel / multi / resume 也能软停
             if not instruction:
-                first = inbox.get()
+                kind, first = _take_inbox()
+                if kind == "resume":
+                    continue
                 if first is None:
                     return _finished_interrupted()
                 instruction = first
+            if state["pending_resume"]:
+                if instruction:
+                    inbox.put(instruction)
+                    instruction = ""
+                continue
             if state["multi"] >= 2:
                 continue                      # 刚切到 multi：这句留给 multi 循环
             single_used = True
@@ -316,6 +465,8 @@ def bridge(args) -> int:
                 kernel = None
                 rec = None
             instruction = ""
+            if state["pending_resume"]:
+                continue                      # 被 /resume 打断：不 emit finished，直接切
             if state["multi"] >= 2:
                 continue                      # 被 /multi 切走：不结束会话，进入多 solver
             # 内核自己会 emit done；这里用 finished 带汇总，避免同名冲突

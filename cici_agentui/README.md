@@ -43,6 +43,8 @@ python -m agentui --adapter cici \
 经 `{"type":"budget","steps":N}` 发给后端（cici bridge 下一步生效；`/restart` 后回到 CLI 参数）。
 `/multi <N|off>` 设多 solver 并行（`off`/`0` = 关，默认关；N>=2 经 `{"type":"multi","n":N}` 发给后端；
 cici bridge 在 multi 模式下每条用户消息独立 fan-out、无跨轮记忆，`/multi off` 回单 agent 交互保留连续对话）。
+`/resume <tag>` 续跑已有 run（`tag` 是 `ctf/runs/` 下的目录名，经 `{"type":"resume","tag":"<tag>"}`
+发给后端；cici bridge 会切到那条历史并立刻续跑一次模型，旧会话不显示“会话已结束”；tag 不存在只报 fatal 不退出）。
 `/update` 在后台执行 `git pull --ff-only` 更新仓库，结果显示为一行系统消息；
 更新完需重启 TUI 生效（`/quit` 再打开）。
 输入 `/` 时输入框上方弹出命令候选（继续打字实时过滤，`↑/↓` 选择，`Tab` 采纳，`Esc` 关闭；
@@ -89,7 +91,8 @@ cici bridge 在 multi 模式下每条用户消息独立 fan-out、无跨轮记�
 
 输入方向（TUI → 后端，stdin）：`{"type":"user","text":...}`、
 `{"type":"cancel"}`、`{"type":"budget","steps":N,"cost":...,"seconds":...}`（字段可省；0/null = 不限）、
-`{"type":"multi","n":N}`（设多 solver 并行；0/1 = 关）、`{"type":"shutdown"}`。
+`{"type":"multi","n":N}`（设多 solver 并行；0/1 = 关）、
+`{"type":"resume","tag":"<tag>"}`（续跑 `ctf/runs/<tag>`；tag 不带路径）、`{"type":"shutdown"}`。
 
 兼容：类型键可用 kind/type/event；负载放 data 或平级键；未知 kind 降级为 log。
 
@@ -105,6 +108,8 @@ cici bridge 在 multi 模式下每条用户消息独立 fan-out、无跨轮记�
   `/restart` 重连新会话。done 事件带 `cost` 时，结束行显示耗时与成本。
   `/step` 发 `{"type":"budget"}`（bridge v0.18.0 起认）调整当前会话步数上限。
   `/multi` 发 `{"type":"multi","n":N}`（bridge v0.36.0 起认）：每条用户消息独立 fan-out 多 solver。
+  `/resume` 发 `{"type":"resume","tag":"<tag>"}`（bridge v0.38.0 起认）：切到已有 run 续跑，
+  被切走的会话不 emit finished（改发 loaded status；续跑会立刻调一次模型）。
   `--adapter cici` 未指定 `--cwd` 时默认指向仓库的 `ctf/`。
 
 ## 接一个新后端（示例）
@@ -130,4 +135,4 @@ AgentUI(backend=MyBackend()).run()
 python -m pytest tests/ -q
 ```
 
-当前 56 条（protocol 11 + adapters 11 + pilot 冒烟 22 + update 4 + commands 4 + envfile 4）。
+当前 58 条（protocol 12 + adapters 11 + pilot 冒烟 23 + update 4 + commands 4 + envfile 4）。

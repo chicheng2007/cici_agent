@@ -58,6 +58,7 @@ class ScriptedBackend(Backend):
         self._on_event = None
         self.sent: list[str] = []
         self.budgets: list[tuple] = []
+        self.resumes: list[str] = []
         self.shutdowns = 0
 
     def start(self, on_event) -> None:
@@ -82,6 +83,9 @@ class ScriptedBackend(Backend):
 
     def set_budget(self, steps=None, cost=None, seconds=None) -> None:
         self.budgets.append((steps, cost, seconds))
+
+    def resume(self, tag: str) -> None:
+        self.resumes.append(tag)
 
     def shutdown(self) -> None:
         self.shutdowns += 1
@@ -572,6 +576,31 @@ def test_step_command_shows_current_and_usage():
             assert backend.budgets == []
             texts = [str(s.content) for s in app.query(Static)]
             assert any("用法：/step <N|off>" in t for t in texts)
+
+    _run(run())
+
+
+def test_resume_command_sends_tag():
+    backend = ScriptedBackend()
+    app = AgentUI(backend=backend)
+
+    async def run():
+        async with app.run_test(size=(100, 30)) as pilot:
+            await pilot.pause()
+            entry = app.query_one("#entry", HistoryInput)
+            entry.value = "/resume /chat-x"
+            await pilot.press("enter")
+            await pilot.pause()
+            assert backend.resumes == ["chat-x"]
+            texts = [str(s.content) for s in app.query(Static)]
+            assert any("续跑 runs/chat-x" in t for t in texts)
+
+            entry.value = "/resume"
+            await pilot.press("enter")
+            await pilot.pause()
+            assert backend.resumes == ["chat-x"]
+            texts = [str(s.content) for s in app.query(Static)]
+            assert any("用法：/resume <tag>" in t for t in texts)
 
     _run(run())
 

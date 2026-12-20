@@ -33,6 +33,7 @@ COMMANDS = [
     ("help", "", "显示本帮助"),
     ("clear", "", "清屏（仅界面，不影响后端）"),
     ("restart", "", "重启后端连接"),
+    ("resume", "<tag>", "续跑已有 run（runs/<tag>）"),
     ("step", "<N|off>", "临时设步数上限（本会话）"),
     ("multi", "<N|off>", "多 solver 并行（off = 关，默认关）"),
     ("update", "", "git pull 更新仓库（重启 TUI 生效）"),
@@ -383,6 +384,8 @@ class AgentUI(App):
             self._scroll(Static(HELP_TEXT, classes="sys-help"))
         elif name == "restart":
             self._restart_backend()
+        elif name == "resume":
+            self._cmd_resume(arg.strip())
         elif name == "step":
             self._cmd_step(arg.strip())
         elif name == "multi":
@@ -417,6 +420,14 @@ class AgentUI(App):
         else:
             self.call_from_thread(self._sys,
                 f"[{ERR}]✗ 更新失败[/] {escape(out[:200])}")
+
+    def _cmd_resume(self, arg: str) -> None:
+        tag = arg.strip().lstrip("/")
+        if not tag:
+            self._sys("用法：/resume <tag>（ctf/runs/ 下的目录名）", ERR)
+            return
+        self.backend.resume(tag)
+        self._sys(f"[{DIM}]· 续跑 runs/{escape(tag)} …[/]")
 
     def _cmd_step(self, arg: str) -> None:
         cur = "不限" if self._step_limit is None else str(self._step_limit)
