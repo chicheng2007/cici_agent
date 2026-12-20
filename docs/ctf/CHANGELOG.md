@@ -2,6 +2,21 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本约定见 `VERSIONING.md`。
 
+## [0.40.1] - 2026-12-20
+
+**`start-tui.ps1` 自动进 Windows Terminal，失败降级（issue #3）：不在 WT 内且 `wt.exe` 可用时用 wt 重开自己；wt 拉不起来（不存在 / 抛异常 / 非 0 退出）就在当前经典窗口继续跑，不弹错。**
+测试数不变：unittest 468、pytest 373、cici_agentui 74、core-pi 277（+11 subtests）。
+
+### 变更
+
+- `scripts/start-tui.ps1`：param 新增 `-NoWt`；在 `$Root` 之后加分支：
+  `-not $NoWt -and -not $WT_SESSION -and -not $CICI_NO_WT` 时尝试
+  `%LOCALAPPDATA%\Microsoft\WindowsApps\wt.exe` 重新拉起 `powershell.exe -ExecutionPolicy Bypass -NoProfile -File <本脚本>`
+  （原样转发 `-Model` / `-Workdir` / `-Multi`；`@argList` 保证带空格路径安全）；wt 返回 0 → `exit 0` 关掉经典窗口；
+  异常 / 非 0 / 不存在 → 降级继续走原来的原地启动流程
+- 两个关闭开关：`-NoWt` 参数、`CICI_NO_WT=1` 环境变量；`WT_SESSION` 已设时不再进分支（防递归）
+- `scripts/setup.ps1` 的桌面快捷方式参数不变（仍调用 `start-tui.ps1`，默认即走 WT + 降级）
+
 ## [0.40.0] - 2026-12-20
 
 **TUI `/settings` 开关「Agent 自己改工具」+ 工具集跨会话持久化：bridge `--tools` / 全量工具一次 build / `update_tools` 自改工具 / stdin `setting`·`tools` / `ready.settings`·`tools` / `tools` 事件；设置存 `~/.cici_tui_settings.json`（不在仓库里，`/update` 拉代码清不掉）。**

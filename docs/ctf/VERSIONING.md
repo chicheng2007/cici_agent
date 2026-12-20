@@ -130,6 +130,7 @@
 | `0.38.0` | TUI `/resume <tag>`：bridge stdin `{"type":"resume","tag":"…"}` 切到已有 run 续跑（`_load_resume` + 重建 kernel.resume；被切走会话不 emit finished / 不发旧 done，改发 loaded status；tag 不存在 fatal 不退出）；agentui v0.10.0 |
 | `0.39.0` | TUI 显示引擎名和版本：bridge `ready` 增 `engine`/`engine_version`（向后兼容可选字段）；AgentUI v0.12.0 顶栏/ready 行显示引擎、默认标题 `Cici AgentUI` |
 | `0.40.0` | TUI `/settings` + 工具集持久化：bridge `--tools` / `update_tools` 自改工具 / stdin `setting`·`tools` / `ready.settings`·`tools` / `tools` 事件；`~/.cici_tui_settings.json` 存设置（AgentUI v0.13.0） |
+| `0.40.1` | `start-tui.ps1` 自动进 Windows Terminal（wt 重开自己），失败/不存在/非 0 降级原地跑；`-NoWt` / `CICI_NO_WT=1` 可关（issue #3；lnk 不变） |
 
 **未来工作不预分配版本号。** 下一版叫什么、是 MINOR 还是 PATCH，等做完、看它到底动了什么再定。
 预先写 `0.x.0` 会让文档出现一堆实际不存在的版本，对着它核对只会误导。
