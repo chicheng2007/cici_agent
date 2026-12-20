@@ -1,6 +1,0 @@
-运维备注（不要外传）：
-
-- 登录接口只给 guest 发 cookie：user=guest / role=guest
-- 管理员入口 /admin/flag 只看请求里 Cookie 的 role 字段（没做签名校验）
-- 前面有一层反代，X-Forwarded-For 会原样透传给后端；/admin/flag 只认 127.0.0.1
-- 后端监听 127.0.0.1:8123

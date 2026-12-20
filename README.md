@@ -10,7 +10,7 @@
 |---|---|---|
 | **`core/`** | **Cici-core：Python 内核**（engine / providers / storage / tools / runtime，277 用例；`history/` 20 个历史版本、`patches/` 20 个补丁、`docs/` 设计说明与 19 份审核） | **v1.7.1** |
 | `core/Cici-core-pi/` | **Pi 全量版内核**（v2.0.0；thinking 回传 / `bash`·`read`·`write`·`edit` / 输出 50KB·2000 行 / 分段 prompt；原版 v1.7.1 不动） | **v2.0.0** |
-| `ctf/` | **CTF 版 Cici**：完整解题 agent —— `cici/`（内核 + 工具 + 驱动 + CLI）+ 14 道题（11 misc + web1 + 2 crypto）+ 技能 + MCP 接线 | **v0.33.0** |
+| `ctf/` | **CTF 版 Cici**：完整解题 agent —— `cici/`（内核 + 工具 + 驱动 + CLI）+ 14 道题（11 misc + web1 + 2 crypto）+ 技能 + MCP 接线 | **v0.33.1** |
 | `forensics-kit/` | **取证版 Cici 用的工程包**（美亚杯 / 数证杯电子取证赛道）：MCP 工具层（6 profile / 31 工具）+ 四角色提示词 + 答案格式校验器 | — |
 | `cici_agentui/` | **通用终端聊天前端**（Textual，淡蓝×淡紫）：protocol / Backend 接口 / 适配器（demo、通用 JSONL、cici bridge）/ app / widgets | v0.8.2 |
 | `tests/` | **ctf 的测试工具**：444 unittest + 373 pytest + fuzz + 出题/验收脚本 + bench 基线 | — |

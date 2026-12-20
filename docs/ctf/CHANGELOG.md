@@ -2,6 +2,21 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本约定见 `VERSIONING.md`。
 
+## [0.33.1] - 2026-12-20
+
+**移除实验版 ctf_lite（已全部回迁主版 ctf，重复副本只增维护成本）。**
+
+### 移除
+
+- 删除 `ctf_lite/`、`scripts_lite/`、`tests/ctf_lite/`：Pi 对齐实验已回迁 `ctf/`（v0.33.0），
+  `tests/ctf/unit/` 保留从 lite 回迁的 6 个测试（`test_compact.py`、`test_kernel_thin.py`、
+  `test_parallel_length.py`、`test_prompt_meta.py`、`test_reasoning_replay.py`、`test_stream.py`）
+- 文档 `docs/ctf/GAPS.md` 的「对齐 Pi —— 明确不做」去掉 ctf_lite 字样；根 README / CHANGELOG 无引用无需改
+
+### 测试
+
+ctf 444、legacy 373、agentui 55、core-pi 277（+11 subtests）全绿；ctf_lite 36 随目录移除。
+
 ## [0.33.0] - 2026-12-20
 
 **应用《Cici 对齐 Pi 交付包》：ctf/ctf_lite 对齐 Pi（输出 50KB/10KB + grep 提示、`<model>` 去 provider、默认开 thinking 回传 + `CICI_REPLAY_REASONING=0` 可关）。**

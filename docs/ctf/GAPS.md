@@ -1,6 +1,6 @@
 # CTF agent 缺口清单
 
-> 记录：2026-12-20 · 对照 `ctf/`（v0.33.0）现状盘点；测试 444 unittest + 373 pytest
+> 记录：2026-12-20 · 对照 `ctf/`（v0.33.1）现状盘点；测试 444 unittest + 373 pytest
 > 现有：多步循环（预算 / 停滞 / 脱困 / 压缩 / 交互）+ 工具（`exec`、`read_file`、`write_file`、`list_dir`、`session` PTY 会话工具、`py` 常驻解释器、`elf_evidence` ELF 静态证据采集、`disasm` 反汇编、`http` HTTP 工具、MCP 工具、`get_hint`、`skill`）+ 14 道题（11 misc + web1 + 2 crypto，flag 判据自动判）+ writeup / compare / bench / resume / probe。
 
 ## 缺口（按重要度）
@@ -16,6 +16,7 @@
 
 ## 已补（近期落地，均有 commit / CHANGELOG 佐证）
 
+- **移除实验版副本** → v0.33.1（实验版副本已全部回迁主版 `ctf/`，删除重复目录，无行为变化）
 - **对齐 Pi 交付包** → v0.33.0（输出上限 50KB/10KB + grep 提示；`<model>` 去 provider；默认开 thinking 回传 + `CICI_REPLAY_REASONING=0` 可关；同时收入 `core/Cici-core-pi` v2.0.0）
 - **prtseek 对照（L1/L2/L3 + C）** → v0.32.0（相同工具参数连续失败硬拦截 + `tool_blocked`；每 8 次工具结果阶段复核；非交互 3 次无证据答完 → `stalled`；压缩后注入宿主状态与失败路线；`repeat_block_after` 配置透传；档位 D 多 solver 并行仍不做）
 - **确定性（固定别名 cwd + 可选 temperature）** → v0.31.0（`system_prompt(cwd_alias=...)`；runner `.cici-work` 链接别名 + 清理，`CICI_CWD_ALIAS=0` 可关；`--temperature` run/batch + summary）
@@ -43,13 +44,13 @@
 1. 拿真题当评测集（缺口 #7）
 2. ~~验证 v0.13–0.17 的工具裁剪 / http 有没有引入退化~~（已做：v0.15.1 回归验证无退化；bench 基线 v2 已随 v0.17.2 更新）
 
-## Pi 对照优化（ctf_lite，2026-12-19）——明确不做
+## 对齐 Pi —— 明确不做
 
 - codemode 式「脚本里调工具」的批处理工具；
 - 会话树 / fork / clone；
-- 动态工具声明（hiddenTools / tool-search）——ctf_lite 最多 8 个工具，不需要；
+- 动态工具声明（hiddenTools / tool-search）——ctf 最多 8 个工具，不需要；
 - system prompt 的分段差分缓存（一次 run 里 system 不变，没收益）；
-- `--profile` 开关（上一轮定的：改动是代码级减法）。
+- `--profile` 开关（改动一律代码级减法）。
 
 ## 站点后续（chicheng2007.github.io，v1 已上线，暂缓）
 
