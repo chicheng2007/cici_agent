@@ -2,6 +2,38 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本约定见 `VERSIONING.md`。
 
+## [0.40.0] - 2026-12-20
+
+**TUI `/settings` 开关「Agent 自己改工具」+ 工具集跨会话持久化：bridge `--tools` / 全量工具一次 build / `update_tools` 自改工具 / stdin `setting`·`tools` / `ready.settings`·`tools` / `tools` 事件；设置存 `~/.cici_tui_settings.json`（不在仓库里，`/update` 拉代码清不掉）。**
+unittest 461 → 468（+7：bridge tools/settings 与 `--tools`），pytest 373 不变，cici_agentui 68 → 74（+6：protocol 1 + settings 2 + pilot 3），core-pi 277（+11 subtests）不变。
+
+### 新增 / 变更
+
+- **ctf bridge 工具开关**：
+  - `ALL_TOOLS = files,py,elf_evidence,disasm,http,pty,skills`；一次 `build` 全量 specs/dispatch；
+    `_ToolRuntime`（`apply(sel, kernel)` / `dispatch`）是唯一入口：去重保序、exec 永远在、
+    `self_tools` 开时追加 `SPEC_UPDATE_TOOLS`；原地改 `kernel.tools` 并同步 `kernel.tool_names`、
+    `state["tools"]`，emit `tools` 事件；返回 `工具已切换：exec…（N 个）`
+  - `update_tools`：agent 在单 agent 会话里自改工具（传字符串数组替换当前列表，exec 永远在；
+    非法参数 / 无会话返回错误文本不崩）；multi 不接
+  - stdin 新增 `{"type":"setting","key":"self_tools","on":true}`（未知 key 忽略）与
+    `{"type":"tools","list":["py","disasm"]}`；bridge parser 新增 `--tools`（逗号分隔，默认
+    `py,elf_evidence,skills`）
+  - `ready` 增 `settings: {"self_tools": false}`、`tools: [...]`；初始工具集随 ready 下发
+    （初始 apply 不发 tools 事件，避免冲掉 TUI 本地保存的工具集）；`/resume` 重建 kernel 后按当前
+    工具选择与 `self_tools` 重新 apply
+- **AgentUI v0.13.0**：
+  - 新 `agentui/settings.py`：`SETTINGS_PATH = ~/.cici_tui_settings.json`、
+    `DEFAULTS = {"self_tools": False, "tools": None}`；`load_settings` 保留未知键、缺文件/坏 JSON/非 dict →
+    DEFAULTS；`save_settings` 先读现有保留未知键再 update + `tmp` 原子 `os.replace`
+  - protocol：`encode_setting(key,on)`、`encode_tools(names)`、新事件 kind `tools`；ready 文档补
+    `settings` / `tools`；Backend / SubprocessJsonlBackend 加 `set_setting` / `set_tools`
+  - TUI `/settings` 菜单（`SETTINGS_ITEMS`：self_tools「Agent 自己改工具」，默认关；滚动窗口 +
+    `↑↓`/数字/Enter 切换/`q`/Esc 退出）；切换即落盘并 `set_setting`；READY 时把本地 settings/tools
+    同步给 bridge（已一致不发）；收到 `tools` 事件更新 `_tools` 与 settings 并落盘
+- 测试：bridge `_ToolRuntime` / `_handle_setting` / stdin `setting`·`tools` / ready `settings`·`tools` /
+  `--tools`；agentui settings load/save、protocol、`/settings` 菜单+落盘、READY 同步、tools 事件持久化
+
 ## [0.39.0] - 2026-12-20
 
 **TUI 显示引擎名和版本：bridge `ready` 事件新增 `engine: "cici"` / `engine_version: cici.__version__`（向后兼容可选字段）；AgentUI 顶栏与 ready 系统行显示引擎，默认标题改通用品牌 `Cici AgentUI`。**

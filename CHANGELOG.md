@@ -52,10 +52,11 @@
 | `0.2.0` | 2026-12-08 | 内核评审（Cici内核评审意见与可行方案.md）落地。骨架未动，只修正确性、返回顺序、 |
 | `0.1.0` | 2026-12-08 | - 内核 cici/core/kernel.py：单线程多轮循环，run(Task) / resume(path) / request_stop() 三个入口。 |
 
-## CTF 版 Cici（agent 线，当前 v0.39.0）
+## CTF 版 Cici（agent 线，当前 v0.40.0）
 
 | 版本 | 日期 | 更新说明 |
 |---|---|---|
+| `0.40.0` | 2026-12-20 | bridge 工具开关：`--tools`、`update_tools` 自改工具、stdin `setting`/`tools`、`ready.settings`/`tools`、`tools` 事件；仅单 agent 交互会话（multi 不接）；测试 468。 |
 | `0.39.0` | 2026-12-20 | bridge `ready` 事件新增向后兼容可选字段 `engine: "cici"` / `engine_version`（TUI 顶栏与 ready 行显示引擎名和版本）；测试 461。 |
 | `0.38.0` | 2026-12-20 | TUI `/resume <tag>`：bridge stdin `{"type":"resume","tag":"…"}` 切到已有 run 续跑（重建 kernel 后 `kernel.resume` 立即续跑；被切走会话不 emit finished/旧 done，改发 loaded status；tag 不存在 fatal 不退出）；测试 461。 |
 | `0.37.0` | 2026-12-20 | bridge 每次会话新建工作区：`--workdir` 变成模板目录，默认拷到 `runs/<tag>/workspace`（会话内多轮共用、模板不改）；`--in-place` 回旧行为；`ready.workspace` 指向新会话目录；测试 458。 |
@@ -145,10 +146,11 @@
 | `0.2.0` | 2026-12-08 | 内核评审（Cici内核评审意见与可行方案.md）落地。骨架未动，只修正确性、返回顺序、 |
 | `0.1.0` | 2026-12-08 | - 内核 cici/core/kernel.py：单线程多轮循环，run(Task) / resume(path) / request_stop() 三个入口。 |
 
-## AgentUI（TUI 线，当前 v0.12.0）
+## AgentUI（TUI 线，当前 v0.13.0）
 
 | 版本 | 日期 | 更新说明 |
 |---|---|---|
+| `0.13.0` | 2026-12-20 | `/settings` 菜单（self_tools 开关）+ `~/.cici_tui_settings.json` 持久化工具集；protocol `setting`/`tools`、`TOOLS` 事件、`set_setting`/`set_tools`；READY 同步；74 测试。 |
 | `0.12.0` | 2026-12-20 | 显示引擎名和版本：`ready` 可选 `engine`/`engine_version` → 顶栏 `#engine` + ready 系统行；默认标题改 `Cici AgentUI`（`--title` 可覆盖）；68 测试。 |
 | `0.11.1` | 2026-12-20 | 桌面入口带 icon：`assets/cici-icon.ico`（16/32/48/64/128/256 多尺寸，build_tui.py 可重生成）；`setup.ps1` 创建桌面 `Cici TUI.lnk`（`-NoShortcut` 可跳过，install.ps1 透传）；64 测试。 |
 | `0.11.0` | 2026-12-20 | `/resume` 无参弹会话选择菜单：`list_runs()` 按 mtime 倒序列 `runs/`（滚动窗口 6 行+提示），`↑↓`/数字/Enter 选、`q`/Esc 取消、其他文本按 tag 容错；带参 `/resume <tag>` 仍直连；64 测试。 |
@@ -179,9 +181,9 @@
 |---|---|
 | `core/` | 内核源码 + 20 个历史版本 + 补丁 + 审核文档 |
 | `core/Cici-core-pi/` | Pi 全量版内核（v2.0.0；原版 v1.7.1 不动） |
-| `ctf/` | CTF 版 Cici（当前 v0.39.0） |
+| `ctf/` | CTF 版 Cici（当前 v0.40.0） |
 | `forensics-kit/` | 取证版工程包（MCP 工具层 + 提示词 + 校验器） |
-| `cici_agentui/` | 通用终端聊天前端（Textual，当前 v0.12.0） |
+| `cici_agentui/` | 通用终端聊天前端（Textual，当前 v0.13.0） |
 | `scripts/` | 一键准备 / 启动 TUI（`setup.ps1` / `start-tui.ps1` / `setup.sh`） |
-| `tests/` | ctf 测试（461 unittest + 373 pytest）+ fuzz + 出题脚本 |
+| `tests/` | ctf 测试（468 unittest + 373 pytest）+ fuzz + 出题脚本 |
 | `docs/` | 工程文档（KERNEL / TOOLS / CLI / CHANGELOG / GAPS / 观察 / 报告） |

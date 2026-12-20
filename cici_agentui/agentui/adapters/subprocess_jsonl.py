@@ -96,6 +96,12 @@ class SubprocessJsonlBackend(Backend):
     def resume(self, tag: str) -> None:
         self._write(protocol.encode_resume(tag))
 
+    def set_setting(self, key: str, value: bool) -> None:
+        self._write(protocol.encode_setting(key, value))
+
+    def set_tools(self, names: list[str]) -> None:
+        self._write(protocol.encode_tools(names))
+
     def shutdown(self) -> None:
         proc = self._proc
         if proc is None or proc.poll() is not None:

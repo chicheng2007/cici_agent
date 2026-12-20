@@ -13,6 +13,7 @@ cici_agentui/
 │   ├── protocol.py        # 唯一契约：规范化事件 + JSONL 编解码（纯函数）
 │   ├── envfile.py         # ctf/.env 文本读写（/login 用，保注释保顺序）
 │   ├── runs_list.py       # 列出 ctf/runs 可续跑记录（/resume 菜单，纯函数）
+│   ├── settings.py        # ~/.cici_tui_settings.json 读写（self_tools / tools，原子写）
 │   ├── backend.py         # Backend 抽象接口（start/send/cancel/set_budget/shutdown）
 │   ├── adapters/          # 后端翻译层（核心不知道它们的存在）
 │   │   ├── subprocess_jsonl.py  # 通用子进程适配器：任何会说本协议的命令都能接
@@ -50,6 +51,10 @@ cici bridge 在 multi 模式下每条用户消息独立 fan-out、无跨轮记�
 发给后端；cici bridge 会切到那条历史并立刻续跑一次模型，旧会话不显示“会话已结束”；tag 不存在只报 fatal 不退出）。
 不带 tag 时会弹出可续跑记录菜单（按 mtime 倒序的滚动窗口：`↑↓` 选、数字或 Enter 确认、`q`/Esc 取消，
 也可直接输入 tag）；有 tag 时仍直接续跑。
+`/settings` 打开设置菜单（`↑↓` 选、数字或 Enter 切换、`q`/Esc 退出）：第一项 `self_tools`
+「Agent 自己改工具」（默认关；打开后 cici bridge 给单 agent 会话挂 `update_tools`，agent 可自改工具集）。
+设置与 agent 改过的工具集持久化在 `~/.cici_tui_settings.json`（用户主目录，不在仓库里，`/update`
+拉代码不会清）；下次 `/restart`、重开 TUI 自动沿用（multi 不接 self_tools/update_tools）。
 `/update` 在后台执行 `git pull --ff-only` 更新仓库，结果显示为一行系统消息；
 更新完需重启 TUI 生效（`/quit` 再打开）。
 输入 `/` 时输入框上方弹出命令候选（继续打字实时过滤，`↑/↓` 选择，`Tab` 采纳，`Esc` 关闭；
@@ -86,8 +91,9 @@ cici bridge 在 multi 模式下每条用户消息独立 fan-out、无跨轮记�
 
 | kind | 含义 | data |
 |---|---|---|
-| ready | 就绪 | label?/workspace?/engine?/engine_version? |
+| ready | 就绪 | label?/workspace?/engine?/engine_version?/settings?/tools? |
 | assistant | 助手文本分片（流式追加） | text |
+| tools | 当前工具集（bridge 发出，TUI 落盘给下个会话） | tools |
 | tool | 工具调用行 | name, brief |
 | status | 状态行 | text |
 | ask | 询问用户输入 | text |
@@ -98,7 +104,9 @@ cici bridge 在 multi 模式下每条用户消息独立 fan-out、无跨轮记�
 输入方向（TUI → 后端，stdin）：`{"type":"user","text":...}`、
 `{"type":"cancel"}`、`{"type":"budget","steps":N,"cost":...,"seconds":...}`（字段可省；0/null = 不限）、
 `{"type":"multi","n":N}`（设多 solver 并行；0/1 = 关）、
-`{"type":"resume","tag":"<tag>"}`（续跑 `ctf/runs/<tag>`；tag 不带路径）、`{"type":"shutdown"}`。
+`{"type":"resume","tag":"<tag>"}`（续跑 `ctf/runs/<tag>`；tag 不带路径）、
+`{"type":"setting","key":"self_tools","on":true}`（开关 TUI 设置）、
+`{"type":"tools","list":["py","disasm"]}`（替换当前工具集）、`{"type":"shutdown"}`。
 
 兼容：类型键可用 kind/type/event；负载放 data 或平级键；未知 kind 降级为 log。
 
@@ -120,6 +128,8 @@ cici bridge 在 multi 模式下每条用户消息独立 fan-out、无跨轮记�
   `/multi` 发 `{"type":"multi","n":N}`（bridge v0.36.0 起认）：每条用户消息独立 fan-out 多 solver。
   `/resume` 发 `{"type":"resume","tag":"<tag>"}`（bridge v0.38.0 起认）：切到已有 run 续跑，
   被切走的会话不 emit finished（改发 loaded status；续跑会立刻调一次模型）。
+  `/settings` 发 `{"type":"setting","key":"self_tools","on":...}`（bridge v0.40.0 起认）；READY 时
+  把本地保存的 settings/tools 同步给 bridge，收到 `tools` 事件落盘（bridge `--tools` 定初始工具集）。
   `--adapter cici` 未指定 `--cwd` 时默认指向仓库的 `ctf/`。
 
 ## 接一个新后端（示例）
@@ -145,4 +155,4 @@ AgentUI(backend=MyBackend()).run()
 python -m pytest tests/ -q
 ```
 
-当前 68 条（protocol 13 + adapters 11 + pilot 冒烟 30 + update 4 + commands 6 + envfile 4）。
+当前 74 条（protocol 14 + adapters 11 + pilot 冒烟 33 + update 4 + commands 8 + envfile 4）。

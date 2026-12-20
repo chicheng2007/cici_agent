@@ -62,6 +62,8 @@ class ScriptedBackend(Backend):
         self.sent: list[str] = []
         self.budgets: list[tuple] = []
         self.resumes: list[str] = []
+        self.settings_calls: list[tuple] = []
+        self.tools_calls: list[list[str]] = []
         self.shutdowns = 0
 
     def start(self, on_event) -> None:
@@ -89,6 +91,12 @@ class ScriptedBackend(Backend):
 
     def resume(self, tag: str) -> None:
         self.resumes.append(tag)
+
+    def set_setting(self, key: str, value: bool) -> None:
+        self.settings_calls.append((key, value))
+
+    def set_tools(self, names: list[str]) -> None:
+        self.tools_calls.append(list(names))
 
     def shutdown(self) -> None:
         self.shutdowns += 1
@@ -675,6 +683,126 @@ def test_ready_without_engine_keeps_topbar_blank():
             assert app._engine is None
             texts = [str(s.content) for s in app.query(Static)]
             assert any("old-backend 已就绪" in t for t in texts)
+
+    _run(run())
+
+
+def test_settings_menu_toggle_persist_and_quit(tmp_path, monkeypatch):
+    from agentui import settings
+    p = tmp_path / "settings.json"
+    monkeypatch.setattr(settings, "SETTINGS_PATH", p)
+    backend = ScriptedBackend()
+    app = AgentUI(backend=backend)
+    assert app._settings["self_tools"] is False
+
+    async def run():
+        async with app.run_test(size=(100, 30)) as pilot:
+            await pilot.pause()
+            entry = app.query_one("#entry", HistoryInput)
+            sug = app.query_one("#suggest", Static)
+            entry.value = "/settings"
+            await pilot.press("enter")
+            await pilot.pause()
+            assert app._settings_menu is not None
+            assert sug.display is True
+            content = str(sug.content)
+            assert "self_tools" in content and "[关]" in content
+            assert "Agent 自己改工具" in content
+
+            await pilot.press("enter")     # 空 Enter 切换高亮项
+            await pilot.pause()
+            assert backend.settings_calls[-1] == ("self_tools", True)
+            saved = json.loads(p.read_text(encoding="utf-8"))
+            assert saved["self_tools"] is True
+            assert "[开]" in str(sug.content)
+
+            entry.value = "q"
+            await pilot.press("enter")
+            await pilot.pause()
+            assert app._settings_menu is None
+            assert sug.display is False
+
+    _run(run())
+
+
+def test_settings_esc_invalid_number_and_tools_sync(tmp_path, monkeypatch):
+    from agentui import settings
+    p = tmp_path / "settings.json"
+    settings.save_settings({"self_tools": True}, p)
+    monkeypatch.setattr(settings, "SETTINGS_PATH", p)
+    backend = ScriptedBackend()
+    app = AgentUI(backend=backend)
+
+    async def run():
+        async with app.run_test(size=(100, 30)) as pilot:
+            await pilot.pause()
+            entry = app.query_one("#entry", HistoryInput)
+            sug = app.query_one("#suggest", Static)
+            entry.value = "/settings"
+            await pilot.press("enter")
+            await pilot.pause()
+            assert "[开]" in str(sug.content)
+            entry.value = "9"
+            await pilot.press("enter")
+            await pilot.pause()
+            assert app._settings_menu is not None
+            texts = [str(s.content) for s in app.query(Static)]
+            assert any("没有这个编号" in t for t in texts)
+            await pilot.press("escape")
+            await pilot.pause()
+            assert app._settings_menu is None
+            assert sug.display is False
+
+            # tools 事件 → 落盘
+            backend._emit({"kind": protocol.TOOLS, "data": {"tools": ["py", "disasm"]}})
+            await pilot.pause()
+            assert app._tools == ["py", "disasm"]
+            assert app._settings["tools"] == ["py", "disasm"]
+            saved = json.loads(p.read_text(encoding="utf-8"))
+            assert saved["tools"] == ["py", "disasm"] and saved["self_tools"] is True
+
+            # READY 与本地不一致 → 把本地设置/工具同步给 bridge
+            backend._emit({"kind": protocol.READY, "data": {
+                "label": "mock", "tools": ["py", "elf_evidence", "skills"],
+                "settings": {"self_tools": False}}})
+            await pilot.pause()
+            assert backend.tools_calls == [["py", "disasm"]]
+            assert ("self_tools", True) in backend.settings_calls
+
+            # READY 已一致 → 不重复发
+            backend.tools_calls.clear()
+            backend.settings_calls.clear()
+            backend._emit({"kind": protocol.READY, "data": {
+                "label": "mock", "tools": ["py", "disasm"],
+                "settings": {"self_tools": True}}})
+            await pilot.pause()
+            assert backend.tools_calls == []
+            assert backend.settings_calls == []
+
+    _run(run())
+
+
+def test_ready_syncs_saved_tools_without_prior_tools_event(tmp_path, monkeypatch):
+    from agentui import settings
+    p = tmp_path / "settings.json"
+    settings.save_settings({"self_tools": True, "tools": ["py", "disasm"]}, p)
+    monkeypatch.setattr(settings, "SETTINGS_PATH", p)
+    backend = ScriptedBackend()
+    app = AgentUI(backend=backend)
+    assert app._settings["tools"] == ["py", "disasm"]
+
+    async def run():
+        async with app.run_test(size=(100, 30)) as pilot:
+            await pilot.pause()
+            backend._emit({"kind": protocol.READY, "data": {
+                "label": "mock", "tools": ["py", "elf_evidence", "skills"],
+                "settings": {"self_tools": False}}})
+            await pilot.pause()
+            assert backend.tools_calls == [["py", "disasm"]]
+            assert ("self_tools", True) in backend.settings_calls
+            assert app._tools == ["py", "elf_evidence", "skills"]
+            saved = json.loads(p.read_text(encoding="utf-8"))
+            assert saved["tools"] == ["py", "disasm"]
 
     _run(run())
 

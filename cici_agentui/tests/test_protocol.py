@@ -75,6 +75,18 @@ def test_ready_passes_engine_fields():
     assert evt2["data"]["engine_version"] == "1"
 
 
+def test_encode_setting_tools_and_tools_kind():
+    assert protocol.encode_setting("self_tools", True) == '{"type": "setting", "key": "self_tools", "on": true}\n'
+    assert json.loads(protocol.encode_setting("self_tools", False)) == {
+        "type": "setting", "key": "self_tools", "on": False}
+    assert protocol.encode_tools(["py", "disasm"]) == '{"type": "tools", "list": ["py", "disasm"]}\n'
+    assert json.loads(protocol.encode_tools(["py", "disasm"])) == {
+        "type": "tools", "list": ["py", "disasm"]}
+    assert protocol.TOOLS in protocol.KINDS
+    evt = protocol.normalize_line('{"kind":"tools","data":{"tools":["py","disasm"]}}')
+    assert evt == {"kind": "tools", "data": {"tools": ["py", "disasm"]}}
+
+
 def test_encode_resume():
     assert json.loads(protocol.encode_resume("t1")) == {"type": "resume", "tag": "t1"}
     assert protocol.encode_resume("t1") == '{"type": "resume", "tag": "t1"}\n'

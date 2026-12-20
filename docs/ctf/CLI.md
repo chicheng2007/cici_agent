@@ -68,10 +68,10 @@ challenge=misc5 expect='flag{aes_chunk_h1dd3n_0k}' kp_resistant=True
 ### bridge
 
 桌面端 / TUI 用的 JSONL over stdio 桥（每行一个 JSON，stdin 收 `user` / `cancel` / `budget` /
-`multi` / `resume` / `exit`）：
+`multi` / `resume` / `setting` / `tools` / `exit`）：
 
 ```bash
-python3 -m cici bridge --workdir ./work --model deepseek-flash [--multi 3]
+python3 -m cici bridge --workdir ./work --model deepseek-flash [--multi 3] [--tools py,disasm]
 ```
 
 - `--workdir` 是**模板目录**：默认每次会话把模板拷到 `runs/<tag>/workspace` 作为本次工作区
@@ -83,9 +83,18 @@ python3 -m cici bridge --workdir ./work --model deepseek-flash [--multi 3]
 - stdin `{"type":"resume","tag":"chat-…"}`：切到已有 `runs/<tag>` 续跑（`tag` 是 `runs/` 下的目录名，
   不带路径）；被切走的会话不 emit `finished`（改发 `已载入 runs/<tag>（N 条历史），继续。` status）；
   `kernel.resume` 会立刻调一次模型（同 `cici resume` 语义）；tag 不存在时发 fatal 但进程不退出。
+- `--tools <逗号分隔>`：初始工具开关（默认 `py,elf_evidence,skills`；可选 `files,py,elf_evidence,disasm,http,pty,skills`；
+  `exec` 永远在）。
+- stdin `{"type":"setting","key":"self_tools","on":true}`：开关「Agent 自己改工具」（默认关；未知 key 忽略）；
+  打开时单 agent 会话挂 `update_tools` 工具，agent 可用 `{"tools":[...]}` 自改本会话工具集（会替换列表；
+  非法参数返回错误文本不崩）；仅单 agent 交互会话，multi 不接。
+- stdin `{"type":"tools","list":["py","disasm"]}`：直接替换当前工具集（去重保序、未知名字丢弃、`exec` 永远在）；
+  工具集变化会 emit `{"kind":"tools","data":{"tools":[...]}}`。
 - `ready` 事件：
-  `{"kind":"ready","run":"…","workspace":"…","model":"…","engine":"cici","engine_version":"<版本>","transcript":"…"}`
-  （`engine` / `engine_version` 自 v0.39.0 起为向后兼容扩展字段，TUI 用来显示引擎名与版本）。
+  `{"kind":"ready","run":"…","workspace":"…","model":"…","engine":"cici","engine_version":"<版本>",
+  "settings":{"self_tools":false},"tools":["py","elf_evidence","skills"],"transcript":"…"}`
+  （`engine` / `engine_version` 自 v0.39.0 起、`settings` / `tools` 自 v0.40.0 起为向后兼容扩展字段；
+  初始工具集随 ready 下发）。
 
 ### batch
 

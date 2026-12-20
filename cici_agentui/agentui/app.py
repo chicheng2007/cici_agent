@@ -23,6 +23,7 @@ from textual.widgets import Markdown, Static
 from . import __version__, envfile, protocol
 from .backend import Backend
 from .runs_list import list_runs
+from .settings import DEFAULTS, load_settings, save_settings
 from .widgets import HistoryInput
 
 BLUE = "#7dd3fc"; PURPLE = "#c4b5fd"; DEEP = "#a78bfa"
@@ -50,6 +51,11 @@ LOGO_SMALL = "\n".join([
     "[#c4b5fd]▄[/][#c4b5fd]▄[/][#c4b5fd on #c4b5fd]▀[/]",
 ])
 
+# /settings 菜单项：(key, 标题, 说明)
+SETTINGS_ITEMS = [
+    ("self_tools", "Agent 自己改工具", "打开后 agent 可调用 update_tools 自己开关工具（默认关）"),
+]
+
 # (name, args, 说明)
 COMMANDS = [
     ("help", "", "显示本帮助"),
@@ -58,6 +64,7 @@ COMMANDS = [
     ("resume", "<tag>", "续跑已有 run（runs/<tag>）"),
     ("step", "<N|off>", "临时设步数上限（本会话）"),
     ("multi", "<N|off>", "多 solver 并行（off = 关，默认关）"),
+    ("settings", "", "设置（↑↓ 选 · Enter/数字 切换 · q 退出）"),
     ("update", "", "git pull 更新仓库（重启 TUI 生效）"),
     ("login", "[平台]", "配置 API key / 设默认 API"),
     ("quit", "", "退出（Ctrl+Q / 空闲 esc×2）"),
@@ -208,6 +215,9 @@ class AgentUI(App):
         self._skip_suggest_once = False
         self._login: Optional[dict] = None
         self._resume_pick: Optional[dict] = None
+        self._settings = load_settings()
+        self._tools: list[str] = []
+        self._settings_menu: Optional[dict] = None
         self._engine: Optional[dict] = None
 
     # ---------- 布局 ----------
@@ -270,6 +280,31 @@ class AgentUI(App):
             )
             self._sys(f"[{BLUE}]● {escape(str(label))} 已就绪[/]" +
                       (f"[dim]  ·  引擎 {escape(eng_name)} {escape(eng_ver)}[/]" if eng_name else ""), DIM)
+            if isinstance(data.get("tools"), list):
+                self._tools = [str(x) for x in data["tools"]]
+            # 把 TUI 持久化的设置 / 工具集同步给 bridge
+            bridge_settings = data.get("settings")
+            if not isinstance(bridge_settings, dict):
+                bridge_settings = {}
+            for k, v in self._settings.items():
+                if k == "tools":
+                    saved = self._settings.get("tools")
+                    if isinstance(saved, list) and list(data.get("tools") or []) != saved:
+                        try:
+                            self.backend.set_tools(saved)
+                        except Exception:
+                            pass
+                    continue
+                if bridge_settings.get(k) != v:
+                    try:
+                        self.backend.set_setting(k, v)
+                    except Exception:
+                        pass
+        elif kind == protocol.TOOLS:
+            names = [str(x) for x in (data.get("tools") or [])]
+            self._tools = names
+            self._settings["tools"] = names
+            save_settings(self._settings)
         elif kind == protocol.ASSISTANT:
             await self._append_chunk(str(data.get("text", "")))
         elif kind == protocol.TOOL:
@@ -401,6 +436,10 @@ class AgentUI(App):
             entry.value = ""
             self._resume_input(text)
             return
+        if self._settings_menu is not None:
+            entry.value = ""
+            self._settings_input(text)
+            return
         if not text:
             return
         entry.push(text)
@@ -440,6 +479,8 @@ class AgentUI(App):
             self._cmd_step(arg.strip())
         elif name == "multi":
             self._cmd_multi(arg.strip())
+        elif name == "settings":
+            self._start_settings_menu()
         elif name == "update":
             self._sys(f"[{DIM}]↻ 正在更新仓库：git pull …[/]")
             threading.Thread(target=self._do_update, daemon=True).start()
@@ -615,6 +656,70 @@ class AgentUI(App):
                 return
         self.backend.set_multi(max(0, n))
         self._sys(f"[{DIM}]· 多 solver 并行：{'关' if n < 2 else f'{n} 个'}[/]")
+
+    # ---------- /settings 菜单 ----------
+    def _start_settings_menu(self) -> None:
+        self._suggestions = []
+        self._suggest_idx = 0
+        self._settings_menu = {"idx": 0}
+        self._render_settings_menu()
+        self._sys("[dim]已进入 /settings —— ↑↓ 选 · Enter/数字 切换 · q 退出[/]")
+
+    def _render_settings_menu(self) -> None:
+        if not self._settings_menu:
+            return
+        idx = self._settings_menu["idx"]
+        n = len(SETTINGS_ITEMS)
+        start, vis = suggest_window(n, idx, SUGGEST_VISIBLE)
+        lines = []
+        if start > 0:
+            lines.append(f"[{DIM}]  ↑ 还有 {start} 条[/]")
+        for i in range(start, start + vis):
+            key, title, desc = SETTINGS_ITEMS[i]
+            mark = f"[{BLUE}]›[/]" if i == idx else " "
+            on = self._settings.get(key, DEFAULTS.get(key, False))
+            state = "开" if on else "关"
+            lines.append(f"{mark} {i + 1}. {key}  [{state}]  {escape(title)} — {escape(desc)}")
+        tail = n - (start + vis)
+        if tail > 0:
+            lines.append(f"[{DIM}]  ↓ 还有 {tail} 条[/]")
+        lines.append("↑↓ 移动 · Enter/数字 切换 · q/Esc 退出")
+        w = self.query_one("#suggest", Static)
+        w.update("\n".join(lines))
+        w.display = True
+
+    def move_setting(self, delta: int) -> None:
+        if not self._settings_menu:
+            return
+        n = len(SETTINGS_ITEMS)
+        if not n:
+            return
+        self._settings_menu["idx"] = (self._settings_menu["idx"] + delta) % n
+        self._render_settings_menu()
+
+    def _close_settings_menu(self) -> None:
+        self._settings_menu = None
+        self._hide_suggest()
+
+    def _settings_input(self, text: str) -> None:
+        if not self._settings_menu:
+            return
+        low = text.strip().lower()
+        if low in ("q", "quit", "cancel", "取消"):
+            self._close_settings_menu()
+            return
+        idx = self._settings_menu["idx"]
+        if text.strip().isdigit():
+            idx = int(text.strip()) - 1
+            if not 0 <= idx < len(SETTINGS_ITEMS):
+                self._sys("没有这个编号", ERR)
+                return
+        key = SETTINGS_ITEMS[idx][0]
+        self._settings[key] = not self._settings.get(key, DEFAULTS.get(key, False))
+        save_settings(self._settings)
+        self.backend.set_setting(key, self._settings[key])
+        self._render_settings_menu()
+        self._sys(f"[{DIM}]· {key} = {'开' if self._settings[key] else '关'}[/]")
 
     # ---------- /login ----------
     @staticmethod
@@ -810,7 +915,8 @@ class AgentUI(App):
     # ---------- 命令补全 ----------
     @on(HistoryInput.Changed)
     def _on_entry_changed(self, m: HistoryInput.Changed) -> None:
-        if self._login is not None or self._resume_pick is not None:
+        if (self._login is not None or self._resume_pick is not None
+                or self._settings_menu is not None):
             return
         if self._skip_suggest_once:
             self._skip_suggest_once = False
@@ -871,6 +977,9 @@ class AgentUI(App):
 
     # ---------- 快捷键 ----------
     def action_esc(self) -> None:
+        if self._settings_menu is not None:
+            self._close_settings_menu()
+            return
         if self._resume_pick is not None:
             self._cancel_resume_picker()
             return

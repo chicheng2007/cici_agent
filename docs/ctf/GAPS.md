@@ -1,6 +1,6 @@
 # CTF agent 缺口清单
 
-> 记录：2026-12-20 · 对照 `ctf/`（v0.39.0）现状盘点；测试 461 unittest + 373 pytest
+> 记录：2026-12-20 · 对照 `ctf/`（v0.40.0）现状盘点；测试 468 unittest + 373 pytest
 > 现有：多步循环（预算 / 预算耗尽收尾 / 停滞 / 脱困 / 压缩 / 交互）+ 多 solver 并行（run/bridge --multi、TUI /multi）+ 工具（`exec`、`read_file`、`write_file`、`list_dir`、`session` PTY 会话工具、`py` 常驻解释器、`elf_evidence` ELF 静态证据采集、`disasm` 反汇编、`http` HTTP 工具、MCP 工具、`get_hint`、`skill`）+ 14 道题（11 misc + web1 + 2 crypto，flag 判据自动判）+ writeup / compare / bench / resume / probe。
 
 ## 缺口（按重要度）
@@ -16,6 +16,7 @@
 
 ## 已补（近期落地，均有 commit / CHANGELOG 佐证）
 
+- **TUI /settings + 工具集持久化** → v0.40.0（bridge `--tools` / `update_tools` 自改工具 / stdin `setting`·`tools` / `ready.settings`·`tools` / `tools` 事件；`~/.cici_tui_settings.json` 存 self_tools 与工具集，不在仓库里；AgentUI v0.13.0 `/settings` 菜单）
 - **TUI 显示引擎名和版本** → v0.39.0（bridge `ready` 增 `engine`/`engine_version` 可选字段；AgentUI v0.12.0 顶栏 + ready 行显示，默认标题 `Cici AgentUI`，旧后端无字段保持空白）
 - **TUI /resume** → v0.38.0（bridge stdin `{"type":"resume","tag":"…"}` 切到已有 `runs/<tag>` 续跑；`_load_resume` 读 transcript+summary，重建 build/LLM/Kernel 后 `kernel.resume` 立即续跑；旧会话不 emit finished/旧 done、改发 loaded status；tag 不存在 fatal 不退出；AgentUI v0.10.0 协议 + `/resume <tag>`）
 - **bridge 每会话新建工作区** → v0.37.0（`--workdir` 变模板目录，默认拷到 `runs/<tag>/workspace` 作本次会话工作区、模板不被改；`--in-place` 回旧行为；`ready.workspace` 指向新会话目录）

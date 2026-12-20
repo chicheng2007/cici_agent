@@ -4,13 +4,14 @@
 后端输出 → 规范化事件 的翻译由适配器层（adapters/）完成。
 
 输出方向（后端 → TUI，stdout，每行一个 JSON 对象）：
-  ready      后端就绪          data: {"label": str, "workspace": str, "engine": str, "engine_version": str}（均可选；engine/engine_version 任何后端可发，TUI 显示在顶栏）
+  ready      后端就绪          data: {"label": str, "workspace": str, "engine": str, "engine_version": str, "settings": {str: bool}, "tools": [str]}（均可选；engine/engine_version 任何后端可发，TUI 显示在顶栏）
   assistant  助手文本分片      data: {"text": str}   —— 流式追加到当前回复
   tool       工具调用          data: {"name": str, "brief": str}
   status     状态/信息行       data: {"text": str}
   ask        后端询问用户      data: {"text": str}
   done       本回合结束        data: {"reason": str}
   error      错误              data: {"text": str}
+  tools      当前工具集        data: {"tools": [str]}（bridge 发出，TUI 落盘给下个会话）
   log        原始日志          data: {"text": str}
 
 输入方向（TUI → 后端，stdin，每行一个 JSON 对象）：
@@ -19,6 +20,8 @@
   {"type": "budget", "steps": 60}   运行时改预算（steps/cost/seconds 任选；0/null = 不限）
   {"type": "multi", "n": 3}         设多 solver 并行（N>=2 启用；0/1 关，默认关）
   {"type": "resume", "tag": "<tag>"} 续跑已有 run（tag 是 ctf/runs/ 下的目录名，不带路径）
+  {"type": "setting", "key": "self_tools", "on": true}  开关 TUI 设置（Agent 自己改工具）
+  {"type": "tools", "list": ["py", "disasm"]}           替换当前工具集
   {"type": "shutdown"}              干净退出
 
 兼容性：事件类型键可用 kind / type / event 之一；负载放 data 里或与类型键平级。
@@ -39,8 +42,9 @@ ASK = "ask"
 DONE = "done"
 ERROR = "error"
 LOG = "log"
+TOOLS = "tools"
 
-KINDS = (READY, ASSISTANT, TOOL, STATUS, ASK, DONE, ERROR, LOG)
+KINDS = (READY, ASSISTANT, TOOL, STATUS, ASK, DONE, ERROR, TOOLS, LOG)
 
 # 常见别名只翻译"键名"，不翻译业务语义；未命中则原样透传，仍不认识则降级 log。
 _KIND_ALIASES = {
@@ -109,6 +113,16 @@ def encode_multi(n: int) -> str:
 
 def encode_resume(tag: str) -> str:
     return json.dumps({"type": "resume", "tag": tag}, ensure_ascii=False) + "\n"
+
+
+def encode_setting(key: str, on: bool) -> str:
+    return json.dumps({"type": "setting", "key": key, "on": bool(on)},
+                      ensure_ascii=False) + "\n"
+
+
+def encode_tools(names: list[str]) -> str:
+    return json.dumps({"type": "tools", "list": [str(x) for x in names]},
+                      ensure_ascii=False) + "\n"
 
 
 def encode_shutdown() -> str:

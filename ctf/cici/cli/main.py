@@ -381,6 +381,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--seconds", type=float, default=None, help="时间上限，秒（默认不限）")
     p.add_argument("--multi", type=int, default=0,
                    help="多 solver 并行下注（N>=2 启用，默认关）：每 solver 一个方向卡+独立 tag/别名，先出 flag 即软停其他")
+    p.add_argument("--tools", default="py,elf_evidence,skills",
+                   help="初始工具开关（逗号分隔；可选 files,py,elf_evidence,disasm,http,pty,skills；exec 永远在）")
     p.add_argument("--reasoning-effort", choices=["low", "high", "max"], default=None,
                    help="推理强度（默认 high；环境变量 CICI_REASONING_EFFORT 可覆盖）")
     p.set_defaults(func=cmd_bridge)

@@ -21,12 +21,13 @@ from cici.core import Recorder
 
 class TestStdinReader(unittest.TestCase):
     def _feed(self, text, on_cancel=None, on_budget=None, on_multi=None,
-              on_resume=None):
+              on_resume=None, on_setting=None, on_tools=None):
         q: queue.Queue = queue.Queue()
         orig = sys.stdin
         sys.stdin = io.StringIO(text)
         try:
-            _stdin_reader(q, on_cancel, on_budget, on_multi, on_resume)
+            _stdin_reader(q, on_cancel, on_budget, on_multi, on_resume,
+                          on_setting, on_tools)
         finally:
             sys.stdin = orig
         items = []
@@ -61,6 +62,18 @@ class TestStdinReader(unittest.TestCase):
             '{"type":"multi","n":3}\n{"type":"multi","n":0}\n{"type":"user","text":"hi"}\n',
             on_multi=got.append)
         self.assertEqual(got, [3, 0])
+        self.assertEqual(items, ["hi", None])
+
+    def test_setting_and_tools_callbacks(self):
+        settings, tools = [], []
+        items = self._feed(
+            '{"type":"setting","key":"self_tools","on":true}\n'
+            '{"type":"tools","list":["py","disasm"]}\n'
+            '{"type":"user","text":"hi"}\n',
+            on_setting=lambda k, v: settings.append((k, v)),
+            on_tools=tools.append)
+        self.assertEqual(settings, [("self_tools", True)])
+        self.assertEqual(tools, [["py", "disasm"]])
         self.assertEqual(items, ["hi", None])
 
     def test_resume_calls_callback_and_ignores_empty(self):
@@ -115,6 +128,89 @@ class TestLoadResume(unittest.TestCase):
         self.assertEqual(events[0]["kind"], "fatal")
         self.assertIn("没有 runs/nope/transcript.jsonl",
                       events[0]["data"]["error"])
+
+
+def _spec(name: str) -> dict:
+    return {"type": "function", "function": {"name": name}}
+
+
+class _ToolKernel:
+    def __init__(self):
+        self.tools: list[dict] = []
+        self.tool_names: set[str] = set()
+
+
+class TestToolRuntime(unittest.TestCase):
+    SPECS = [_spec(n) for n in (
+        "exec", "read_file", "write_file", "list_dir", "py", "elf_evidence",
+        "disasm", "http", "session", "skill")]
+
+    def _rt(self, self_tools=False):
+        state = {"settings": {"self_tools": self_tools}, "tools": [], "kernel": None}
+        events = []
+        rt = bridge_mod._ToolRuntime(self.SPECS, lambda n, a: f"call:{n}",
+                                     state, events.append)
+        k = _ToolKernel()
+        state["kernel"] = k
+        return rt, state, k, events
+
+    @staticmethod
+    def _names(kernel):
+        return {(s.get("function") or {}).get("name") for s in kernel.tools}
+
+    def test_apply_tools_filters_syncs_and_emits(self):
+        rt, state, k, events = self._rt()
+        msg = rt.apply(["py", "disasm", "bogus", "py"], k)
+        self.assertEqual(self._names(k), {"exec", "py", "disasm"})
+        self.assertEqual(k.tool_names, {"exec", "py", "disasm"})
+        self.assertEqual(state["tools"], ["py", "disasm"])
+        self.assertIn("工具已切换", msg)
+        self.assertIn("py", msg)
+        self.assertEqual(events[-1], {"kind": "tools", "data": {"tools": ["py", "disasm"]}})
+
+    def test_apply_notify_false_skips_tools_event(self):
+        rt, state, k, events = self._rt()
+        rt.apply(["py"], k, notify=False)
+        self.assertEqual(state["tools"], ["py"])
+        self.assertEqual(self._names(k), {"exec", "py"})
+        self.assertEqual(events, [])
+
+    def test_self_tools_adds_and_removes_update_tools(self):
+        rt, state, k, _events = self._rt(self_tools=False)
+        rt.apply(["py"], k)
+        self.assertNotIn("update_tools", self._names(k))
+        state["settings"]["self_tools"] = True
+        rt.apply(["py"], k)
+        self.assertIn("update_tools", self._names(k))
+        self.assertIn("update_tools", k.tool_names)
+        state["settings"]["self_tools"] = False
+        rt.apply(["py"], k)
+        self.assertNotIn("update_tools", self._names(k))
+
+    def test_dispatch_update_tools_and_validation(self):
+        rt, state, k, events = self._rt(self_tools=True)
+        msg = rt.dispatch("update_tools", {"tools": ["py"]})
+        self.assertIn("工具已切换", msg)
+        self.assertEqual(self._names(k), {"exec", "py", "update_tools"})
+        self.assertTrue(any(e.get("kind") == "status" for e in events))
+        bad = rt.dispatch("update_tools", {"tools": "py"})
+        self.assertIn("必须是字符串数组", bad)
+        self.assertEqual(self._names(k), {"exec", "py", "update_tools"})
+        self.assertEqual(rt.dispatch("exec", {}), "call:exec")
+        state["kernel"] = None
+        self.assertIn("当前会话未就绪", rt.dispatch("update_tools", {"tools": ["py"]}))
+
+    def test_handle_setting_ignores_unknown_key(self):
+        rt, state, k, events = self._rt()
+        self.assertFalse(bridge_mod._handle_setting(
+            state, "nope", True, rt.apply, events.append))
+        self.assertEqual(state["settings"], {"self_tools": False})
+        self.assertEqual(events, [])
+        self.assertTrue(bridge_mod._handle_setting(
+            state, "self_tools", True, rt.apply, events.append))
+        self.assertTrue(state["settings"]["self_tools"])
+        self.assertIn("update_tools", self._names(k))
+        self.assertTrue(any("self_tools = 开" in str(e) for e in events))
 
 
 class _FakeLLM:
@@ -182,11 +278,19 @@ class TestBridgeWorkspace(unittest.TestCase):
         self.assertEqual(ready["workspace"], str(ws))
         self.assertEqual(ready.get("engine"), "cici")
         self.assertEqual(ready.get("engine_version"), cici_version)
+        self.assertEqual(ready.get("settings"), {"self_tools": False})
+        self.assertEqual(ready.get("tools"), ["py", "elf_evidence", "skills"])
         self.assertEqual((ws / "note.txt").read_text(encoding="utf-8"), "hello")
         self.assertEqual(built_ws[0], ws)
         # 模板目录保持原样（没被改）
         self.assertEqual((template / "note.txt").read_text(encoding="utf-8"), "hello")
         self.assertEqual({p.name for p in template.iterdir()}, {"note.txt"})
+
+    def test_tools_arg_filters_ready_tools(self):
+        rc, ready, _built_ws, _template, _run_dir = self._run(
+            ("--tools", "py,disasm,bogus"))
+        self.assertEqual(rc, 0)
+        self.assertEqual(ready.get("tools"), ["py", "disasm"])
 
     def test_in_place_works_directly_in_workdir(self):
         rc, ready, built_ws, template, run_dir = self._run(("--in-place",))

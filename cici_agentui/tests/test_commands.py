@@ -7,8 +7,8 @@ from agentui.app import COMMANDS, HELP_TEXT, match_commands
 def test_match_commands_slash_lists_all_commands():
     sugs = match_commands("/")
     assert [c[0] for c in sugs] == [
-        "help", "clear", "restart", "resume", "step", "multi", "update", "login", "quit"]
-    assert len(sugs) == 9
+        "help", "clear", "restart", "resume", "step", "multi", "settings", "update", "login", "quit"]
+    assert len(sugs) == 10
 
 
 def test_match_commands_prefix_and_non_command():
@@ -85,3 +85,34 @@ def test_list_runs_sorts_fields_and_limit(tmp_path):
     assert out[1]["when"] == time.strftime("%m-%d %H:%M", time.localtime(1000))
     assert [x["tag"] for x in list_runs(runs, limit=1)] == ["chat-b"]
     assert list_runs(runs / "missing") == []
+
+
+def test_load_settings_defaults_bad_and_unknown(tmp_path):
+    import json
+    from agentui import settings
+    p = tmp_path / "s.json"
+    assert settings.load_settings(p) == settings.DEFAULTS
+    p.write_text("{bad json", encoding="utf-8")
+    assert settings.load_settings(p) == settings.DEFAULTS
+    p.write_text("[1, 2, 3]", encoding="utf-8")
+    assert settings.load_settings(p) == settings.DEFAULTS
+    p.write_text(json.dumps({"self_tools": True, "tools": ["py"], "future": 7}),
+                 encoding="utf-8")
+    assert settings.load_settings(p) == {
+        "self_tools": True, "tools": ["py"], "future": 7}
+
+
+def test_save_settings_preserves_unknown_and_no_tmp(tmp_path):
+    import json
+    from agentui import settings
+    p = tmp_path / "s.json"
+    p.write_text(json.dumps({"self_tools": False, "tools": ["py"], "future": 9}),
+                 encoding="utf-8")
+    settings.save_settings({"self_tools": True}, p)
+    assert json.loads(p.read_text(encoding="utf-8")) == {
+        "self_tools": True, "tools": ["py"], "future": 9}
+    assert list(tmp_path.glob("*.tmp")) == []
+    q = tmp_path / "sub" / "new.json"
+    settings.save_settings({"self_tools": True, "tools": ["disasm"]}, q)
+    assert json.loads(q.read_text(encoding="utf-8")) == {
+        "self_tools": True, "tools": ["disasm"]}
