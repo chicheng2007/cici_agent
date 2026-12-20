@@ -9,8 +9,8 @@
 
 ### 变更
 
-- `scripts/install.sh`：clone 改 `git clone --depth 1 --filter=blob:none --sparse …`，失败回退 `--depth 1` 全量 clone；随后 `git sparse-checkout set ctf cici_agentui scripts`（失败忽略，兼容老 git）；已有仓库的 `git pull --ff-only` 路径不变
-- `scripts/install.ps1`：同款 sparse clone + 回退全量 + `sparse-checkout set`；已有仓库 pull 路径不变
+- `scripts/install.sh`：clone 改 `git clone --depth 1 --filter=blob:none --sparse …`，失败回退 `--depth 1` 全量 clone；随后先 `git config core.sparseCheckoutCone true` 再 `git sparse-checkout set ctf cici_agentui scripts`（老 git 默认非 cone 会把 `tests/ctf`、`docs/ctf` 等同名子目录也拉进来；失败忽略，兼容老 git）；已有仓库的 `git pull --ff-only` 路径不变
+- `scripts/install.ps1`：同款 sparse clone + 回退全量 + 先设 cone 再 `sparse-checkout set`；已有仓库 pull 路径不变
 - `.gitattributes`：追加 `core` / `docs` / `tests` / `forensics-kit` 的 `export-ignore`（`git clone` 不受影响，`git archive` / ZIP / tarball 剔除）
 - `scripts/setup.sh`：`--test` 前判断 `tests/ctf/unit`，不存在则打印「没找到 tests/（安装默认不含测试）—— 要跑测试先：git sparse-checkout add tests」并正常退出 0；非 `--test` 路径不变
 - `scripts/setup.ps1`：`-Test` 同款判断与提示；非 `-Test` 路径不变
