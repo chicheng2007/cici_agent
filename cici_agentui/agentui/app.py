@@ -63,6 +63,7 @@ COMMANDS = [
     ("help", "", "显示本帮助"),
     ("clear", "", "清屏（仅界面，不影响后端）"),
     ("restart", "", "重启后端连接"),
+    ("reload", "", "原地重启 TUI（重载新代码/设置，不用关窗口）"),
     ("resume", "<tag>", "续跑已有 run（runs/<tag>）"),
     ("step", "<N|off>", "临时设步数上限（本会话）"),
     ("multi", "<N|off>", "多 solver 并行（off = 关，默认关）"),
@@ -299,6 +300,7 @@ class AgentUI(App):
         self._tools: list[str] = []
         self._settings_menu: Optional[dict] = None
         self._engine: Optional[dict] = None
+        self._reload_requested = False
 
     # ---------- 布局 ----------
     def compose(self) -> ComposeResult:
@@ -554,6 +556,8 @@ class AgentUI(App):
             self._scroll(Static(HELP_TEXT, classes="sys-help"))
         elif name == "restart":
             self._restart_backend()
+        elif name == "reload":
+            self._cmd_reload()
         elif name == "resume":
             self._cmd_resume(arg.strip())
         elif name == "step":
@@ -625,7 +629,7 @@ class AgentUI(App):
             def _done() -> None:
                 self._mark_update(False)
                 self._sys(f"[{BLUE}]✓ 已更新[/] {escape(out.splitlines()[-1] if out else 'up to date')}"
-                          f"  — 重启 TUI 生效（/quit 再打开）")
+                          f"  — 输入 /reload 重启 TUI 生效（不用 /quit 再打开）")
 
             self._ui_call(_done)
         else:
@@ -1021,6 +1025,15 @@ class AgentUI(App):
         self._sys(f"[{BLUE}]✓ 默认 API → {escape(p['name'])}[/]（CICI_MODEL={new_model}）"
                   f" —— /restart 或新会话生效")
         self._render_login_menu()
+
+    def _cmd_reload(self) -> None:
+        self._sys("[dim]↻ 正在重启 TUI（原地 reload）…[/]")
+        try:
+            self.backend.shutdown()
+        except Exception:
+            pass
+        self._reload_requested = True
+        self.exit()
 
     def _restart_backend(self) -> None:
         self._sys(f"[{DIM}]↻ 重启后端 {escape(self.backend.label)}…[/]")

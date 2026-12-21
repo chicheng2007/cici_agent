@@ -152,10 +152,11 @@
 | `0.2.0` | 2026-12-08 | 内核评审（Cici内核评审意见与可行方案.md）落地。骨架未动，只修正确性、返回顺序、 |
 | `0.1.0` | 2026-12-08 | - 内核 cici/core/kernel.py：单线程多轮循环，run(Task) / resume(path) / request_stop() 三个入口。 |
 
-## AgentUI（TUI 线，当前 v0.14.1）
+## AgentUI（TUI 线，当前 v0.15.0）
 
 | 版本 | 日期 | 更新说明 |
 |---|---|---|
+| `0.15.0` | 2026-12-21 | `/reload` 原地重启 TUI：`os.execv` 换进程映象（窗口不关、同 pid/控制台，原命令行参数重放，新代码/设置立即生效）；与 `/restart`（只重启后端）区分，`/update` 后 `/reload` 即生效；83 测试。 |
 | `0.14.1` | 2026-12-21 | 占位符 key 视为未填：`envfile.is_placeholder()` + `_login_ready` 过滤（含 custom 的 `all(...)`）；`/login` 菜单没填真 key 显示 `—` 而不是 `✓`；80 测试。 |
 | `0.14.0` | 2026-12-20 | 更新检测三态 + 不静默 + 非 git 兜底：`git_check_update` 返回 `(behind/current/error, n, detail)`（非交互 fetch、无 upstream 用 `ls-remote` 比对）；顶栏 `⬆` 标记（`/update` 成功清除）；error 显示一行 dim 原因；非 git / 没装 git 时 `remote_version()` 抓 GitHub raw 对比本机版本；78 测试。 |
 | `0.13.1` | 2026-12-20 | `/settings` 的 self_tools 描述更新为「update_tools / save_skill 自己改工具与技能」；逻辑不变，74 测试。 |
@@ -192,7 +193,7 @@
 | `core/Cici-core-v2.0.0/` | Cici-core v2.0.0（自主维护，对齐 Pi 风格；原版 v1.7.1 不动） |
 | `ctf/` | CTF 版 Cici（当前 v0.42.2） |
 | `forensics-kit/` | 取证版工程包（MCP 工具层 + 提示词 + 校验器） |
-| `cici_agentui/` | 通用终端聊天前端（Textual，当前 v0.14.1） |
+| `cici_agentui/` | 通用终端聊天前端（Textual，当前 v0.15.0） |
 | `scripts/` | 一键准备 / 启动 TUI（`setup.ps1` / `start-tui.ps1` / `setup.sh`） |
 | `tests/` | ctf 测试（482 unittest + 373 pytest）+ fuzz + 出题脚本 |
 | `docs/` | 工程文档（KERNEL / TOOLS / CLI / CHANGELOG / GAPS / 观察 / 报告） |

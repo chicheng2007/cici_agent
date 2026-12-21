@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import shlex
 import sys
 from pathlib import Path
@@ -61,8 +62,26 @@ def main(argv: list[str] | None = None) -> int:
             print("[agentui] 未指定后端，使用内置演示适配器 --backend 接入真实后端", file=sys.stderr)
         backend = DemoBackend()
 
-    AgentUI(backend=backend, title=args.title).run()
+    app = AgentUI(backend=backend, title=args.title)
+    app.run()
+    if getattr(app, "_reload_requested", False):
+        return _reexec()
     return 0
+
+
+def _reexec_argv(argv: list[str] | None = None) -> list[str]:
+    """原地重启的命令行：python -m agentui <原来的参数>（可测的纯函数）。"""
+    args = list(sys.argv[1:] if argv is None else argv)
+    return [sys.executable, "-m", "agentui", *args]
+
+
+def _reexec() -> int:
+    try:
+        os.execv(sys.executable, _reexec_argv())
+    except OSError as exc:
+        print(f"[agentui] 重启失败（{exc}），请手动重新打开", file=sys.stderr)
+        return 1
+    return 0   # 不会到这（execv 替换了进程）
 
 
 if __name__ == "__main__":

@@ -42,7 +42,10 @@ python -m agentui --adapter cici \
 
 ## 命令
 
-`/help` · `/clear` · `/restart` · `/quit`；
+`/help` · `/clear` · `/restart` · `/reload` · `/quit`；
+`/reload` 在当前进程里原地重启 TUI（`os.execv` 换一份新进程映象：窗口不关、同 pid / 控制台，
+原命令行参数原样重放；新代码与新设置立即生效）。与 `/restart` 的区别：`/restart` 只重启后端子进程
+（TUI 进程和已加载代码不变）；`/reload` 重启整个 TUI 进程，`/update` 拉完代码后用它生效，不用 `/quit` 再开。
 `/step <N|off>` 临时设当前会话步数上限（`/step off` 或 `/step 0` 回不限；`/step` 看当前），
 经 `{"type":"budget","steps":N}` 发给后端（cici bridge 下一步生效；`/restart` 后回到 CLI 参数）。
 `/multi <N|off>` 设多 solver 并行（`off`/`0` = 关，默认关；N>=2 经 `{"type":"multi","n":N}` 发给后端；
@@ -57,7 +60,7 @@ agent 可自改工具集，并在工具含 `skills` 时把新技能写到 `~/.ci
 设置与 agent 改过的工具集持久化在 `~/.cici_tui_settings.json`（用户主目录，不在仓库里，`/update`
 拉代码不会清）；下次 `/restart`、重开 TUI 自动沿用（multi 不接 self_tools/update_tools）。
 `/update` 在后台执行 `git pull --ff-only` 更新仓库，结果显示为一行系统消息；
-更新完需重启 TUI 生效（`/quit` 再打开）。
+更新完输入 `/reload` 原地重启生效（不用 `/quit` 再开）。
 输入 `/` 时输入框上方弹出命令候选（继续打字实时过滤，`↑/↓` 选择，`Tab` 采纳，`Esc` 关闭；
 没有候选时 `↑/↓` 仍然翻输入历史）。候选超过 6 条时只显示滚动窗口（带 `↑/↓ 还有 N 条` 提示），
 高亮项始终留在窗口内。
@@ -164,4 +167,4 @@ AgentUI(backend=MyBackend()).run()
 python -m pytest tests/ -q
 ```
 
-当前 80 条（protocol 14 + adapters 11 + pilot 冒烟 34 + update 8 + commands 8 + envfile 5）。
+当前 83 条（protocol 14 + adapters 11 + pilot 冒烟 35 + update 8 + commands 10 + envfile 5）。

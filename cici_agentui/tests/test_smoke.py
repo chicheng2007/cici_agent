@@ -319,6 +319,25 @@ def test_update_command_runs_git_pull(monkeypatch):
     _run(run())
 
 
+def test_reload_command_requests_reexec_and_shuts_down_backend():
+    backend = ScriptedBackend()
+    app = AgentUI(backend=backend)
+
+    async def run():
+        async with app.run_test(size=(100, 30)) as pilot:
+            await pilot.pause()
+            assert app._reload_requested is False
+            entry = app.query_one("#entry", HistoryInput)
+            entry.value = "/reload"
+            await pilot.press("enter")
+            await pilot.pause()
+            assert app._reload_requested is True
+            assert backend.shutdowns == 1
+            assert not app.is_running
+
+    _run(run())
+
+
 def test_suggest_list_filters_as_you_type():
     app = AgentUI(backend=ScriptedBackend())
 

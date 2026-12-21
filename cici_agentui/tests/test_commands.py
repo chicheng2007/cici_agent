@@ -7,8 +7,9 @@ from agentui.app import COMMANDS, HELP_TEXT, match_commands
 def test_match_commands_slash_lists_all_commands():
     sugs = match_commands("/")
     assert [c[0] for c in sugs] == [
-        "help", "clear", "restart", "resume", "step", "multi", "settings", "update", "login", "quit"]
-    assert len(sugs) == 10
+        "help", "clear", "restart", "reload", "resume", "step", "multi", "settings",
+        "update", "login", "quit"]
+    assert len(sugs) == 11
 
 
 def test_match_commands_prefix_and_non_command():
@@ -116,3 +117,18 @@ def test_save_settings_preserves_unknown_and_no_tmp(tmp_path):
     settings.save_settings({"self_tools": True, "tools": ["disasm"]}, q)
     assert json.loads(q.read_text(encoding="utf-8")) == {
         "self_tools": True, "tools": ["disasm"]}
+
+
+def test_reexec_argv_keeps_original_arguments():
+    import sys
+    from agentui.__main__ import _reexec_argv
+    assert _reexec_argv(["--adapter", "cici", "--backend", "x"]) == [
+        sys.executable, "-m", "agentui", "--adapter", "cici", "--backend", "x"]
+    assert _reexec_argv([]) == [sys.executable, "-m", "agentui"]
+
+
+def test_reexec_argv_defaults_to_sys_argv(monkeypatch):
+    import sys
+    from agentui.__main__ import _reexec_argv
+    monkeypatch.setattr(sys, "argv", ["agentui", "--demo", "--title", "t"])
+    assert _reexec_argv() == [sys.executable, "-m", "agentui", "--demo", "--title", "t"]

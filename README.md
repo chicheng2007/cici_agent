@@ -14,7 +14,7 @@
 | `core/Cici-core-v2.0.0/` | **Cici-core v2.0.0（自主维护，对齐 Pi 风格）**（thinking 回传 / `bash`·`read`·`write`·`edit` / 输出 50KB·2000 行 / 分段 prompt；原版 v1.7.1 不动；开发者向 · 一行安装默认不含（`--with-core` 或 `git sparse-checkout add core`）） | **v2.0.0** |
 | `ctf/` | **CTF 版 Cici**：完整解题 agent —— `cici/`（内核 + 工具 + 驱动 + CLI）+ 14 道题（11 misc + web1 + 2 crypto）+ 技能（内置 `ctf/skills/` + 用户/agent 自写 `~/.cici/skills/`，同名优先）+ MCP 接线；`--multi N` 多 solver 并行（默认关）、`update_tools` / `save_skill`（`/settings` 的 `self_tools` 打开后才挂） | **v0.42.2** |
 | `forensics-kit/` | **取证版 Cici 用的工程包**（美亚杯 / 数证杯电子取证赛道）：MCP 工具层（6 profile / 31 工具）+ 四角色提示词 + 答案格式校验器（安装默认不含） | — |
-| `cici_agentui/` | **通用终端聊天前端**（Textual，淡蓝×淡紫）：协议 v1 / Backend 接口 / 适配器（demo、通用 JSONL、cici bridge）/ app / widgets；命令 `/settings` `/resume` `/multi` `/login` `/update`；设置存 `~/.cici_tui_settings.json`；图标在 `assets/` | v0.14.1 |
+| `cici_agentui/` | **通用终端聊天前端**（Textual，淡蓝×淡紫）：协议 v1 / Backend 接口 / 适配器（demo、通用 JSONL、cici bridge）/ app / widgets；命令 `/settings` `/resume` `/multi` `/login` `/update` `/reload`；设置存 `~/.cici_tui_settings.json`；图标在 `assets/` | v0.15.0 |
 | `scripts/` | **一键准备 / 启动 TUI / 单行安装器**：`setup.ps1` / `setup.sh` / `start-tui.ps1` / `install.ps1` / `install.sh`；桌面快捷方式 `Cici TUI.lnk` 带 cici 图标，`start-tui.ps1` 自动切进 Windows Terminal（失败降级，`-NoWt` 关） | — |
 | `tests/` | **ctf 的测试工具**：482 unittest + 373 pytest + fuzz + 出题/验收脚本 + bench 基线（安装默认不含） | — |
 | `docs/` | **工程文档**：CTF 版 Cici 的 KERNEL / TOOLS / CLI / CHANGELOG / 观察 / 报告 / 审核（安装默认不含） | — |
@@ -54,14 +54,15 @@ bash scripts/setup.sh                 # 默认不跑测试；有 tests/ 时加 -
 ## TUI 速览
 
 ```
-/help  /clear  /restart  /resume [tag]  /step <N|off>  /multi <N|off>
+/help  /clear  /restart  /reload  /resume [tag]  /step <N|off>  /multi <N|off>
 /settings  /update  /login [平台]  /quit
 ```
 
+- `/reload`：原地重启 TUI（`os.execv`，窗口不关、同 pid/控制台，原参数重放；新代码/设置立即生效）；`/restart` 只重启后端子进程；
 - `/resume [tag]`：无参弹会话选择菜单（`ctf/runs/` 下所有 run，`↑↓`/数字/Enter，`q` 取消）；
 - `/multi <N|off>`：多 solver 并行下注（默认关；每 solver 一个方向卡 + 独立工作区/别名，先出 flag 即软停其余）；
 - `/settings`：开关项（目前 `self_tools`：打开后 agent 可调 `update_tools` / `save_skill` 自己改工具与技能，默认关；设置存 `~/.cici_tui_settings.json`，不随 git 更新丢失）；
-- `/update`：手动自升级（`git pull --ff-only`；更新后重启 TUI 生效，需要 git）；
+- `/update`：手动自升级（`git pull --ff-only`；更新后输入 `/reload` 原地生效，不用 `/quit` 再开，需要 git）；
 - 启动时后台检查新版本：落后 → `⬆` 提示 + 顶栏 `⬆` 标记；检查失败（无 git / 不是 git 仓库 / 网络超时）→ 一行 `⚠` 提示；非 git 用远端版本号兜底；`AGENTUI_NO_UPDATE_CHECK=1` 关闭。
 
 ## 让 AI Agent 来安装（给 coding agent 的执行步骤）
