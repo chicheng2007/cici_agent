@@ -41,3 +41,12 @@ def test_read_and_write_configured(tmp_path):
     envfile.write_var("CICI_MODEL", "deepseek-flash", p)
     assert envfile.read_configured(p) == {
         "DEEPSEEK_API_KEY": "sk-abc", "CICI_MODEL": "deepseek-flash"}
+
+
+def test_is_placeholder():
+    for bad in ("", "  ", "sk-xxxxxxxx", "sk-xxx", "xxx", "changeme",
+                "xxxx", "0000", "----", "<your-key>", "your-api-key",
+                "sk-xxxx999", "replace-me"):
+        assert envfile.is_placeholder(bad) is True, bad
+    for good in ("sk-abc123def456", "sk-testkey123", "sk-custom-123456"):
+        assert envfile.is_placeholder(good) is False, good

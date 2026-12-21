@@ -64,7 +64,7 @@ agent 可自改工具集，并在工具含 `skills` 时把新技能写到 `~/.ci
 `/login` 打开平台菜单（DeepSeek / 阿里云百炼 / 智谱 GLM / Moonshot Kimi / MiniMax / 自定义）：
 `↑↓` 移动，数字选平台后粘贴 API key（输入不回显）→ 写入 `ctf/.env`（持久，下次还在）；
 `Ctrl+S`（或输入 `*编号`）把高亮平台设为默认（写 `CICI_MODEL`）；`Esc` / `q` 取消。
-菜单里 `✓` 表示该平台已配 key，`●` 表示当前默认；改完 `/restart` 或新开 TUI 生效。
+菜单里 `✓` 表示该平台已配**真 key**（占位符如 `sk-xxxxxxxx` / `your-…` / `<…>` 视为未填，显示 `—`），`●` 表示当前默认；改完 `/restart` 或新开 TUI 生效。
 
 快捷键：`enter` 发送 · `↑↓` 历史/候选 · `Tab` 补全 · `esc` 中断（空闲连按两次退出）·
 `Ctrl+Q` 退出 · `Ctrl+C` 复制选中文字（`Ctrl+A` 全选或鼠标拖选后用）。
@@ -164,4 +164,4 @@ AgentUI(backend=MyBackend()).run()
 python -m pytest tests/ -q
 ```
 
-当前 78 条（protocol 14 + adapters 11 + pilot 冒烟 33 + update 8 + commands 8 + envfile 4）。
+当前 80 条（protocol 14 + adapters 11 + pilot 冒烟 34 + update 8 + commands 8 + envfile 5）。

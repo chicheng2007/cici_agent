@@ -851,8 +851,10 @@ class AgentUI(App):
 
     def _login_ready(self, p: dict, env: dict) -> bool:
         if p["id"] == "custom":
-            return all(env.get(v) for v in p["vars"])
-        return bool(env.get(p["vars"][0]))
+            return all(env.get(v) and not envfile.is_placeholder(env.get(v))
+                       for v in p["vars"])
+        v = env.get(p["vars"][0])
+        return bool(v) and not envfile.is_placeholder(v)
 
     def _start_login(self) -> None:
         env = envfile.read_configured()

@@ -109,6 +109,38 @@ class TestRepeatsPerHint(unittest.TestCase):
         self.assertEqual(ch.repeats_for("Z"), 1)
 
 
+class TestKeyFor(unittest.TestCase):
+    def test_is_placeholder_key(self):
+        for bad in ("", "   ", "sk-xxxxxxxx", "sk-xxx", "xxx", "changeme",
+                    "xxxx", "----", "0000", "1111-0000", "<your-key>",
+                    "your-api-key", "sk-xxxx123", "replace-with-key"):
+            self.assertTrue(runner.is_placeholder_key(bad), bad)
+        for good in ("sk-abc123def456", "sk-testkey123", "sk-custom-123456"):
+            self.assertFalse(runner.is_placeholder_key(good), good)
+
+    def test_key_for_rejects_placeholder_and_accepts_real(self):
+        self.assertEqual(
+            runner.key_for("deepseek", {"DEEPSEEK_API_KEY": "sk-xxxxxxxx"}), "")
+        real = "sk-abc123def456"
+        self.assertEqual(runner.key_for("deepseek", {"DEEPSEEK_API_KEY": real}), real)
+        self.assertEqual(
+            runner.key_for("deepseek", {"CICI_API_KEY": "sk-xxxxxxxx"}), "")
+        self.assertEqual(
+            runner.key_for("deepseek", {"DEEPSEEK_API_KEY": ""}), "")
+        # CICI_API_KEY 是占位符但它不是真 key：回退到具体的 provider key
+        self.assertEqual(
+            runner.key_for("deepseek", {"CICI_API_KEY": "sk-xxxxxxxx",
+                                        "DEEPSEEK_API_KEY": real}), real)
+        # 真 CICI_API_KEY 覆盖 provider key
+        self.assertEqual(
+            runner.key_for("bailian", {"CICI_API_KEY": real,
+                                       "QWEN_API_KEY": "sk-qwen-real"}), real)
+        self.assertEqual(
+            runner.key_for("bailian", {"QWEN_API_KEY": "<your-qwen-key>"}), "")
+        self.assertEqual(
+            runner.key_for("glm", {"GLM_API_KEY": "your-api-key"}), "")
+
+
 class TestRunnerHelpers(unittest.TestCase):
     def test_provider_of(self):
         self.assertEqual(runner.provider_of("deepseek-flash"), "deepseek")

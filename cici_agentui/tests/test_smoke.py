@@ -481,6 +481,42 @@ def test_login_menu_and_save_key(monkeypatch, tmp_path):
     _run(run())
 
 
+def test_login_placeholder_key_shows_dash(monkeypatch, tmp_path):
+    p = _tmp_env(monkeypatch, tmp_path)
+    p.write_text("DEEPSEEK_API_KEY=sk-xxxxxxxx\nQWEN_API_KEY=your-qwen-key\n"
+                 "CICI_MODEL=deepseek-flash\n", encoding="utf-8")
+    from agentui.app import LOGIN_PLATFORMS
+    app = AgentUI(backend=ScriptedBackend())
+    ds = next(x for x in LOGIN_PLATFORMS if x["id"] == "deepseek")
+    qw = next(x for x in LOGIN_PLATFORMS if x["id"] == "bailian")
+    custom = next(x for x in LOGIN_PLATFORMS if x["id"] == "custom")
+    assert app._login_ready(ds, {"DEEPSEEK_API_KEY": "sk-xxxxxxxx"}) is False
+    assert app._login_ready(ds, {"DEEPSEEK_API_KEY": "sk-abc123def456"}) is True
+    assert app._login_ready(qw, {"QWEN_API_KEY": "your-qwen-key"}) is False
+    assert app._login_ready(custom, {
+        "CICI_BASE_URL": "https://x/v1", "CICI_API_KEY": "sk-xxxxxxxx",
+        "CICI_MODEL": "m"}) is False
+    assert app._login_ready(custom, {
+        "CICI_BASE_URL": "https://x/v1", "CICI_API_KEY": "sk-abc123def456",
+        "CICI_MODEL": "m"}) is True
+
+    async def run():
+        async with app.run_test(size=(100, 30)) as pilot:
+            await pilot.pause()
+            entry = app.query_one("#entry", HistoryInput)
+            sug = app.query_one("#suggest", Static)
+            entry.value = "/login"
+            await pilot.press("enter")
+            await pilot.pause()
+            content = str(sug.content)
+            ds_line = next(l for l in content.splitlines() if "DeepSeek 官方" in l)
+            qw_line = next(l for l in content.splitlines() if "阿里云百炼" in l)
+            assert "—" in ds_line and "✓" not in ds_line
+            assert "—" in qw_line and "✓" not in qw_line
+
+    _run(run())
+
+
 def test_login_set_default_ctrl_s_and_star_fallback(monkeypatch, tmp_path):
     p = _tmp_env(monkeypatch, tmp_path)
     p.write_text("DEEPSEEK_API_KEY=sk-d\nQWEN_API_KEY=sk-q\nGLM_API_KEY=sk-g\n",

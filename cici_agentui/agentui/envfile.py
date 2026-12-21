@@ -15,6 +15,19 @@ def env_path() -> Path:
     return repo_root() / "ctf" / ".env"
 
 
+def is_placeholder(value: str | None) -> bool:
+    """看起来是示例占位符而不是真 key：空 / 全是 x / 含 <…> / your- / sk-xxx… / 重复字符。"""
+    v = str(value or "").strip()
+    if not v:
+        return True
+    low = v.lower()
+    if low in ("sk-xxxxxxxx", "sk-xxx", "xxx", "changeme") or set(low) <= {"x", "-", "0", "1"}:
+        return True
+    if "<" in v or ">" in v or low.startswith(("your", "sk-xxx", "replace")):
+        return True
+    return False
+
+
 def parse(text: str) -> dict[str, str]:
     out: dict[str, str] = {}
     for line in text.splitlines():

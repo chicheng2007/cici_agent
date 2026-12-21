@@ -52,10 +52,11 @@
 | `0.2.0` | 2026-12-08 | 内核评审（Cici内核评审意见与可行方案.md）落地。骨架未动，只修正确性、返回顺序、 |
 | `0.1.0` | 2026-12-08 | - 内核 cici/core/kernel.py：单线程多轮循环，run(Task) / resume(path) / request_stop() 三个入口。 |
 
-## CTF 版 Cici（agent 线，当前 v0.42.0）
+## CTF 版 Cici（agent 线，当前 v0.42.1）
 
 | 版本 | 日期 | 更新说明 |
 |---|---|---|
+| `0.42.1` | 2026-12-21 | 占位符 key 视为未填：`runner.is_placeholder_key()` + `key_for()` / `_provider_key()` 过滤（空 / 全 x / `<…>` / `your-…` / `sk-xxx…` / 重复字符）；`.env.example` 原样不再显示已就绪；测试 480。 |
 | `0.42.0` | 2026-12-21 | 内核改名 `core/Cici-core-v2.0.0`（Cici-core v2.0.0，自主维护，对齐 Pi 风格）+ skills 规范化（3 篇大技能自包含中文精简，9 条 tags 受控词表）+ `setup --test` 自动 `sparse-checkout add tests` + `.gitattributes` 只剔 v1/history/patches（ZIP 带 v2 内核）+ `install.* --with-core`；测试 478。 |
 | `0.41.1` | 2026-12-20 | 安装瘦身：`install.sh` / `install.ps1` 改 sparse clone 只拉 `ctf` / `cici_agentui` / `scripts`（约 0.8MB vs 11.8MB；老 git 自动回退全量）；`.gitattributes` `export-ignore` 剔 `core` / `docs` / `tests` / `forensics-kit`（GitHub ZIP/tarball 同步瘦身）；`setup --test` / `-Test` 无 `tests/` 时提示跳过（退出码 0）；测试数不变 475。 |
 | `0.41.0` | 2026-12-20 | agent 自加技能：多目录技能加载（内置 `ctf/skills/` + 用户 `~/.cici/skills/`，同名用户优先；`CICI_USER_SKILLS` 覆盖）+ `skill()` 热载 + `save_skill`（`self_tools` 且工具含 `skills`；写用户目录原子生效）；测试 475。 |
@@ -150,10 +151,11 @@
 | `0.2.0` | 2026-12-08 | 内核评审（Cici内核评审意见与可行方案.md）落地。骨架未动，只修正确性、返回顺序、 |
 | `0.1.0` | 2026-12-08 | - 内核 cici/core/kernel.py：单线程多轮循环，run(Task) / resume(path) / request_stop() 三个入口。 |
 
-## AgentUI（TUI 线，当前 v0.14.0）
+## AgentUI（TUI 线，当前 v0.14.1）
 
 | 版本 | 日期 | 更新说明 |
 |---|---|---|
+| `0.14.1` | 2026-12-21 | 占位符 key 视为未填：`envfile.is_placeholder()` + `_login_ready` 过滤（含 custom 的 `all(...)`）；`/login` 菜单没填真 key 显示 `—` 而不是 `✓`；80 测试。 |
 | `0.14.0` | 2026-12-20 | 更新检测三态 + 不静默 + 非 git 兜底：`git_check_update` 返回 `(behind/current/error, n, detail)`（非交互 fetch、无 upstream 用 `ls-remote` 比对）；顶栏 `⬆` 标记（`/update` 成功清除）；error 显示一行 dim 原因；非 git / 没装 git 时 `remote_version()` 抓 GitHub raw 对比本机版本；78 测试。 |
 | `0.13.1` | 2026-12-20 | `/settings` 的 self_tools 描述更新为「update_tools / save_skill 自己改工具与技能」；逻辑不变，74 测试。 |
 | `0.13.0` | 2026-12-20 | `/settings` 菜单（self_tools 开关）+ `~/.cici_tui_settings.json` 持久化工具集；protocol `setting`/`tools`、`TOOLS` 事件、`set_setting`/`set_tools`；READY 同步；74 测试。 |
@@ -187,9 +189,9 @@
 |---|---|
 | `core/` | 内核源码 + 20 个历史版本 + 补丁 + 审核文档 |
 | `core/Cici-core-v2.0.0/` | Cici-core v2.0.0（自主维护，对齐 Pi 风格；原版 v1.7.1 不动） |
-| `ctf/` | CTF 版 Cici（当前 v0.42.0） |
+| `ctf/` | CTF 版 Cici（当前 v0.42.1） |
 | `forensics-kit/` | 取证版工程包（MCP 工具层 + 提示词 + 校验器） |
-| `cici_agentui/` | 通用终端聊天前端（Textual，当前 v0.14.0） |
+| `cici_agentui/` | 通用终端聊天前端（Textual，当前 v0.14.1） |
 | `scripts/` | 一键准备 / 启动 TUI（`setup.ps1` / `start-tui.ps1` / `setup.sh`） |
-| `tests/` | ctf 测试（478 unittest + 373 pytest）+ fuzz + 出题脚本 |
+| `tests/` | ctf 测试（480 unittest + 373 pytest）+ fuzz + 出题脚本 |
 | `docs/` | 工程文档（KERNEL / TOOLS / CLI / CHANGELOG / GAPS / 观察 / 报告） |

@@ -134,6 +134,7 @@
 | `0.41.0` | agent 自加技能：多目录加载（内置 `ctf/skills/` + 用户 `~/.cici/skills/`，同名用户优先；`CICI_USER_SKILLS` 可覆盖）+ `SkillBook.reload()` / `skill()` 热载 + `save_skill`（仅 `self_tools` 且工具含 `skills`；原子写用户目录，立即生效）；AgentUI v0.13.1 文案 |
 | `0.41.1` | 安装瘦身：`install.*` sparse clone 只拉 `ctf` / `cici_agentui` / `scripts`（老 git 回退全量）+ `.gitattributes` `export-ignore` 剔 `core`/`docs`/`tests`/`forensics-kit`；`setup --test/-Test` 无 `tests/` 时提示跳过（退出码 0） |
 | `0.42.0` | 内核改名 `core/Cici-core-v2.0.0`（Cici-core v2.0.0，自主维护，对齐 Pi 风格；tag `core-v2.0.0`）+ skills 自包含中文精简 / tags 受控词表（9 条）+ `setup --test` 自动 `sparse-checkout add tests` + export-ignore 只剔 v1/history/patches（ZIP 带 v2）+ `install.* --with-core` |
+| `0.42.1` | 占位符 key 视为未填：`runner.is_placeholder_key()` + `key_for()` / `_provider_key()` 过滤（`.env.example` 原样不触发已就绪）；AgentUI v0.14.1 `envfile.is_placeholder()` + `/login` 菜单 ✓ 判定 |
 
 **未来工作不预分配版本号。** 下一版叫什么、是 MINOR 还是 PATCH，等做完、看它到底动了什么再定。
 预先写 `0.x.0` 会让文档出现一堆实际不存在的版本，对着它核对只会误导。

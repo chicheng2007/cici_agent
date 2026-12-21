@@ -2,6 +2,17 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本约定见 `VERSIONING.md`。
 
+## [0.42.1] - 2026-12-21
+
+**占位符 key 视为未填：新增 `runner.is_placeholder_key()`（空 / 全是 x / 含 `<…>` / `your-` / `sk-xxx…` / 重复字符），`key_for()` 与 `_provider_key()` 各分支过滤；`.env.example` 原样（`DEEPSEEK_API_KEY=sk-xxxxxxxx` 等）不再被当成已配置——bridge / `run` 缺真 key 时走原本「模型 … 走 … 但缺 key」提示路径。**
+unittest 478 → 480（+2：`is_placeholder_key` / `key_for` 占位符与真 key），pytest 373 不变，cici_agentui 78 → 80（v0.14.1：`envfile.is_placeholder` + `/login` 占位符显示 `—`），Cici-core v2.0.0 277（+11 subtests）不变。
+
+### 修复
+
+- `cici/cli/runner.py`：新增 `is_placeholder_key(value)`；`key_for()` 的 `CICI_API_KEY` 覆盖与 `_provider_key()` 的 `DEEPSEEK_API_KEY` / `{PROVIDER}_API_KEY` 分支均过滤占位符（视为空，可回退到可用真 key）；真 key 原样返回
+- 测试：`tests/ctf/unit/cli/test_cli.py` 新增 `TestKeyFor` 2 条（占位符判定 + key_for 各分支）
+- **AgentUI v0.14.1**：`agentui/envfile.py` 新增 `is_placeholder()`；`app.py::_login_ready` 过滤占位符（custom 的 `all(...)` 同规则）→ `/login` 菜单没填真 key 显示 `—` 而不是 `✓`；测试 +2（envfile 1 + pilot 1）
+
 ## [0.42.0] - 2026-12-21
 
 **内核改名 + skills 规范化（#4/#5）+ 安装/打包修复（#6/#7）：内核目录改名 → `core/Cici-core-v2.0.0/`（Cici-core v2.0.0，自主维护，对齐 Pi 风格；tag `core-v2.0.0` 取代旧 tag）；`ctf/skills/` 9 条全部自包含中文精简 + tags 英文受控词表（3 篇大技能删 102 个断链，改成 15~17 行）；`setup --test` 在 sparse 安装自动 `sparse-checkout add tests`；`.gitattributes` 只剔 `core/history` / `core/patches` / `core/Cici-core-v1.7.1`（ZIP/tarball 带 v2 内核）；`install.* --with-core` 可选拉 `core/Cici-core-v2.0.0`。**

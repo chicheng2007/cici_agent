@@ -125,24 +125,44 @@ def load_env() -> dict[str, str]:
     return env
 
 
+def is_placeholder_key(value: str | None) -> bool:
+    """看起来是示例占位符而不是真 key：空 / 全是 x / 含 <…> / your- / sk-xxx… / 重复字符。"""
+    v = str(value or "").strip()
+    if not v:
+        return True
+    low = v.lower()
+    if low in ("sk-xxxxxxxx", "sk-xxx", "xxx", "changeme") or set(low) <= {"x", "-", "0", "1"}:
+        return True
+    if "<" in v or ">" in v or low.startswith(("your", "sk-xxx", "replace")):
+        return True
+    return False
+
+
 def key_for(provider: str, env: dict[str, str]) -> str:
     """按 provider 取 key。
 
     优先级：**前端填的 CICI_API_KEY** > .env 里的具体 provider key。
     桌面端把 key 通过环境变量传进来，不落盘、不改用户的 .env。
+    占位符（`sk-xxxxxxxx` / `<...>` / `your-...` 等）视为未填，返回空串。
     """
     override = (env.get("CICI_API_KEY") or "").strip()
-    if override:
+    if override and not is_placeholder_key(override):
         return override
-    return _provider_key(provider, env)
+    k = _provider_key(provider, env)
+    return "" if is_placeholder_key(k) else k
 
 
 def _provider_key(provider: str, env: dict[str, str]) -> str:
     if provider == "deepseek":
-        return env.get("DEEPSEEK_API_KEY") or env.get("CICI_API_KEY", "")
+        for k in (env.get("DEEPSEEK_API_KEY"), env.get("CICI_API_KEY")):
+            if k and not is_placeholder_key(k):
+                return k
+        return ""
     if provider == "bailian":
-        return env.get("QWEN_API_KEY", "")
-    return env.get(f"{provider.upper()}_API_KEY", "")
+        k = env.get("QWEN_API_KEY", "")
+    else:
+        k = env.get(f"{provider.upper()}_API_KEY", "")
+    return "" if is_placeholder_key(k) else k
 
 
 def provider_of(model: str, env: dict | None = None) -> str:
