@@ -388,6 +388,10 @@ class AgentUI(App):
             self._tools = names
             self._settings["tools"] = names
             save_settings(self._settings)
+        elif kind == protocol.USER_INPUT:
+            text = str(data.get("text") or "").strip()
+            if text:
+                self._sys(f"[{DIM}]↪ 已插入对话：{escape(text[:80])}[/]")
         elif kind == protocol.ASSISTANT:
             await self._append_chunk(str(data.get("text", "")))
         elif kind == protocol.TOOL:
@@ -446,8 +450,6 @@ class AgentUI(App):
         self._t0 = time.monotonic()
         self._thinking = Static("✳ 思考中…", classes="thinking")
         self._scroll(self._thinking)
-        entry = self.query_one("#entry", HistoryInput)
-        entry.disabled = True
 
     async def _append_chunk(self, text: str) -> None:
         if not text:
@@ -532,7 +534,13 @@ class AgentUI(App):
             await self._command(text)
             return
         if self._busy:
-            self._sys(f"[{DIM}]忙线中，先 esc 中断或等待回合结束[/]")
+            # 插话 / 提早发送：进 bridge 的 inbox，内核在下一步开头 _drain_inbox 收
+            self._scroll(Static(f"[{BLUE}]↪ {escape(text)}[/] [dim]（已发，下一步生效）[/]",
+                                classes="user-msg"))
+            try:
+                self.backend.send(text)
+            except Exception as exc:
+                self._sys(f"[{ERR}]发送失败: {escape(str(exc))}[/]", ERR, "sys-err")
             return
         self._scroll(Static(f"[{BLUE}]❯ {escape(text)}[/]", classes="user-msg"))
         self._start_turn()

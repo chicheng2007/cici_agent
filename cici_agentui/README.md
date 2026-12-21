@@ -64,6 +64,10 @@ agent 可自改工具集，并在工具含 `skills` 时把新技能写到 `~/.ci
 输入 `/` 时输入框上方弹出命令候选（继续打字实时过滤，`↑/↓` 选择，`Tab` 采纳，`Esc` 关闭；
 没有候选时 `↑/↓` 仍然翻输入历史）。候选超过 6 条时只显示滚动窗口（带 `↑/↓ 还有 N 条` 提示），
 高亮项始终留在窗口内。
+agent 干活期间（忙线）也可以直接发消息 = **插话**：消息立刻经后端发给内核 inbox，在下一步开头
+`_drain_inbox` 收（TUI 显示 `↪ 消息（已发，下一步生效）`，收到 `user_input` 事件会显示「已插入对话」）；
+不开启新回合，不动计时与思考状态。`esc` 仍是中断（软停当前回合），与插话互不干扰；
+`/` 开头命令（`/step` `/multi` 等）忙线时照常可用。
 `/login` 打开平台菜单（DeepSeek / 阿里云百炼 / 智谱 GLM / Moonshot Kimi / MiniMax / 自定义）：
 `↑↓` 移动，数字选平台后粘贴 API key（输入不回显）→ 写入 `ctf/.env`（持久，下次还在）；
 `Ctrl+S`（或输入 `*编号`）把高亮平台设为默认（写 `CICI_MODEL`）；`Esc` / `q` 取消。
@@ -106,6 +110,7 @@ agent 可自改工具集，并在工具含 `skills` 时把新技能写到 `~/.ci
 | ready | 就绪 | label?/workspace?/engine?/engine_version?/settings?/tools? |
 | assistant | 助手文本分片（流式追加） | text |
 | tools | 当前工具集（bridge 发出，TUI 落盘给下个会话） | tools |
+| user_input | 插话已插入对话（内核 `_drain_inbox` 收进 inbox 后发出） | text |
 | tool | 工具调用行 | name, brief |
 | status | 状态行 | text |
 | ask | 询问用户输入 | text |
@@ -167,4 +172,4 @@ AgentUI(backend=MyBackend()).run()
 python -m pytest tests/ -q
 ```
 
-当前 83 条（protocol 14 + adapters 11 + pilot 冒烟 35 + update 8 + commands 10 + envfile 5）。
+当前 86 条（protocol 15 + adapters 11 + pilot 冒烟 37 + update 8 + commands 10 + envfile 5）。

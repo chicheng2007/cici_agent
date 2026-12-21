@@ -92,6 +92,15 @@ def test_encode_resume():
     assert protocol.encode_resume("t1") == '{"type": "resume", "tag": "t1"}\n'
 
 
+def test_user_input_kind():
+    assert protocol.USER_INPUT == "user_input"
+    assert protocol.USER_INPUT in protocol.KINDS
+    evt = protocol.normalize_line('{"kind":"user_input","data":{"text":"x"}}')
+    assert evt["kind"] == "user_input"
+    assert evt["data"]["text"] == "x"
+    assert "user_input" in protocol.protocol_document()
+
+
 def test_protocol_document():
     doc = protocol.protocol_document()
     assert "ready" in doc and "assistant" in doc and "cancel" in doc

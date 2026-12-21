@@ -12,6 +12,7 @@
   done       本回合结束        data: {"reason": str}
   error      错误              data: {"text": str}
   tools      当前工具集        data: {"tools": [str]}（bridge 发出，TUI 落盘给下个会话）
+  user_input 插话已插入对话    data: {"text": str}（内核 _drain_inbox 收进 inbox 后发出）
   log        原始日志          data: {"text": str}
 
 输入方向（TUI → 后端，stdin，每行一个 JSON 对象）：
@@ -43,8 +44,9 @@ DONE = "done"
 ERROR = "error"
 LOG = "log"
 TOOLS = "tools"
+USER_INPUT = "user_input"
 
-KINDS = (READY, ASSISTANT, TOOL, STATUS, ASK, DONE, ERROR, TOOLS, LOG)
+KINDS = (READY, ASSISTANT, TOOL, STATUS, ASK, DONE, ERROR, TOOLS, USER_INPUT, LOG)
 
 # 常见别名只翻译"键名"，不翻译业务语义；未命中则原样透传，仍不认识则降级 log。
 _KIND_ALIASES = {

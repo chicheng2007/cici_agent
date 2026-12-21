@@ -186,7 +186,7 @@ def test_smoke_esc_cancels_busy_turn():
             await pilot.press("enter")
             assert backend.started.wait(timeout=2)
             assert app._busy is True
-            assert entry.disabled is True
+            assert entry.disabled is False   # 忙线时输入框保持可用（可插话）
 
             await pilot.press("escape")
             await pilot.pause()
@@ -197,6 +197,56 @@ def test_smoke_esc_cancels_busy_turn():
             # DONE(reason=cancelled) 的回合结束行确实渲染了
             texts = [str(s.content) for s in app.query(Static)]
             assert any("cancelled" in t for t in texts)
+
+    _run(run())
+
+
+def test_busy_submit_interjects_without_new_turn():
+    class SilentBackend(ScriptedBackend):
+        def send(self, text: str) -> None:
+            self.sent.append(text)
+
+    backend = SilentBackend()
+    app = AgentUI(backend=backend)
+
+    async def run():
+        async with app.run_test(size=(100, 30)) as pilot:
+            await pilot.pause()
+            app._busy = True
+            t0 = app._t0
+            entry = app.query_one("#entry", HistoryInput)
+            assert entry.disabled is False
+            entry.value = "换个思路"
+            await pilot.press("enter")
+            await pilot.pause()
+            assert backend.sent == ["换个思路"]
+            assert app._busy is True
+            assert app._t0 == t0
+            texts = [str(s.content) for s in app.query(Static)]
+            assert not any("忙线中" in t for t in texts)
+            assert any("已发，下一步生效" in t and "换个思路" in t for t in texts)
+
+            # 忙线中 / 开头仍先走 _command
+            entry.value = "/step 5"
+            await pilot.press("enter")
+            await pilot.pause()
+            assert app._step_limit == 5
+            assert backend.sent == ["换个思路"]
+            app._busy = False
+
+    _run(run())
+
+
+def test_route_user_input_shows_inserted_notice():
+    app = AgentUI(backend=ScriptedBackend())
+
+    async def run():
+        async with app.run_test(size=(100, 30)) as pilot:
+            await pilot.pause()
+            await app._route({"kind": "user_input", "data": {"text": "换个思路"}})
+            await pilot.pause()
+            texts = [str(s.content) for s in app.query(Static)]
+            assert any("已插入对话" in t and "换个思路" in t for t in texts)
 
     _run(run())
 
