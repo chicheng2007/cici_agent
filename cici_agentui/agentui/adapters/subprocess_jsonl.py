@@ -93,6 +93,9 @@ class SubprocessJsonlBackend(Backend):
     def set_multi(self, n: int) -> None:
         self._write(protocol.encode_multi(n))
 
+    def set_model(self, name: str) -> None:
+        self._write(protocol.encode_model(name))
+
     def resume(self, tag: str) -> None:
         self._write(protocol.encode_resume(tag))
 

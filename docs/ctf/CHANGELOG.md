@@ -2,6 +2,22 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本约定见 `VERSIONING.md`。
 
+## [0.43.0] - 2026-12-21
+
+**bridge 运行中切换模型：stdin 新增 `{"type":"model","name":"qwen4-max"}`；`_stdin_reader` 调 `on_model`，`_on_model` 更新 `state["model"]` / `llm.model`（同 provider 只改模型名；换 provider 或 key 变化重建 OpenAILLM 并替换 `kernel.llm`，base_url/api_key/thinking 一起换）；缺 key 发 status 报错且不改；`/resume` 优先用原 run 的 model，否则沿用 `state["model"]`。**
+unittest 482 → 486（+4：stdin model 回调 + 同 provider / 换 provider / 缺 key 三个 bridge 场景），pytest 373、cici_agentui 86 → 89（v0.17.0 `/model`）、Cici-core v2.0.0 277（+11 subtests）不变。
+
+### 新增 / 变更
+
+- `ctf/cici/cli/bridge.py`：
+  - 启动时将初始模型存入 `state["model"]`；`ready` 的 `model` 取 `state["model"]`
+  - `_stdin_reader` 新增 `on_model` 回调，识别 `{"type":"model","name":"…"}`；`bridge()` 线程传入 `_on_model`
+  - `_on_model(name)`：空名忽略；按 `runner.provider_of` / `runner.key_for` 查 prov/key，缺 key 发 `切换失败：{prov} 没有 key（在 /login 里配）`；写入 `state["model"]` / `llm.model`；provider 或 key 变化时重建 `OpenAILLM`（base_url/api_key/model/thinking/reasoning_effort）并挂到当前 `kernel.llm`；成功发 `模型已切换：{name}（{prov}）`
+  - `/resume`：`model = r["model"] or state.get("model") or model` 并同步 `state["model"]`；multi 仍用 `RunSpec.model`
+- 测试：`tests/ctf/unit/cli/test_bridge.py` 新增 4 条（stdin model 回调、同 provider 改 `llm.model`、换 provider 重建且 base_url 为百炼、缺 key 不改模型）
+- `docs/ctf/CLI.md`：bridge stdin 表补 `model` 与说明
+- **AgentUI v0.17.0**：`protocol.encode_model()` / `Backend.set_model()` / `SubprocessJsonlBackend.set_model()`；`/model [名字]`（带参直切；无参弹模型菜单，标 ✓/—/●，↑↓/数字/Enter 选、q/Esc 取消）；READY 同步 `self._model`；测试 +3（89）
+
 ## [0.42.2] - 2026-12-21
 
 **修 `.ps1` 的 UTF-8 BOM：`scripts/install.ps1` / `setup.ps1` / `start-tui.ps1` 去掉文件头 `EF BB BF`（`irm … | iex` 把内容当字符串，BOM 让首行 `#` 与 `param(...)` 报无法识别）；同时把三个脚本改为纯 ASCII 源码（注释英文；原有中文提示用 `_u` 从 base64 解码，输出不变）——Windows PowerShell 5.1 在 GBK 代码页下会把无 BOM UTF-8 当 GB2312 读、中文串吞引号导致 `-File`/`ParseFile` 也失败。Windows 引用显式绝对路径：`start-tui.ps1` 的 WT 重开用 `(Get-Process -Id $PID).Path`，`setup.ps1` 桌面快捷方式优先 `$PSHOME\powershell.exe`。新增 `tests/ctf/unit/test_repo_scripts.py` 防回归；README 补 `irm -OutFile` 先存盘再 `-File` 兜底写法。**

@@ -39,6 +39,9 @@ class HistoryInput(Input):
         if getattr(app, "_resume_pick", None):
             app.move_resume(-1)
             return
+        if getattr(app, "_model_menu", None):
+            app.move_model(-1)
+            return
         if getattr(app, "_settings_menu", None):
             app.move_setting(-1)
             return
@@ -54,6 +57,9 @@ class HistoryInput(Input):
             return
         if getattr(app, "_resume_pick", None):
             app.move_resume(1)
+            return
+        if getattr(app, "_model_menu", None):
+            app.move_model(1)
             return
         if getattr(app, "_settings_menu", None):
             app.move_setting(1)

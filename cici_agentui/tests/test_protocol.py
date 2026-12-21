@@ -87,6 +87,12 @@ def test_encode_setting_tools_and_tools_kind():
     assert evt == {"kind": "tools", "data": {"tools": ["py", "disasm"]}}
 
 
+def test_encode_model():
+    assert protocol.encode_model("qwen4-max") == '{"type": "model", "name": "qwen4-max"}\n'
+    assert json.loads(protocol.encode_model("deepseek-flash")) == {
+        "type": "model", "name": "deepseek-flash"}
+
+
 def test_encode_resume():
     assert json.loads(protocol.encode_resume("t1")) == {"type": "resume", "tag": "t1"}
     assert protocol.encode_resume("t1") == '{"type": "resume", "tag": "t1"}\n'

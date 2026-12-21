@@ -68,7 +68,7 @@ challenge=misc5 expect='flag{aes_chunk_h1dd3n_0k}' kp_resistant=True
 ### bridge
 
 桌面端 / TUI 用的 JSONL over stdio 桥（每行一个 JSON，stdin 收 `user` / `cancel` / `budget` /
-`multi` / `resume` / `setting` / `tools` / `exit`）：
+`multi` / `model` / `resume` / `setting` / `tools` / `exit`）：
 
 ```bash
 python3 -m cici bridge --workdir ./work --model deepseek-flash [--multi 3] [--tools py,disasm]
@@ -93,6 +93,9 @@ python3 -m cici bridge --workdir ./work --model deepseek-flash [--multi 3] [--to
   `git pull` 清不掉）；多目录合并加载、同名用户优先；`skill()` 每次调用前自动 reload。
 - stdin `{"type":"tools","list":["py","disasm"]}`：直接替换当前工具集（去重保序、未知名字丢弃、`exec` 永远在）；
   工具集变化会 emit `{"kind":"tools","data":{"tools":[...]}}`。
+- stdin `{"type":"model","name":"qwen4-max"}`：运行中切换本会话模型（缺 key 发 status 报错且不改；
+  同 provider 只更新 `llm.model`；换 provider 或 key 变化时重建 LLM 并替换 `kernel.llm`；下一步生效）。
+  `/resume` 优先用原 run 的 model，否则沿用当前 `state["model"]`。
 - `ready` 事件：
   `{"kind":"ready","run":"…","workspace":"…","model":"…","engine":"cici","engine_version":"<版本>",
   "settings":{"self_tools":false},"tools":["py","elf_evidence","skills"],"transcript":"…"}`

@@ -67,6 +67,7 @@ COMMANDS = [
     ("resume", "<tag>", "续跑已有 run（runs/<tag>）"),
     ("step", "<N|off>", "临时设步数上限（本会话）"),
     ("multi", "<N|off>", "多 solver 并行（off = 关，默认关）"),
+    ("model", "[名字]", "切换本会话的模型（无参：菜单；如 /model qwen4-max）"),
     ("settings", "", "设置（↑↓ 选 · Enter/数字 切换 · q 退出）"),
     ("update", "", "git pull 更新仓库（重启 TUI 生效）"),
     ("login", "[平台]", "配置 API key / 设默认 API"),
@@ -299,6 +300,8 @@ class AgentUI(App):
         self._settings = load_settings()
         self._tools: list[str] = []
         self._settings_menu: Optional[dict] = None
+        self._model: str = ""
+        self._model_menu: Optional[dict] = None
         self._engine: Optional[dict] = None
         self._reload_requested = False
 
@@ -348,6 +351,7 @@ class AgentUI(App):
         data = evt.get("data") or {}
         if kind == protocol.READY:
             label = data.get("label") or self.backend.label
+            self._model = str(data.get("model") or "").strip()
             eng_name = str(data.get("engine") or "").strip()
             eng_ver = str(data.get("engine_version") or "").strip()
             eng_w = self.query_one("#engine", Static)
@@ -362,7 +366,8 @@ class AgentUI(App):
                 f"[{DEEP}]{escape(str(label))}[/] · proto v{protocol.PROTOCOL_VERSION}"
             )
             self._sys(f"[{BLUE}]● {escape(str(label))} 已就绪[/]" +
-                      (f"[dim]  ·  引擎 {escape(eng_name)} {escape(eng_ver)}[/]" if eng_name else ""), DIM)
+                      (f"[dim]  ·  引擎 {escape(eng_name)} {escape(eng_ver)}[/]" if eng_name else "") +
+                      (f"[dim]  ·  模型 {escape(self._model)}[/]" if self._model else ""), DIM)
             if isinstance(data.get("tools"), list):
                 self._tools = [str(x) for x in data["tools"]]
             # 把 TUI 持久化的设置 / 工具集同步给 bridge
@@ -525,6 +530,10 @@ class AgentUI(App):
             entry.value = ""
             self._settings_input(text)
             return
+        if self._model_menu is not None:
+            entry.value = ""
+            self._model_input(text)
+            return
         if not text:
             return
         entry.push(text)
@@ -572,6 +581,8 @@ class AgentUI(App):
             self._cmd_step(arg.strip())
         elif name == "multi":
             self._cmd_multi(arg.strip())
+        elif name == "model":
+            self._cmd_model(arg.strip())
         elif name == "settings":
             self._start_settings_menu()
         elif name == "update":
@@ -788,6 +799,131 @@ class AgentUI(App):
                 return
         self.backend.set_multi(max(0, n))
         self._sys(f"[{DIM}]· 多 solver 并行：{'关' if n < 2 else f'{n} 个'}[/]")
+
+    # ---------- /model 菜单 ----------
+    def _model_menu_items(self) -> list[tuple[str, bool]]:
+        env = envfile.read_configured()
+        out: list[tuple[str, bool]] = []
+        seen: dict[str, int] = {}
+        for p in LOGIN_PLATFORMS:
+            ready = self._login_ready(p, env)
+            models = list(p.get("models") or [])
+            if not models and p["id"] == "custom":
+                cm = (env.get("CICI_MODEL") or self._model or "").strip()
+                if cm:
+                    models = [cm]
+            for name in models:
+                if name in seen:
+                    i = seen[name]
+                    if ready and not out[i][1]:
+                        out[i] = (name, True)
+                else:
+                    seen[name] = len(out)
+                    out.append((name, ready))
+        if self._model and self._model not in seen:
+            out.append((self._model, True))
+        return out
+
+    def _start_model_menu(self) -> None:
+        items = self._model_menu_items()
+        if not items:
+            self._sys("[dim]没有可选模型[/]")
+            return
+        idx = 0
+        for i, (name, _ready) in enumerate(items):
+            if self._model and name == self._model:
+                idx = i
+                break
+        self._suggestions = []
+        self._suggest_idx = 0
+        self._skip_suggest_once = False
+        self._model_menu = {"items": items, "idx": idx}
+        self._render_model_menu()
+        self._sys("[dim]已进入 /model —— ↑↓ 选 · Enter/数字 确认 · q/Esc 取消[/]")
+
+    def _render_model_menu(self) -> None:
+        if not self._model_menu:
+            return
+        items = self._model_menu.get("items") or []
+        if not items:
+            self._close_model_menu()
+            return
+        idx = self._model_menu["idx"] % len(items)
+        self._model_menu["idx"] = idx
+        start, vis = suggest_window(len(items), idx, SUGGEST_VISIBLE)
+        lines = []
+        if start > 0:
+            lines.append(f"[{DIM}]  ↑ 还有 {start} 条[/]")
+        for i in range(start, start + vis):
+            name, ready = items[i]
+            mark = f"[{BLUE}]›[/]" if i == idx else " "
+            current = "●" if name == self._model else " "
+            ok = "✓" if ready else "—"
+            lines.append(f"{mark} {current} {i + 1}. {escape(name)}  {ok}")
+        tail = len(items) - (start + vis)
+        if tail > 0:
+            lines.append(f"[{DIM}]  ↓ 还有 {tail} 条[/]")
+        lines.append("↑↓ 移动 · Enter/数字 选择 · q/Esc 取消")
+        w = self.query_one("#suggest", Static)
+        w.update("\n".join(lines))
+        w.display = True
+
+    def move_model(self, delta: int) -> None:
+        if not self._model_menu:
+            return
+        n = len(self._model_menu.get("items") or [])
+        if not n:
+            return
+        self._model_menu["idx"] = (self._model_menu["idx"] + delta) % n
+        self._render_model_menu()
+
+    def _close_model_menu(self) -> None:
+        self._model_menu = None
+        self._hide_suggest()
+
+    def _model_input(self, text: str) -> None:
+        if not self._model_menu:
+            return
+        raw = text.strip()
+        if raw.lower() in ("q", "quit", "cancel", "取消"):
+            self._close_model_menu()
+            return
+        items = self._model_menu.get("items") or []
+        if not items:
+            self._close_model_menu()
+            return
+        idx = self._model_menu.get("idx", 0)
+        if raw:
+            if raw.isdigit():
+                idx = int(raw) - 1
+                if not 0 <= idx < len(items):
+                    self._sys(f"[{ERR}]没有这个编号[/]", ERR, "sys-err")
+                    return
+            else:
+                self._apply_model(raw)
+                return
+        self._apply_model(items[idx][0])
+
+    def _apply_model(self, name: str) -> None:
+        name = str(name or "").strip()
+        if not name:
+            return
+        try:
+            self.backend.set_model(name)
+        except Exception as exc:
+            self._sys(f"[{ERR}]切换模型失败: {escape(str(exc))}[/]", ERR, "sys-err")
+            return
+        self._model = name
+        if self._model_menu is not None:
+            self._close_model_menu()
+        self._sys(f"[{DIM}]· 模型 → {escape(name)}（下一步生效）[/]")
+
+    def _cmd_model(self, arg: str) -> None:
+        name = arg.strip()
+        if not name:
+            self._start_model_menu()
+            return
+        self._apply_model(name)
 
     # ---------- /settings 菜单 ----------
     def _start_settings_menu(self) -> None:
@@ -1059,7 +1195,7 @@ class AgentUI(App):
     @on(HistoryInput.Changed)
     def _on_entry_changed(self, m: HistoryInput.Changed) -> None:
         if (self._login is not None or self._resume_pick is not None
-                or self._settings_menu is not None):
+                or self._settings_menu is not None or self._model_menu is not None):
             return
         if self._skip_suggest_once:
             self._skip_suggest_once = False
@@ -1120,6 +1256,9 @@ class AgentUI(App):
 
     # ---------- 快捷键 ----------
     def action_esc(self) -> None:
+        if self._model_menu is not None:
+            self._close_model_menu()
+            return
         if self._settings_menu is not None:
             self._close_settings_menu()
             return

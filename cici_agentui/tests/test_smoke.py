@@ -64,6 +64,7 @@ class ScriptedBackend(Backend):
         self.resumes: list[str] = []
         self.settings_calls: list[tuple] = []
         self.tools_calls: list[list[str]] = []
+        self.models: list[str] = []
         self.shutdowns = 0
 
     def start(self, on_event) -> None:
@@ -97,6 +98,9 @@ class ScriptedBackend(Backend):
 
     def set_tools(self, names: list[str]) -> None:
         self.tools_calls.append(list(names))
+
+    def set_model(self, name: str) -> None:
+        self.models.append(name)
 
     def shutdown(self) -> None:
         self.shutdowns += 1
@@ -788,6 +792,81 @@ def test_ready_without_engine_keeps_topbar_blank():
             assert app._engine is None
             texts = [str(s.content) for s in app.query(Static)]
             assert any("old-backend 已就绪" in t for t in texts)
+
+    _run(run())
+
+
+def test_model_command_direct():
+    backend = ScriptedBackend()
+    app = AgentUI(backend=backend)
+
+    async def run():
+        async with app.run_test(size=(100, 30)) as pilot:
+            await pilot.pause()
+            entry = app.query_one("#entry", HistoryInput)
+            entry.value = "/model deepseek-v4-pro"
+            await pilot.press("enter")
+            await pilot.pause()
+            assert backend.models == ["deepseek-v4-pro"]
+            assert app._model == "deepseek-v4-pro"
+            texts = [str(s.content) for s in app.query(Static)]
+            assert any("模型 → deepseek-v4-pro" in t for t in texts)
+
+    _run(run())
+
+
+def test_model_menu_lists_key_status_and_selects(monkeypatch, tmp_path):
+    p = _tmp_env(monkeypatch, tmp_path)
+    p.write_text("DEEPSEEK_API_KEY=sk-real-key-123456\n", encoding="utf-8")
+    backend = ScriptedBackend()
+    app = AgentUI(backend=backend)
+
+    async def run():
+        async with app.run_test(size=(100, 30)) as pilot:
+            await pilot.pause()
+            backend._emit({"kind": protocol.READY, "data": {
+                "label": "mock", "model": "deepseek-flash"}})
+            await pilot.pause()
+            assert app._model == "deepseek-flash"
+
+            entry = app.query_one("#entry", HistoryInput)
+            sug = app.query_one("#suggest", Static)
+            entry.value = "/model"
+            await pilot.press("enter")
+            await pilot.pause()
+            assert app._model_menu is not None and sug.display is True
+            content = str(sug.content)
+            assert "deepseek-flash" in content and "qwen4-max" in content
+            ds_line = next(l for l in content.splitlines() if "deepseek-flash" in l)
+            assert "●" in ds_line and "✓" in ds_line
+            qw_line = next(l for l in content.splitlines() if "qwen4-max" in l)
+            assert "—" in qw_line
+
+            await pilot.press("down")
+            await pilot.pause()
+            await pilot.press("enter")
+            await pilot.pause()
+            assert backend.models == ["deepseek-v4-pro"]
+            assert app._model == "deepseek-v4-pro"
+            assert app._model_menu is None and sug.display is False
+
+            # 数字选择
+            entry.value = "/model"
+            await pilot.press("enter")
+            await pilot.pause()
+            entry.value = "1"
+            await pilot.press("enter")
+            await pilot.pause()
+            assert backend.models[-1] == "deepseek-flash"
+            assert app._model == "deepseek-flash"
+
+            # Esc 取消
+            entry.value = "/model"
+            await pilot.press("enter")
+            await pilot.pause()
+            await pilot.press("escape")
+            await pilot.pause()
+            assert app._model_menu is None and sug.display is False
 
     _run(run())
 

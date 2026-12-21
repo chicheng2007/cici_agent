@@ -12,6 +12,8 @@
                                           multi 模式每条用户消息独立 fan-out，不保留跨轮对话记忆
     stdin  <- {"type":"setting","key":"self_tools","on":true} → 开关「Agent 自己改工具」（挂/撤 update_tools）
     stdin  <- {"type":"tools","list":["py","disasm"]} → 替换当前单 agent 会话的工具集
+    stdin  <- {"type":"model","name":"qwen4-max"} → 运行中切换当前会话模型（缺 key 时 status 报错不改；
+                                          同 provider 只改 llm.model；换 provider 重建 llm 并更新 kernel.llm）
     stdin  <- {"type":"resume","tag":"chat-…"} → 切到 runs/<tag> 续跑（tag 是 runs/ 下目录名，不带路径）；
                                           被切走的会话不 emit finished，改发 loaded status。
                                           /resume <tag> = 用那条历史接着跑（kernel.resume 会立刻调
@@ -244,7 +246,8 @@ def _emit(obj: dict) -> None:
 
 
 def _stdin_reader(inbox: "queue.Queue[str | None]", on_cancel=None, on_budget=None,
-                  on_multi=None, on_resume=None, on_setting=None, on_tools=None) -> None:
+                  on_multi=None, on_resume=None, on_setting=None, on_tools=None,
+                  on_model=None) -> None:
     """把 stdin 的 JSON 行翻译成 inbox 消息。"""
     for line in sys.stdin:
         line = line.strip()
@@ -278,6 +281,10 @@ def _stdin_reader(inbox: "queue.Queue[str | None]", on_cancel=None, on_budget=No
             tag = str(obj.get("tag") or "").strip()
             if tag and on_resume is not None:
                 on_resume(tag)
+            continue
+        if kind == "model":
+            if on_model is not None:
+                on_model(str(obj.get("name") or "").strip())
             continue
         if kind == "setting":
             if on_setting is not None:
@@ -409,7 +416,7 @@ def bridge(args) -> int:
                     **runner.MODEL_PRICES.get(model, runner.FALLBACK_PRICE))
     state = {"multi": max(0, int(getattr(args, "multi", 0) or 0)),
              "cancel": threading.Event(), "kernel": None, "pending_resume": None,
-             "tools": [], "settings": {"self_tools": False}}
+             "tools": [], "settings": {"self_tools": False}, "model": model}
     raw_tools = getattr(args, "tools", None)
     if raw_tools is None:
         raw_tools = "py,elf_evidence,skills"
@@ -484,6 +491,32 @@ def bridge(args) -> int:
             msg = _apply_tools(names, k)
             _emit({"kind": "status", "data": {"text": msg}})
 
+    def _on_model(name: str) -> None:
+        nonlocal model, provider, key, llm
+        name = str(name or "").strip()
+        if not name:
+            return
+        prov = runner.provider_of(name, env)
+        nkey = runner.key_for(prov, env)
+        if not nkey:
+            _emit({"kind": "status", "data": {
+                "text": f"切换失败：{prov} 没有 key（在 /login 里配）"}})
+            return
+        state["model"] = name
+        model = name
+        llm.model = name
+        if prov != provider or nkey != key:
+            llm = OpenAILLM(
+                base_url=runner.base_url_for(prov, env), api_key=nkey, model=name,
+                timeout=300, thinking=runner.thinking_supported(prov),
+                reasoning_effort=getattr(args, "reasoning_effort", None))
+            provider = prov
+            key = nkey
+        k = state.get("kernel") or kernel
+        if k is not None:
+            k.llm = llm
+        _emit({"kind": "status", "data": {"text": f"模型已切换：{name}（{prov}）"}})
+
     def _take_inbox():
         """等一条用户消息/None；期间收到 /resume 优先返回 ("resume", None)。"""
         while True:
@@ -505,14 +538,14 @@ def bridge(args) -> int:
     tool_rt.apply(initial_sel, kernel, notify=False)
     single_used = False
 
-    _emit({"kind": "ready", "run": tag, "workspace": str(ws), "model": model,
+    _emit({"kind": "ready", "run": tag, "workspace": str(ws), "model": state["model"],
            "engine": "cici", "engine_version": cici_version,
            "settings": dict(state["settings"]), "tools": list(state["tools"]),
            "transcript": str(run_dir / "transcript.jsonl")})
 
     threading.Thread(target=_stdin_reader,
                      args=(inbox, _on_cancel, _on_budget, _on_multi, _on_resume,
-                           _on_setting, _on_tools),
+                           _on_setting, _on_tools, _on_model),
                      daemon=True).start()
 
     before = _snapshot(ws)      # 跑之前有哪些文件（用来算交付物）
@@ -543,7 +576,8 @@ def bridge(args) -> int:
                 if r is None:
                     continue
                 ws = r["ws"]
-                model = r["model"] or model
+                model = r["model"] or state.get("model") or model
+                state["model"] = model
                 provider = runner.provider_of(model, env)
                 key = runner.key_for(provider, env) or key
                 specs_all, dispatch_all = build(

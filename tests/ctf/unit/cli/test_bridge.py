@@ -22,13 +22,13 @@ from cici.skills import MAX_BODY, SkillBook, load_skills
 
 class TestStdinReader(unittest.TestCase):
     def _feed(self, text, on_cancel=None, on_budget=None, on_multi=None,
-              on_resume=None, on_setting=None, on_tools=None):
+              on_resume=None, on_setting=None, on_tools=None, on_model=None):
         q: queue.Queue = queue.Queue()
         orig = sys.stdin
         sys.stdin = io.StringIO(text)
         try:
             _stdin_reader(q, on_cancel, on_budget, on_multi, on_resume,
-                          on_setting, on_tools)
+                          on_setting, on_tools, on_model)
         finally:
             sys.stdin = orig
         items = []
@@ -75,6 +75,16 @@ class TestStdinReader(unittest.TestCase):
             on_tools=tools.append)
         self.assertEqual(settings, [("self_tools", True)])
         self.assertEqual(tools, [["py", "disasm"]])
+        self.assertEqual(items, ["hi", None])
+
+    def test_model_calls_callback_and_keeps_reading(self):
+        got = []
+        items = self._feed(
+            '{"type":"model","name":" X "}\n'
+            '{"type":"model","name":""}\n'
+            '{"type":"user","text":"hi"}\n',
+            on_model=got.append)
+        self.assertEqual(got, ["X", ""])
         self.assertEqual(items, ["hi", None])
 
     def test_resume_calls_callback_and_ignores_empty(self):
@@ -278,11 +288,16 @@ class TestToolRuntime(unittest.TestCase):
 class _FakeLLM:
     def __init__(self, **kw):
         self.kw = kw
+        self.model = kw.get("model")
+        self.base_url = kw.get("base_url")
+        self.api_key = kw.get("api_key")
 
 
 class _FakeKernel:
     def __init__(self, **kw):
+        self.kw = kw
         self.rec = kw.get("recorder")
+        self.llm = kw.get("llm")
 
     def run(self, task):
         self.task = task
@@ -295,6 +310,88 @@ class _FakeKernel:
     def close(self):
         if self.rec is not None:
             self.rec.close()
+
+
+class TestBridgeModelSwitch(unittest.TestCase):
+    def _run(self, stdin_text: str, env: dict):
+        main_mod = importlib.import_module("cici.cli.main")
+        td = tempfile.TemporaryDirectory()
+        self.addCleanup(td.cleanup)
+        base = Path(td.name)
+        root = base / "root"
+        root.mkdir()
+        template = base / "template"
+        template.mkdir()
+        args = main_mod.build_parser().parse_args(
+            ["bridge", "--workdir", str(template), "--tag", "t-model",
+             "--model", "deepseek-flash"])
+        llms, kernels = [], []
+
+        def make_llm(**kw):
+            x = _FakeLLM(**kw)
+            llms.append(x)
+            return x
+
+        def make_kernel(**kw):
+            x = _FakeKernel(**kw)
+            kernels.append(x)
+            return x
+
+        out = io.StringIO()
+        with mock.patch.object(bridge_mod.runner, "ROOT", root), \
+             mock.patch.object(bridge_mod.runner, "load_env", lambda: dict(env)), \
+             mock.patch.object(bridge_mod, "OpenAILLM", make_llm), \
+             mock.patch.object(bridge_mod, "Kernel", make_kernel), \
+             mock.patch.object(bridge_mod, "load_skills", lambda *a: []), \
+             mock.patch.object(bridge_mod, "system_prompt", lambda *a, **k: "SYS"), \
+             mock.patch.object(bridge_mod, "build",
+                               lambda ws, artifacts=None, **kw: ([], lambda n, a: "")), \
+             mock.patch.object(sys, "stdin", io.StringIO(stdin_text)), \
+             mock.patch.object(sys, "stdout", out):
+            with contextlib.redirect_stdout(out):
+                rc = bridge_mod.bridge(args)
+        events = [json.loads(line) for line in out.getvalue().splitlines() if line.strip()]
+        return rc, events, llms, kernels
+
+    def test_model_switch_same_provider_mutates_llm_model(self):
+        rc, events, llms, kernels = self._run(
+            '{"type":"model","name":"deepseek-v4-pro"}\n'
+            '{"type":"user","text":"hi"}\n{"type":"exit"}\n',
+            {"DEEPSEEK_API_KEY": "fake"})
+        self.assertEqual(rc, 0)
+        self.assertEqual(len(llms), 1)
+        self.assertEqual(llms[0].model, "deepseek-v4-pro")
+        self.assertTrue(kernels and kernels[0].llm is llms[0])
+        status = [e["data"]["text"] for e in events if e.get("kind") == "status"]
+        self.assertIn("模型已切换：deepseek-v4-pro（deepseek）", status)
+
+    def test_model_switch_cross_provider_rebuilds_llm(self):
+        rc, events, llms, kernels = self._run(
+            '{"type":"model","name":"qwen4-max"}\n'
+            '{"type":"user","text":"hi"}\n{"type":"exit"}\n',
+            {"DEEPSEEK_API_KEY": "fake", "QWEN_API_KEY": "qfake"})
+        self.assertEqual(rc, 0)
+        self.assertEqual(len(llms), 2)
+        new = llms[1]
+        self.assertEqual(new.model, "qwen4-max")
+        self.assertEqual(new.base_url, bridge_mod.runner.BASES["bailian"])
+        self.assertEqual(new.api_key, "qfake")
+        self.assertTrue(kernels and kernels[0].llm is new)
+        status = [e["data"]["text"] for e in events if e.get("kind") == "status"]
+        self.assertIn("模型已切换：qwen4-max（bailian）", status)
+
+    def test_model_switch_missing_key_reports_status_keeps_model(self):
+        rc, events, llms, kernels = self._run(
+            '{"type":"model","name":"qwen4-max"}\n'
+            '{"type":"user","text":"hi"}\n{"type":"exit"}\n',
+            {"DEEPSEEK_API_KEY": "fake"})
+        self.assertEqual(rc, 0)
+        self.assertEqual(len(llms), 1)
+        self.assertEqual(llms[0].model, "deepseek-flash")
+        self.assertTrue(kernels and kernels[0].llm is llms[0])
+        status = [e["data"]["text"] for e in events if e.get("kind") == "status"]
+        self.assertIn("切换失败：bailian 没有 key（在 /login 里配）", status)
+        self.assertFalse(any("模型已切换" in t for t in status))
 
 
 class TestBridgeWorkspace(unittest.TestCase):
