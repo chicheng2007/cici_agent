@@ -135,6 +135,7 @@
 | `0.41.1` | 安装瘦身：`install.*` sparse clone 只拉 `ctf` / `cici_agentui` / `scripts`（老 git 回退全量）+ `.gitattributes` `export-ignore` 剔 `core`/`docs`/`tests`/`forensics-kit`；`setup --test/-Test` 无 `tests/` 时提示跳过（退出码 0） |
 | `0.42.0` | 内核改名 `core/Cici-core-v2.0.0`（Cici-core v2.0.0，自主维护，对齐 Pi 风格；tag `core-v2.0.0`）+ skills 自包含中文精简 / tags 受控词表（9 条）+ `setup --test` 自动 `sparse-checkout add tests` + export-ignore 只剔 v1/history/patches（ZIP 带 v2）+ `install.* --with-core` |
 | `0.42.1` | 占位符 key 视为未填：`runner.is_placeholder_key()` + `key_for()` / `_provider_key()` 过滤（`.env.example` 原样不触发已就绪）；AgentUI v0.14.1 `envfile.is_placeholder()` + `/login` 菜单 ✓ 判定 |
+| `0.42.2` | 修 `.ps1` UTF-8 BOM（`install.ps1` / `setup.ps1` / `start-tui.ps1` 去掉 BOM，修 `irm … | iex` 首行 `#` / `param` 报错）+ PS 绝对路径引用（WT 重开与桌面快捷方式）+ `test_repo_scripts.py` 防回归 + README `-OutFile` 兜底 |
 
 **未来工作不预分配版本号。** 下一版叫什么、是 MINOR 还是 PATCH，等做完、看它到底动了什么再定。
 预先写 `0.x.0` 会让文档出现一堆实际不存在的版本，对着它核对只会误导。

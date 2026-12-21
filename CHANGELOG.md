@@ -52,10 +52,11 @@
 | `0.2.0` | 2026-12-08 | 内核评审（Cici内核评审意见与可行方案.md）落地。骨架未动，只修正确性、返回顺序、 |
 | `0.1.0` | 2026-12-08 | - 内核 cici/core/kernel.py：单线程多轮循环，run(Task) / resume(path) / request_stop() 三个入口。 |
 
-## CTF 版 Cici（agent 线，当前 v0.42.1）
+## CTF 版 Cici（agent 线，当前 v0.42.2）
 
 | 版本 | 日期 | 更新说明 |
 |---|---|---|
+| `0.42.2` | 2026-12-21 | 修 `.ps1` 的 UTF-8 BOM（`install.ps1` / `setup.ps1` / `start-tui.ps1`，修 `irm … | iex` 首行 `#`/`param` 报错；改纯 ASCII 源码 + `_u` 还原中文提示，避开 PS 5.1/GBK 误读）+ WT 重开/桌面快捷方式用 PowerShell 绝对路径 + `test_repo_scripts.py` 防回归 + README `-OutFile` 兜底；测试 482。 |
 | `0.42.1` | 2026-12-21 | 占位符 key 视为未填：`runner.is_placeholder_key()` + `key_for()` / `_provider_key()` 过滤（空 / 全 x / `<…>` / `your-…` / `sk-xxx…` / 重复字符）；`.env.example` 原样不再显示已就绪；测试 480。 |
 | `0.42.0` | 2026-12-21 | 内核改名 `core/Cici-core-v2.0.0`（Cici-core v2.0.0，自主维护，对齐 Pi 风格）+ skills 规范化（3 篇大技能自包含中文精简，9 条 tags 受控词表）+ `setup --test` 自动 `sparse-checkout add tests` + `.gitattributes` 只剔 v1/history/patches（ZIP 带 v2 内核）+ `install.* --with-core`；测试 478。 |
 | `0.41.1` | 2026-12-20 | 安装瘦身：`install.sh` / `install.ps1` 改 sparse clone 只拉 `ctf` / `cici_agentui` / `scripts`（约 0.8MB vs 11.8MB；老 git 自动回退全量）；`.gitattributes` `export-ignore` 剔 `core` / `docs` / `tests` / `forensics-kit`（GitHub ZIP/tarball 同步瘦身）；`setup --test` / `-Test` 无 `tests/` 时提示跳过（退出码 0）；测试数不变 475。 |
@@ -189,9 +190,9 @@
 |---|---|
 | `core/` | 内核源码 + 20 个历史版本 + 补丁 + 审核文档 |
 | `core/Cici-core-v2.0.0/` | Cici-core v2.0.0（自主维护，对齐 Pi 风格；原版 v1.7.1 不动） |
-| `ctf/` | CTF 版 Cici（当前 v0.42.1） |
+| `ctf/` | CTF 版 Cici（当前 v0.42.2） |
 | `forensics-kit/` | 取证版工程包（MCP 工具层 + 提示词 + 校验器） |
 | `cici_agentui/` | 通用终端聊天前端（Textual，当前 v0.14.1） |
 | `scripts/` | 一键准备 / 启动 TUI（`setup.ps1` / `start-tui.ps1` / `setup.sh`） |
-| `tests/` | ctf 测试（480 unittest + 373 pytest）+ fuzz + 出题脚本 |
+| `tests/` | ctf 测试（482 unittest + 373 pytest）+ fuzz + 出题脚本 |
 | `docs/` | 工程文档（KERNEL / TOOLS / CLI / CHANGELOG / GAPS / 观察 / 报告） |

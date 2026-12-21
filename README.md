@@ -12,11 +12,11 @@
 |---|---|---|
 | **`core/`** | **Cici-core：Python 内核**（engine / providers / storage / tools / runtime，277 用例；`history/` 20 个历史版本、`patches/` 20 个补丁、`docs/` 设计说明与 19 份审核；开发者向 · 一行安装默认不含（`--with-core` 或 `git sparse-checkout add core`）） | **v1.7.1** |
 | `core/Cici-core-v2.0.0/` | **Cici-core v2.0.0（自主维护，对齐 Pi 风格）**（thinking 回传 / `bash`·`read`·`write`·`edit` / 输出 50KB·2000 行 / 分段 prompt；原版 v1.7.1 不动；开发者向 · 一行安装默认不含（`--with-core` 或 `git sparse-checkout add core`）） | **v2.0.0** |
-| `ctf/` | **CTF 版 Cici**：完整解题 agent —— `cici/`（内核 + 工具 + 驱动 + CLI）+ 14 道题（11 misc + web1 + 2 crypto）+ 技能（内置 `ctf/skills/` + 用户/agent 自写 `~/.cici/skills/`，同名优先）+ MCP 接线；`--multi N` 多 solver 并行（默认关）、`update_tools` / `save_skill`（`/settings` 的 `self_tools` 打开后才挂） | **v0.42.1** |
+| `ctf/` | **CTF 版 Cici**：完整解题 agent —— `cici/`（内核 + 工具 + 驱动 + CLI）+ 14 道题（11 misc + web1 + 2 crypto）+ 技能（内置 `ctf/skills/` + 用户/agent 自写 `~/.cici/skills/`，同名优先）+ MCP 接线；`--multi N` 多 solver 并行（默认关）、`update_tools` / `save_skill`（`/settings` 的 `self_tools` 打开后才挂） | **v0.42.2** |
 | `forensics-kit/` | **取证版 Cici 用的工程包**（美亚杯 / 数证杯电子取证赛道）：MCP 工具层（6 profile / 31 工具）+ 四角色提示词 + 答案格式校验器（安装默认不含） | — |
 | `cici_agentui/` | **通用终端聊天前端**（Textual，淡蓝×淡紫）：协议 v1 / Backend 接口 / 适配器（demo、通用 JSONL、cici bridge）/ app / widgets；命令 `/settings` `/resume` `/multi` `/login` `/update`；设置存 `~/.cici_tui_settings.json`；图标在 `assets/` | v0.14.1 |
 | `scripts/` | **一键准备 / 启动 TUI / 单行安装器**：`setup.ps1` / `setup.sh` / `start-tui.ps1` / `install.ps1` / `install.sh`；桌面快捷方式 `Cici TUI.lnk` 带 cici 图标，`start-tui.ps1` 自动切进 Windows Terminal（失败降级，`-NoWt` 关） | — |
-| `tests/` | **ctf 的测试工具**：480 unittest + 373 pytest + fuzz + 出题/验收脚本 + bench 基线（安装默认不含） | — |
+| `tests/` | **ctf 的测试工具**：482 unittest + 373 pytest + fuzz + 出题/验收脚本 + bench 基线（安装默认不含） | — |
 | `docs/` | **工程文档**：CTF 版 Cici 的 KERNEL / TOOLS / CLI / CHANGELOG / 观察 / 报告 / 审核（安装默认不含） | — |
 
 ```
@@ -68,6 +68,13 @@ bash scripts/setup.sh                 # 默认不跑测试；有 tests/ 时加 -
 
 一句话版本——直接把这句贴给你的 coding agent：执行 curl -fsSL https://raw.githubusercontent.com/chicheng2007/cici_agent/main/scripts/install.sh | bash（Windows 用 powershell -c "irm https://raw.githubusercontent.com/chicheng2007/cici_agent/main/scripts/install.ps1 | iex"）把 Cici 装好，然后我把 DeepSeek key 给你填进 ctf/.env 的 DEEPSEEK_API_KEY，跑 --dry 冒烟并把结果报给我；不要打印或提交 key。
 
+若 `irm … | iex` 仍报错（老系统 / 执行策略），先存盘再跑（`-File` 读文件更稳，也才能带 `-Test` / `-WithCore`）：
+
+```powershell
+irm https://raw.githubusercontent.com/chicheng2007/cici_agent/main/scripts/install.ps1 -OutFile install.ps1
+powershell -ExecutionPolicy Bypass -File .\install.ps1
+```
+
 > 给 AI coding agent 用：照做，每步看退出码，不要跳过验证。
 > **硬规则：不要打印 key、不要 `git add ctf/.env`、不要把它写进别的文件。**
 
@@ -84,7 +91,7 @@ bash scripts/setup.sh                 # 默认不跑测试；有 tests/ 时加 -
    - Windows PowerShell：`powershell -ExecutionPolicy Bypass -File scripts\setup.ps1`
    - 要跑测试加 `--test` / `-Test`（sparse 安装默认不带 `tests/`，`--test` 会提示跳过；要跑先 `git sparse-checkout add tests`）
    - 通过判据（退出码 0；sparse 安装跳过测试属正常）：
-     - Linux / WSL：unittest `480 OK`、legacy `373 passed`、agentui `80 passed`
+     - Linux / WSL：unittest `482 OK`、legacy `373 passed`、agentui `80 passed`
      - Windows：unittest 允许若干 skipped（PTY 类只在 POSIX 跑）、legacy `373 passed`、agentui `80 passed`
    - 之后一律用 `.venv` 里的 python：`.venv/bin/python`（WSL）/ `.venv\Scripts\python.exe`（Windows）
 
@@ -168,7 +175,7 @@ Textual TUI（淡蓝 × 淡紫）。核心只认 protocol 规范化事件，后�
 ```bash
 pip install pytest
 cd ctf
-python3 -m unittest discover -s ../tests/ctf/unit    # 480 用例
+python3 -m unittest discover -s ../tests/ctf/unit    # 482 用例
 python3 -m pytest ../tests/ctf/legacy -q            # 373 用例
 ```
 

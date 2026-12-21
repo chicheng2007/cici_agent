@@ -2,6 +2,19 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本约定见 `VERSIONING.md`。
 
+## [0.42.2] - 2026-12-21
+
+**修 `.ps1` 的 UTF-8 BOM：`scripts/install.ps1` / `setup.ps1` / `start-tui.ps1` 去掉文件头 `EF BB BF`（`irm … | iex` 把内容当字符串，BOM 让首行 `#` 与 `param(...)` 报无法识别）；同时把三个脚本改为纯 ASCII 源码（注释英文；原有中文提示用 `_u` 从 base64 解码，输出不变）——Windows PowerShell 5.1 在 GBK 代码页下会把无 BOM UTF-8 当 GB2312 读、中文串吞引号导致 `-File`/`ParseFile` 也失败。Windows 引用显式绝对路径：`start-tui.ps1` 的 WT 重开用 `(Get-Process -Id $PID).Path`，`setup.ps1` 桌面快捷方式优先 `$PSHOME\powershell.exe`。新增 `tests/ctf/unit/test_repo_scripts.py` 防回归；README 补 `irm -OutFile` 先存盘再 `-File` 兜底写法。**
+unittest 480 → 482（+2：脚本存在 / UTF-8 无 BOM），pytest 373、cici_agentui 80、Cici-core v2.0.0 277（+11 subtests）不变。
+
+### 修复
+
+- `scripts/install.ps1` / `scripts/setup.ps1` / `scripts/start-tui.ps1`：去掉 UTF-8 BOM；源码改为纯 ASCII（注释英文；中文提示改 `_u` base64 解码，运行输出保持原样），彻底避开 PS 5.1 / GBK 编码误读
+- `scripts/start-tui.ps1`：WT 重开时 `$psExe = (Get-Process -Id $PID).Path`（失败回退 `powershell.exe`），`$argList` 用绝对路径启动，避免 PATH 里找不到 powershell
+- `scripts/setup.ps1`：桌面快捷方式 `$lnk.TargetPath` 优先 `Join-Path $PSHOME 'powershell.exe'`（不存在回退 `powershell.exe`）
+- 测试：新增 `tests/ctf/unit/test_repo_scripts.py`（必需脚本存在；`scripts/*.ps1`、`scripts/*.sh` 与存在的 `forensics-kit/scripts/*.ps1` 均为合法 UTF-8 且无 BOM）
+- `README.md`：Windows 单行安装后补「若 `irm … | iex` 仍报错，先 `-OutFile` 存盘再 `powershell -File`」兜底写法
+
 ## [0.42.1] - 2026-12-21
 
 **占位符 key 视为未填：新增 `runner.is_placeholder_key()`（空 / 全是 x / 含 `<…>` / `your-` / `sk-xxx…` / 重复字符），`key_for()` 与 `_provider_key()` 各分支过滤；`.env.example` 原样（`DEEPSEEK_API_KEY=sk-xxxxxxxx` 等）不再被当成已配置——bridge / `run` 缺真 key 时走原本「模型 … 走 … 但缺 key」提示路径。**
