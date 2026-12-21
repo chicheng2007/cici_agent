@@ -8,6 +8,7 @@
 --src 是 URL（http(s):// 或 git@）时 git clone --depth 1 到临时目录；是目录直接用。
 frontmatter 使用 Cici 的极简单行 `key: value`（when/tags 来自内置表），上游 YAML
 frontmatter（含多行 description）只丢弃、不解析。正文尾部附来源与 MIT 声明。
+转换必须自包含，不许留相对链接（相对 .md 链接会断链；应改写为中文精简版或内联所需内容）。
 """
 from __future__ import annotations
 
@@ -30,18 +31,18 @@ UPSTREAM_URL = "https://github.com/ljagiello/ctf-skills"
 # 内置 when / tags 表（改文案就改这里）
 SKILLS: dict[str, dict[str, str]] = {
     "ctf-web": {
-        "when": "Web 题：拿到 URL 或源码、表单，要检查注入、认证、SSRF、文件读取等",
-        "tags": "web, auth, ssrf",
+        "when": "Web 题：拿到 URL 或源码、表单，检查 SQLi / XSS / SSRF / LFI / JWT / 上传 / 反序列化",
+        "tags": "web, sql, ssrf",
         "upstream": "ctf-web/SKILL.md",
     },
     "ctf-forensics": {
-        "when": "电子取证题：磁盘镜像、内存、流量包、日志、时间线",
-        "tags": "forensics, disk, memory",
+        "when": "电子取证题（非隐写）：磁盘镜像、内存、流量包、日志、时间线",
+        "tags": "forensics, disk, memory, network",
         "upstream": "ctf-forensics/SKILL.md",
     },
     "ctf-pwn": {
-        "when": "Pwn 题：二进制漏洞利用（栈溢出、堆、ROP）",
-        "tags": "pwn, rop, heap",
+        "when": "Pwn 题：二进制漏洞利用（栈溢出、canary、ROP、格式化串、堆）",
+        "tags": "pwn, elf, rop, heap",
         "upstream": "ctf-pwn/SKILL.md",
     },
 }

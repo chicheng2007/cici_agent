@@ -5,17 +5,17 @@
 
 - core：[`core/Cici-core-v1.7.1/CHANGELOG.md`](core/Cici-core-v1.7.1/CHANGELOG.md)（收录 0.1.0 → 1.7.1 全部条目）
   各历史版本目录下也有独立 CHANGELOG（`core/history/Cici-core-vX.Y.Z/`）
-  Pi 全量版：[`core/Cici-core-pi/CHANGELOG.md`](core/Cici-core-pi/CHANGELOG.md)（2.0.0）
+  Cici-core v2.0.0：[`core/Cici-core-v2.0.0/CHANGELOG.md`](core/Cici-core-v2.0.0/CHANGELOG.md)（自主维护，对齐 Pi 风格）
 - ctf：[`docs/ctf/CHANGELOG.md`](docs/ctf/CHANGELOG.md)；版本约定见 [`docs/ctf/VERSIONING.md`](docs/ctf/VERSIONING.md)
 - agentui：[`cici_agentui/README.md`](cici_agentui/README.md)；版本号在 `cici_agentui/pyproject.toml` 与 `agentui/__init__.py`
 
 本文件只列每个版本的一句话摘要，细节以变更日志为准。
 
-## Cici-core（内核线，原版 v1.7.1 / Pi 全量版 v2.0.0）
+## Cici-core（内核线，原版 v1.7.1 / Cici-core v2.0.0）
 
 | 版本 | 日期 | 更新说明 |
 |---|---|---|
-| `2.0.0` | 2026-12-20 | `core/Cici-core-pi/` Pi 全量版内核（MAJOR）：thinking 回传 / 工具集 `bash`·`read`·`write`·`edit` / 输出 50KB·2000 行 / Pi 分段 prompt / 审批 `exec`→`bash`。277 用例全绿。 |
+| `2.0.0` | 2026-12-20 | `core/Cici-core-v2.0.0/` Cici-core v2.0.0（自主维护，对齐 Pi 风格；MAJOR）：thinking 回传 / 工具集 `bash`·`read`·`write`·`edit` / 输出 50KB·2000 行 / Pi 分段 prompt / 审批 `exec`→`bash`。277 用例全绿。 |
 | `1.7.1` | 2026-12-10 | 代码审查（Cici-core-v1.7.0-代码审查报告.md）的问题逐条处理。277 用例全绿（命令与产物一致）。 |
 | `1.7.0` | 2026-12-09 | 审批策略（Cici内核v1.7.0审核.md）：哪些工具要问、批准后记不记、会话之间是否串。 |
 | `1.6.0` | 2026-12-09 | 流式输出 + 模型注册表（Cici内核v1.6.0审核.md）。269 用例全绿。 |
@@ -52,10 +52,11 @@
 | `0.2.0` | 2026-12-08 | 内核评审（Cici内核评审意见与可行方案.md）落地。骨架未动，只修正确性、返回顺序、 |
 | `0.1.0` | 2026-12-08 | - 内核 cici/core/kernel.py：单线程多轮循环，run(Task) / resume(path) / request_stop() 三个入口。 |
 
-## CTF 版 Cici（agent 线，当前 v0.41.1）
+## CTF 版 Cici（agent 线，当前 v0.42.0）
 
 | 版本 | 日期 | 更新说明 |
 |---|---|---|
+| `0.42.0` | 2026-12-21 | 内核改名 `core/Cici-core-v2.0.0`（Cici-core v2.0.0，自主维护，对齐 Pi 风格）+ skills 规范化（3 篇大技能自包含中文精简，9 条 tags 受控词表）+ `setup --test` 自动 `sparse-checkout add tests` + `.gitattributes` 只剔 v1/history/patches（ZIP 带 v2 内核）+ `install.* --with-core`；测试 478。 |
 | `0.41.1` | 2026-12-20 | 安装瘦身：`install.sh` / `install.ps1` 改 sparse clone 只拉 `ctf` / `cici_agentui` / `scripts`（约 0.8MB vs 11.8MB；老 git 自动回退全量）；`.gitattributes` `export-ignore` 剔 `core` / `docs` / `tests` / `forensics-kit`（GitHub ZIP/tarball 同步瘦身）；`setup --test` / `-Test` 无 `tests/` 时提示跳过（退出码 0）；测试数不变 475。 |
 | `0.41.0` | 2026-12-20 | agent 自加技能：多目录技能加载（内置 `ctf/skills/` + 用户 `~/.cici/skills/`，同名用户优先；`CICI_USER_SKILLS` 覆盖）+ `skill()` 热载 + `save_skill`（`self_tools` 且工具含 `skills`；写用户目录原子生效）；测试 475。 |
 | `0.40.1` | 2026-12-20 | `start-tui.ps1` 自动进 Windows Terminal（wt 重开自己），wt 不存在/失败/非 0 降级原地跑；`-NoWt` / `CICI_NO_WT=1` 可关（issue #3）；测试数不变 468。 |
@@ -185,10 +186,10 @@
 | 目录 | 内容 |
 |---|---|
 | `core/` | 内核源码 + 20 个历史版本 + 补丁 + 审核文档 |
-| `core/Cici-core-pi/` | Pi 全量版内核（v2.0.0；原版 v1.7.1 不动） |
-| `ctf/` | CTF 版 Cici（当前 v0.41.1） |
+| `core/Cici-core-v2.0.0/` | Cici-core v2.0.0（自主维护，对齐 Pi 风格；原版 v1.7.1 不动） |
+| `ctf/` | CTF 版 Cici（当前 v0.42.0） |
 | `forensics-kit/` | 取证版工程包（MCP 工具层 + 提示词 + 校验器） |
 | `cici_agentui/` | 通用终端聊天前端（Textual，当前 v0.14.0） |
 | `scripts/` | 一键准备 / 启动 TUI（`setup.ps1` / `start-tui.ps1` / `setup.sh`） |
-| `tests/` | ctf 测试（475 unittest + 373 pytest）+ fuzz + 出题脚本 |
+| `tests/` | ctf 测试（478 unittest + 373 pytest）+ fuzz + 出题脚本 |
 | `docs/` | 工程文档（KERNEL / TOOLS / CLI / CHANGELOG / GAPS / 观察 / 报告） |

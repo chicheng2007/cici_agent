@@ -34,6 +34,10 @@ if (-not (Test-Path "$Root\ctf\.env")) {
 
 # 5) -Test：三套测试（Windows 上 PTY 类会 skip，只用 exit code 判定，别写死条数）
 if ($Test) {
+    if (-not (Test-Path "$Root\tests\ctf\unit")) {
+        & git -C $Root rev-parse --is-inside-work-tree 2>$null | Out-Null
+        if ($LASTEXITCODE -eq 0) { & git -C $Root sparse-checkout add tests 2>$null | Out-Null }
+    }
     if (Test-Path "$Root\tests\ctf\unit") {
         Push-Location "$Root\ctf";            & $run -m unittest discover -s ..\tests\ctf\unit; $a = $LASTEXITCODE; Pop-Location
         Push-Location $Root;                  & $run -m pytest tests\ctf\legacy -q;             $b = $LASTEXITCODE; Pop-Location

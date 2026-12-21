@@ -2,8 +2,9 @@
 #   powershell -c "irm https://raw.githubusercontent.com/chicheng2007/cici_agent/main/scripts/install.ps1 | iex"
 # 带测试：先 irm ... -OutFile install.ps1，再 powershell -File install.ps1 -Test
 # 跳过桌面快捷方式：加 -NoShortcut（CI / 服务端）
+# 同时拉 Cici-core v2.0.0：加 -WithCore
 # 幂等：当前目录已是仓库就用它；否则 clone / 更新到 $env:CICI_DIR（默认 %USERPROFILE%\cici_agent）。
-param([switch]$Test, [switch]$NoShortcut)
+param([switch]$Test, [switch]$NoShortcut, [switch]$WithCore)
 $ErrorActionPreference = 'Stop'
 
 # 检查 git / Python >= 3.10
@@ -30,6 +31,10 @@ if (Test-Path 'ctf\cici\__init__.py') {
         Write-Host "[*] 更新已有仓库：$Dir"
         & git -C $Dir pull --ff-only
         if ($LASTEXITCODE -ne 0) { Write-Host '[x] git pull 失败' -ForegroundColor Red; exit 1 }
+        if ($WithCore) {
+            & git -C $Dir config core.sparseCheckoutCone true 2>$null
+            & git -C $Dir sparse-checkout add core/Cici-core-v2.0.0 2>$null
+        }
     } elseif (Test-Path $Dir) {
         Write-Host "[x] $Dir 已存在但不是 git 仓库；请设置 CICI_DIR 指向别的目录" -ForegroundColor Red; exit 1
     } else {
@@ -39,7 +44,11 @@ if (Test-Path 'ctf\cici\__init__.py') {
         if ($LASTEXITCODE -ne 0) { & git clone --depth 1 https://github.com/chicheng2007/cici_agent.git $Dir }
         if ($LASTEXITCODE -ne 0) { Write-Host '[x] git clone 失败（网络？）' -ForegroundColor Red; exit 1 }
         & git -C $Dir config core.sparseCheckoutCone true
-        & git -C $Dir sparse-checkout set ctf cici_agentui scripts
+        if ($WithCore) {
+            & git -C $Dir sparse-checkout set ctf cici_agentui scripts core/Cici-core-v2.0.0
+        } else {
+            & git -C $Dir sparse-checkout set ctf cici_agentui scripts
+        }
     }
 }
 

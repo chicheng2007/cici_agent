@@ -16,7 +16,9 @@
 *.zip binary
 
 # GitHub 的 Download ZIP / source tarball 按 export-ignore 剔除（git clone 不受影响）
-core export-ignore
+core/history export-ignore
+core/patches export-ignore
+core/Cici-core-v1.7.1 export-ignore
 docs export-ignore
 tests export-ignore
 forensics-kit export-ignore

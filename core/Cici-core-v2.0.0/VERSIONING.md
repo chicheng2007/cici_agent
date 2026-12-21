@@ -54,7 +54,7 @@
 | `0.5.1` | 工具层审核修正：溢出立即 kill、环境白名单、密钥文件拒绝、大文件流式、自动 artifact、二进制 hexdump |
 | `0.5.2` | 工具层复审修正：拒绝清单按路径段（目录型密钥包）、artifact 外部提示、删 dead 参数、deny 贯通、序号 regex |
 | `0.5.3` | 工具层 nit 收口：拒绝清单大小写不敏感、去静默绕过、`secrets` 不默认拦、写文件 20MB 上限 |
-| `2.0.0` | Pi 全量版内核（MAJOR）：thinking 回传 / 工具集 `bash`·`read`·`write`·`edit` / 输出 50KB·2000 行 / Pi 分段 prompt（`cici/tools/prompt.py`）/ 审批策略 `exec`→`bash` |
+| `2.0.0` | Cici-core v2.0.0（自主维护，对齐 Pi 风格；MAJOR）：thinking 回传 / 工具集 `bash`·`read`·`write`·`edit` / 输出 50KB·2000 行 / Pi 分段 prompt（`cici/tools/prompt.py`）/ 审批策略 `exec`→`bash` |
 
 **未来工作不预分配版本号。** 下一版叫什么、是 MINOR 还是 PATCH，等做完、看它到底动了什么再定。
 预先写 `0.x.0` 会让文档出现一堆实际不存在的版本，对着它核对只会误导。

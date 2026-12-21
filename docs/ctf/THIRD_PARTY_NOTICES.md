@@ -11,11 +11,11 @@
 
 | 本项目文件 | 上游来源 | 说明 |
 | --- | --- | --- |
-| `ctf/skills/ctf-web.md` | `ctf-web/SKILL.md` | 去除上游 YAML frontmatter，按本项目格式重写 `when` / `tags`，正文未改动，尾部附来源声明 |
-| `ctf/skills/ctf-forensics.md` | `ctf-forensics/SKILL.md` | 同上 |
-| `ctf/skills/ctf-pwn.md` | `ctf-pwn/SKILL.md` | 同上 |
+| `ctf/skills/ctf-web.md` | `ctf-web/SKILL.md` | 基于上游 SKILL.md 改写精简（自包含中文版） |
+| `ctf/skills/ctf-forensics.md` | `ctf-forensics/SKILL.md` | 基于上游 SKILL.md 改写精简（自包含中文版） |
+| `ctf/skills/ctf-pwn.md` | `ctf-pwn/SKILL.md` | 基于上游 SKILL.md 改写精简（自包含中文版） |
 
-上述正文中提到的同目录相对链接（如 `auth-jwt.md`、`linux-forensics.md` 等）对应的上游附属文件**未**收录在本仓库中；完整参考文档见上游仓库相应类目目录。
+上述技能已改写为自包含中文精简版，正文不再保留上游同目录相对链接；完整参考文档见上游仓库相应类目目录。
 
 转换脚本：`tests/ctf/scripts/import_skills.py`。
 

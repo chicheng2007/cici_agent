@@ -26,7 +26,7 @@
 - **预算耗尽收尾** → v0.35.0（对齐 prtseek worker.go:156：`steps` / `tokens` / `cost` / `seconds` 撞线时先给模型一次不带工具的纯文本收尾，写出已确认结论；收尾含 flag 可直接转 `success`；交互式不做；`budget_wrapup` 可关；`budget` 事件新增 `limit=wrapup_failed`）
 - **回归 + bench 基线 v3** → v0.34.0（`bench --hint` 档位过滤 + 不存在档回退；`--save` 只合并本次组合、保留未跑组；v0.30–v0.33 改动后 14 题 deepseek-flash A 档回归：旧 A 组 `ok_rate` 全 1.0，misc2 加 `files`，misc8 试 `files` 更差已回退，misc11 A 越界判 0；基线 33→36 组）
 - **移除实验版副本** → v0.33.1（实验版副本已全部回迁主版 `ctf/`，删除重复目录，无行为变化）
-- **对齐 Pi 交付包** → v0.33.0（输出上限 50KB/10KB + grep 提示；`<model>` 去 provider；默认开 thinking 回传 + `CICI_REPLAY_REASONING=0` 可关；同时收入 `core/Cici-core-pi` v2.0.0）
+- **对齐 Pi 交付包** → v0.33.0（输出上限 50KB/10KB + grep 提示；`<model>` 去 provider；默认开 thinking 回传 + `CICI_REPLAY_REASONING=0` 可关；同时收入 `core/Cici-core-v2.0.0` v2.0.0）
 - **prtseek 对照（L1/L2/L3 + C）** → v0.32.0（相同工具参数连续失败硬拦截 + `tool_blocked`；每 8 次工具结果阶段复核；非交互 3 次无证据答完 → `stalled`；压缩后注入宿主状态与失败路线；`repeat_block_after` 配置透传；档位 D 多 solver 并行仍不做）
 - **确定性（固定别名 cwd + 可选 temperature）** → v0.31.0（`system_prompt(cwd_alias=...)`；runner `.cici-work` 链接别名 + 清理，`CICI_CWD_ALIAS=0` 可关；`--temperature` run/batch + summary）
 - **同 run 路径误报修复** → v0.30.1（`sensitive_hits` 增加 `own_root`，先抹掉本次 `runs/<tag>` 再抹 workspace；读自己的 artifacts 不再算越界，别的 run 仍命中）

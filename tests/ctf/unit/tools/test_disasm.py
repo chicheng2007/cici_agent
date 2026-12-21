@@ -95,7 +95,7 @@ class TestAutoElf(DisasmCase):
         self.assertIn("backend=", out)
         self.assertIn("arch=x86_64", out)
         self.assertIn("条指令", out)
-        self.assertNotIn("0 条指令", out)
+        self.assertNotRegex(out, r"→ 0 条指令")
 
     def test_auto_raw_rejected(self):
         out = self.d({"path": "code.bin", "arch": "auto"})

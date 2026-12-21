@@ -2,6 +2,21 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本约定见 `VERSIONING.md`。
 
+## [0.42.0] - 2026-12-21
+
+**内核改名 + skills 规范化（#4/#5）+ 安装/打包修复（#6/#7）：内核目录改名 → `core/Cici-core-v2.0.0/`（Cici-core v2.0.0，自主维护，对齐 Pi 风格；tag `core-v2.0.0` 取代旧 tag）；`ctf/skills/` 9 条全部自包含中文精简 + tags 英文受控词表（3 篇大技能删 102 个断链，改成 15~17 行）；`setup --test` 在 sparse 安装自动 `sparse-checkout add tests`；`.gitattributes` 只剔 `core/history` / `core/patches` / `core/Cici-core-v1.7.1`（ZIP/tarball 带 v2 内核）；`install.* --with-core` 可选拉 `core/Cici-core-v2.0.0`。**
+unittest 475 → 478（+3：技能相对链接 / tags 受控词表 / when 非空），pytest 373、cici_agentui 78、Cici-core v2.0.0 277（+11 subtests）不变。
+
+### 新增 / 变更 / 修复
+
+- **内核改名**：旧 Pi 全量版目录 → `core/Cici-core-v2.0.0/`；称呼统一为「Cici-core v2.0.0（自主维护，对齐 Pi 风格）」；root README / CHANGELOG、`core/README.md`、`docs/ctf/GAPS.md`、v2 自身 CHANGELOG / VERSIONING 同步；历史 CHANGELOG 条目保留原名。tag 改为 `core-v2.0.0`，删除旧 tag。
+- **skills 自包含（#4）**：重写 `ctf-pwn.md` / `ctf-web.md` / `ctf-forensics.md`（原 226/244/310 行上游手册）为中文精简版：frontmatter → 「用于…」→ 编号步骤 / checklist → 末行「验证」；删掉所有相对 `.md` 链接；保留 pwn（checksec→溢出→canary/ROP/格式化串/heap）、web（源码目录→SQLi/XSS/SSRF/LFI/JWT/上传/反序列化）、forensics（磁盘/内存/流量/日志/时间线/隐写线索）骨架。其余 6 条也统一加「用于…」与末行「验证」。`THIRD_PARTY_NOTICES.md` 三行说明改为「基于上游 SKILL.md 改写精简（自包含中文版）」；`import_skills.py` 头部补充「转换必须自包含，不许留相对链接」。
+- **skills 规范（#5）**：9 条 tags 全部改英文小写受控词表（题型 `misc|crypto|web|pwn|reverse|forensics` + 技术 `elf|riscv|xor|rsa|stego|png|zip|trap|rop|heap|sql|ssrf|disk|memory|network`）；when 写清边界（reverse-lite 未加壳、packed-riscv-re 加壳/VM 保护、lsb-stego 图片 LSB（PNG/BMP）、ctf-forensics 非隐写）。
+- **测试**：`tests/ctf/unit/test_repo_skills.py` 新增 3 条断言：正文无相对 `.md` 链接、tags 匹配 `^[a-z0-9-]+$` 且属于受控词表、when 非空；原 9 条加载/唯一/≤32KB 保留。顺带修 `test_disasm` 在无 capstone 的 venv 下 llvm-mc 恰好返回 200 条时 `assertNotIn("0 条指令")` 的误判（改为 `assertNotRegex("→ 0 条指令")`）。
+- **setup 自动补 tests（#6）**：`scripts/setup.sh --test` / `setup.ps1 -Test` 在 `tests/ctf/unit` 缺失且处于 git 工作树时执行 `git sparse-checkout add tests`；补不上仍打印「没找到 tests/…」并退出 0。
+- **打包带 v2 内核（#7）**：`.gitattributes` 把 `core export-ignore` 拆成 `core/history` / `core/patches` / `core/Cici-core-v1.7.1` 三条 `export-ignore`（`docs` / `tests` / `forensics-kit` 保留），GitHub Download ZIP / tarball 现在包含 `core/Cici-core-v2.0.0`。
+- **安装 --with-core（#7）**：`scripts/install.sh` / `install.ps1` 新增 `--with-core` / `-WithCore`，sparse 目录为 `ctf cici_agentui scripts core/Cici-core-v2.0.0`；`install.sh --help` 文案更新；README 的 `core/` 与 `core/Cici-core-v2.0.0/` 行标注「开发者向 · 一行安装默认不含（`--with-core` 或 `git sparse-checkout add core`）」，安装节补说明。
+
 ## [0.41.1] - 2026-12-20
 
 **安装瘦身：`install.sh` / `install.ps1` 改 sparse clone（只拉 `ctf` / `cici_agentui` / `scripts`，约 0.8MB vs 11.8MB；老 git 不认 `--filter` 自动回退全量 clone）；`.gitattributes` 加 `export-ignore` 让 GitHub Download ZIP / source tarball 也剔除 `core`/`docs`/`tests`/`forensics-kit`；`setup.sh --test` / `setup.ps1 -Test` 在 sparse 安装无 `tests/` 时打印提示跳过（退出码 0）。**

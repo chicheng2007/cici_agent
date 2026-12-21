@@ -121,7 +121,7 @@
 | `0.30.1` | 修同 run 路径误报：`sensitive_hits` 增加 `own_root`，先抹掉本次 `runs/<tag>` 再抹 workspace；读自己的 artifacts 不再算越界，别的 run 仍命中 |
 | `0.31.0` | 确定性：`system_prompt(cwd_alias=...)` + runner 固定别名 `.cici-work`（symlink / Windows mklink /J，失败退回真实路径，`CICI_CWD_ALIAS=0` 可关）+ 可选 `--temperature`（run/batch，summary 记录） |
 | `0.32.0` | prtseek 对照：L1 重复失败硬拦截（`repeat_block_after=3`、`tool_blocked`）；L2 每 8 次工具结果阶段复核；L3 非交互连续 3 次无证据答完 → `stalled`；C 压缩成功后注入宿主状态（`state_facts` / `## 已失败路线`） |
-| `0.33.0` | 对齐 Pi 交付包：工具输出 50KB/10KB + grep 提示；`<model>` 去 provider 稳前缀；默认开 thinking 回传（`CICI_REPLAY_REASONING=0` 可关）；同时收入 `core/Cici-core-pi` v2.0.0 |
+| `0.33.0` | 对齐 Pi 交付包：工具输出 50KB/10KB + grep 提示；`<model>` 去 provider 稳前缀；默认开 thinking 回传（`CICI_REPLAY_REASONING=0` 可关）；同时收入 `core/Cici-core-v2.0.0`（v2.0.0） |
 | `0.33.1` | 移除实验版 ctf_lite / scripts_lite / tests/ctf_lite（已全部回迁 ctf；无行为变化） |
 | `0.34.0` | `cici bench --hint` 档位过滤 + `--save` 只合并本次组合（保留未跑组）+ bench 基线 v3（v0.30–v0.33 改动后 14 题 deepseek-flash A 档回归，misc2 加 `files`） |
 | `0.35.0` | 预算耗尽收尾（对齐 prtseek worker.go:156）：steps/tokens/cost/seconds 撞线先做一次不带工具的纯文本 wrapup（`budget_wrapup` 可关；交互式跳过；收尾含 flag 可转 success；`budget` 事件新增 `limit=wrapup_failed`） |
@@ -133,6 +133,7 @@
 | `0.40.1` | `start-tui.ps1` 自动进 Windows Terminal（wt 重开自己），失败/不存在/非 0 降级原地跑；`-NoWt` / `CICI_NO_WT=1` 可关（issue #3；lnk 不变） |
 | `0.41.0` | agent 自加技能：多目录加载（内置 `ctf/skills/` + 用户 `~/.cici/skills/`，同名用户优先；`CICI_USER_SKILLS` 可覆盖）+ `SkillBook.reload()` / `skill()` 热载 + `save_skill`（仅 `self_tools` 且工具含 `skills`；原子写用户目录，立即生效）；AgentUI v0.13.1 文案 |
 | `0.41.1` | 安装瘦身：`install.*` sparse clone 只拉 `ctf` / `cici_agentui` / `scripts`（老 git 回退全量）+ `.gitattributes` `export-ignore` 剔 `core`/`docs`/`tests`/`forensics-kit`；`setup --test/-Test` 无 `tests/` 时提示跳过（退出码 0） |
+| `0.42.0` | 内核改名 `core/Cici-core-v2.0.0`（Cici-core v2.0.0，自主维护，对齐 Pi 风格；tag `core-v2.0.0`）+ skills 自包含中文精简 / tags 受控词表（9 条）+ `setup --test` 自动 `sparse-checkout add tests` + export-ignore 只剔 v1/history/patches（ZIP 带 v2）+ `install.* --with-core` |
 
 **未来工作不预分配版本号。** 下一版叫什么、是 MINOR 还是 PATCH，等做完、看它到底动了什么再定。
 预先写 `0.x.0` 会让文档出现一堆实际不存在的版本，对着它核对只会误导。

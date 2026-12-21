@@ -1,7 +1,7 @@
 # Cici 工作区
 
 > **当前原版：v1.7.1** —— 在 `Cici-core-v1.7.1/`（不动）
-> **Pi 全量版：v2.0.0** —— 在 `Cici-core-pi/`（对齐 Pi 1.10.0 的工具 / 输出 / prompt）
+> **Cici-core v2.0.0（自主维护，对齐 Pi 风格）** —— 在 `Cici-core-v2.0.0/`（对齐 Pi 1.10.0 的工具 / 输出 / prompt 思路）
 
 ---
 
@@ -10,7 +10,7 @@
 ```
 core\
 ├── Cici-core-v1.7.1\      原版稳定内核（源码 / 测试 / fuzz / 基准脚本）
-├── Cici-core-pi\          Pi 全量版内核，v2.0.0；原版 v1.7.1 不动
+├── Cici-core-v2.0.0\      Cici-core v2.0.0（自主维护，对齐 Pi 风格）；原版 v1.7.1 不动
 ├── history\               历史版本，每个目录都能直接跑
 │   ├── Cici-core-v0.5.3\  …  Cici-core-v1.7.0\（20 个）
 ├── patches\               每个版本相对上一版的全量补丁（20 个）
