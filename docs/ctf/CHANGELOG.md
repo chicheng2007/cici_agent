@@ -2,6 +2,20 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本约定见 `VERSIONING.md`。
 
+## [0.44.1] - 2026-12-23
+
+**内部重构（P0，不改对外契约）：Kernel 唯一装配点 `drivers/assemble.py`（`Assemble` / `build_kernel` / `swap_llm`），5 处构造全部改走它；provider 知识抽到 `cici/providers.py`（runner 保留 re-export）。行为统一：bridge / chat / cici resume 也挂上压缩 + state_facts；`replay_reasoning` 统一读 `CICI_REPLAY_REASONING`（默认 True），要关设 env=0 或显式传 False。**
+unittest 489 → 496（+7：test_assemble 5 + test_providers 2），pytest 373、cici_agentui 89、Cici-core v2.0.0 277（+11 subtests）不变。
+
+### 重构
+
+- 新增 `ctf/cici/providers.py`：搬入 ROOT / MODEL_PRICES / FALLBACK_PRICE / CONTEXT_TOKENS / NEEDED_VARS / BASES / load_env / is_placeholder_key / key_for / `_provider_key` / provider_of / base_url_for / thinking_supported / env_bool；无 CLI 依赖，cli 与 drivers 都可 import
+- `cli/runner.py` 保留同名 re-export（`ROOT = providers.ROOT`、`_env_bool = providers.env_bool`、`_provider_key = providers._provider_key`），旧 `runner.X` 引用与测试兼容
+- 新增 `ctf/cici/drivers/assemble.py`：`Assemble` 开关、`build_kernel()`（唯一 `Kernel` 构造点，自动挂 Compactor + state_facts + on_usage，统一 `replay_reasoning` 默认 `env_bool(..., True)`）、`swap_llm()`（同步 kernel.llm / compactor.llm / context_tokens）；`drivers/__init__.py` 导出
+- 5 处调用改走 `assemble.build_kernel`：runner.run_once、bridge._make_kernel、bridge /resume 重建、chat.chat_once、main.cmd_resume；bridge `_on_model` 改走 `assemble.swap_llm`
+- 调用侧 provider 函数 / 常量改从 `cici.providers` 取（bridge / chat / main）；行为差异统一：cici resume 补上压缩与 state_facts；bridge / chat 的 `replay_reasoning` 由写死 False 改为统一读 env（默认 True）
+- 文档：KERNEL.md 新增「模块布局 & 唯一装配点」；CLI.md 同步模块结构；测试：新增 `test_assemble.py`（5 条）与 `test_providers.py`（2 条），`test_bridge.py` 的 patch 目标改为 `assemble.Kernel` / `providers.load_env`
+
 ## [0.44.0] - 2026-12-23
 
 **bridge / chat 接入自动上下文压缩：抽出共用 `compact.state_facts_of(kernel, step, cwd)`（runner 复用）；bridge `_make_kernel` 与 `/resume` 重建 kernel 挂 `before_call=compact.Compactor(llm, context_tokens=CONTEXT_TOKENS.get(model, 128_000))`、`state_facts=_facts`、`compactor.on_usage=kernel.report_external_usage`；`cici chat` 同样接入；`/model` 切换同步 `compactor.llm` 与 `context_tokens`；`_forward_event` 把 `compacted` 转成 status（`上下文已压缩：before → after 条` / `压缩未生效`），TUI 无需改协议。**

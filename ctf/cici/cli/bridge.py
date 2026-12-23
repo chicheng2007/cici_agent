@@ -55,8 +55,9 @@ import time
 from pathlib import Path
 
 from .. import __version__ as cici_version
-from ..core import Budget, Kernel, OpenAILLM, Recorder, Task, load_state
-from ..drivers import annotate_tool_result, compact, make_check, system_prompt
+from .. import providers
+from ..core import Budget, OpenAILLM, Recorder, Task, load_state
+from ..drivers import annotate_tool_result, assemble, compact, make_check, system_prompt
 from ..skills import MAX_BODY, SkillBook, load_skills
 from ..tools import build
 from . import multi, runner
@@ -377,10 +378,10 @@ def bridge(args) -> int:
         _emit({"kind": "fatal", "data": {"error": f"工作目录不存在：{src}"}})
         return 1
 
-    env = runner.load_env()
+    env = providers.load_env()
     model = (args.model or env.get("CICI_MODEL") or "deepseek-flash").strip()
-    provider = runner.provider_of(model, env)
-    key = runner.key_for(provider, env)
+    provider = providers.provider_of(model, env)
+    key = providers.key_for(provider, env)
     if not key:
         _emit({"kind": "fatal",
                "data": {"error": f"模型 {model} 走 {provider}，但缺 key（.env 里加 "
@@ -407,13 +408,13 @@ def bridge(args) -> int:
     specs_all, dispatch_all = build(
         ws, run_dir / "artifacts", tools=ALL_TOOLS,
         skills=skill_book if len(skill_book) else None)
-    llm = OpenAILLM(base_url=runner.base_url_for(provider, env), api_key=key,
-                    model=model, timeout=300, thinking=runner.thinking_supported(provider),
+    llm = OpenAILLM(base_url=providers.base_url_for(provider, env), api_key=key,
+                    model=model, timeout=300, thinking=providers.thinking_supported(provider),
                     reasoning_effort=getattr(args, "reasoning_effort", None))
     inbox: queue.Queue[str | None] = queue.Queue()
     budget = Budget(steps=(args.steps if (args.steps or 0) > 0 else None),
                     cost=args.cost, seconds=args.seconds,
-                    **runner.MODEL_PRICES.get(model, runner.FALLBACK_PRICE))
+                    **providers.MODEL_PRICES.get(model, providers.FALLBACK_PRICE))
     state = {"multi": max(0, int(getattr(args, "multi", 0) or 0)),
              "cancel": threading.Event(), "kernel": None, "pending_resume": None,
              "tools": [], "settings": {"self_tools": False}, "model": model}
@@ -425,9 +426,6 @@ def bridge(args) -> int:
                            skill_book=skill_book, skill_dir=user_skills)
     _apply_tools = tool_rt.apply
     _dispatch = tool_rt.dispatch
-
-    def _facts(step: int) -> dict:
-        return compact.state_facts_of(state.get("kernel"), step, str(ws))
 
     def _forward_event(e) -> None:
         kind = getattr(e, "kind", "")
@@ -450,24 +448,17 @@ def bridge(args) -> int:
             sel = state["tools"]
         rec = Recorder(run_dir / "transcript.jsonl", model=model)
         _, prompt_specs = tool_rt.specs_for(sel)
-        compactor = compact.Compactor(
-            llm, context_tokens=runner.CONTEXT_TOKENS.get(model, 128_000))
-        k = Kernel(
+        k, hooks = assemble.build_kernel(
             llm=llm, dispatch=_dispatch, tools=[],
             system=system_prompt(ws, has_skills=bool(len(skill_book)),
                                  tools=prompt_specs, model=model, provider=provider,
                                  wsl=(os.name == "nt")),
-            after_dispatch=annotate_tool_result,
-            before_call=compactor,
-            state_facts=_facts,
-            replay_reasoning=False,
-            recorder=rec,
-            on_event=_forward_event,
-            inbox=inbox,
-            interactive=True,
+            recorder=rec, on_event=_forward_event, inbox=inbox, interactive=True,
+            opts=assemble.Assemble(model=model, ws=ws, facts_cwd=str(ws),
+                                   after_dispatch=annotate_tool_result),
         )
-        compactor.on_usage = getattr(k, "report_external_usage", None)
-        state["compactor"] = compactor
+        state["hooks"] = hooks
+        state["compactor"] = hooks["compactor"]
         return k, rec
 
     def _on_budget(d: dict) -> None:
@@ -515,8 +506,8 @@ def bridge(args) -> int:
         name = str(name or "").strip()
         if not name:
             return
-        prov = runner.provider_of(name, env)
-        nkey = runner.key_for(prov, env)
+        prov = providers.provider_of(name, env)
+        nkey = providers.key_for(prov, env)
         if not nkey:
             _emit({"kind": "status", "data": {
                 "text": f"切换失败：{prov} 没有 key（在 /login 里配）"}})
@@ -526,18 +517,14 @@ def bridge(args) -> int:
         llm.model = name
         if prov != provider or nkey != key:
             llm = OpenAILLM(
-                base_url=runner.base_url_for(prov, env), api_key=nkey, model=name,
-                timeout=300, thinking=runner.thinking_supported(prov),
+                base_url=providers.base_url_for(prov, env), api_key=nkey, model=name,
+                timeout=300, thinking=providers.thinking_supported(prov),
                 reasoning_effort=getattr(args, "reasoning_effort", None))
             provider = prov
             key = nkey
         k = state.get("kernel") or kernel
         if k is not None:
-            k.llm = llm
-        c = state.get("compactor")
-        if c is not None:
-            c.llm = llm
-            c.context_tokens = runner.CONTEXT_TOKENS.get(name, 128_000)
+            assemble.swap_llm(k, state.get("hooks"), llm, name)
         _emit({"kind": "status", "data": {"text": f"模型已切换：{name}（{prov}）"}})
 
     def _take_inbox():
@@ -601,34 +588,30 @@ def bridge(args) -> int:
                 ws = r["ws"]
                 model = r["model"] or state.get("model") or model
                 state["model"] = model
-                provider = runner.provider_of(model, env)
-                key = runner.key_for(provider, env) or key
+                provider = providers.provider_of(model, env)
+                key = providers.key_for(provider, env) or key
                 specs_all, dispatch_all = build(
                     ws, r["transcript"].parent / "artifacts", tools=ALL_TOOLS,
                     skills=skill_book if len(skill_book) else None)
                 tool_rt.specs_all = specs_all
                 tool_rt.dispatch_all = dispatch_all
-                llm = OpenAILLM(base_url=runner.base_url_for(provider, env), api_key=key,
+                llm = OpenAILLM(base_url=providers.base_url_for(provider, env), api_key=key,
                                 model=model, timeout=300,
-                                thinking=runner.thinking_supported(provider))
-                compactor = compact.Compactor(
-                    llm, context_tokens=runner.CONTEXT_TOKENS.get(model, 128_000))
+                                thinking=providers.thinking_supported(provider))
                 rec = Recorder(r["transcript"], model=model)
                 _, prompt_specs = tool_rt.specs_for(state["tools"])
-                kernel = Kernel(
+                kernel, hooks = assemble.build_kernel(
                     llm=llm, dispatch=_dispatch, tools=[],
                     system=r["system"] or system_prompt(
                         ws, r["hint"], model=model, provider=provider,
                         wsl=(os.name == "nt"), tools=prompt_specs),
-                    after_dispatch=annotate_tool_result,
-                    before_call=compactor,
-                    state_facts=_facts,
-                    replay_reasoning=False,
-                    recorder=rec, inbox=inbox,
-                    interactive=True, on_event=_forward_event,
+                    recorder=rec, on_event=_forward_event, inbox=inbox, interactive=True,
+                    opts=assemble.Assemble(model=state.get("model") or model, ws=ws,
+                                           facts_cwd=str(ws),
+                                           after_dispatch=annotate_tool_result),
                 )
-                compactor.on_usage = getattr(kernel, "report_external_usage", None)
-                state["compactor"] = compactor
+                state["hooks"] = hooks
+                state["compactor"] = hooks["compactor"]
                 state["kernel"] = kernel
                 _apply_tools(state["tools"], kernel)
                 single_used = True

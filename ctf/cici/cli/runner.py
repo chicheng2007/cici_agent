@@ -16,39 +16,28 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
-from ..core import Budget, Kernel, OpenAILLM, Recorder, Task
+from .. import providers
+from ..core import Budget, OpenAILLM, Recorder, Task
 from ..core.llm import resolve_reasoning_effort
-from ..drivers import (annotate_tool_result, compact, make_check, make_escape,
+from ..drivers import (annotate_tool_result, assemble, make_check, make_escape,
                          system_prompt, write_writeup)
 from ..mcp import McpHub, McpServerConfig, load_config
+from ..providers import (BASES, CONTEXT_TOKENS, FALLBACK_PRICE, MODEL_PRICES,
+                         NEEDED_VARS, base_url_for, env_bool, is_placeholder_key,
+                         key_for, load_env, provider_of, thinking_supported)
 from ..skills import SkillBook, load_skills
 from ..tools import build
 from .hide import hide_paths, recover_stale_hides, unhide
 
-#: 项目根。打包成单 exe 后  在临时解压目录里，算不出真正的根，
-#: 所以优先读环境变量（桌面端会把它指到用户数据目录）。
-ROOT = Path(os.environ.get("CICI_ROOT") or Path(__file__).resolve().parent.parent.parent)
+ROOT = providers.ROOT
+_env_bool = providers.env_bool            # 兼容旧名
+_provider_key = providers._provider_key
 
 #: 喂给模型的固定 cwd：同一题同配置 → 输入字节级相同。
 #: 真实执行目录仍是 runs/<tag>/workspace（隔离/记账不变），alias 只是它的链接。
 #: 同一时间只支持一个 run（run / bench 串行跑）；并发两个 run 会争用同一个 alias，
 #: 后建的覆盖前一个，finally 各自删自己的（最后跑的赢）。
 WORKSPACE_ALIAS = ROOT / ".cici-work"
-
-
-def _env_bool(name: str, default: bool) -> bool:
-    """环境变量优先解析 bool；没设 / 非法就用 default。
-
-    这样把 replay_reasoning 默认改成 True 后，仍可用 CICI_REPLAY_REASONING=0 关掉。
-    """
-    raw = str(os.environ.get(name) or "").strip().lower()
-    if not raw:
-        return default
-    if raw in ("0", "false", "no", "off"):
-        return False
-    if raw in ("1", "true", "yes", "on"):
-        return True
-    return default
 
 
 def skills_dir() -> Path:
@@ -66,128 +55,8 @@ def user_skills_dir() -> Path:
     env = (os.environ.get("CICI_USER_SKILLS") or "").strip()
     return Path(env) if env else (Path.home() / ".cici" / "skills")
 
-#: 元 / 百万 token。官方价目（2026-12-08 查）。隐式缓存命中按输入单价 20% 计。
-MODEL_PRICES = {
-    "deepseek-flash": dict(price_in=2.0, price_in_cached=0.04, price_out=8.0),
-    "deepseek-v4-pro": dict(price_in=9.0, price_in_cached=0.30, price_out=27.0),
-    "qwen4-max": dict(price_in=10.0, price_in_cached=2.0, price_out=30.0),
-    "kimi-k3.1-pro": dict(price_in=10.0, price_in_cached=2.0, price_out=30.0),
-    # glm-5.4 在百炼公开文档里查不到单价（只控制台可见），按 qwen4-max 保守折算
-    "glm-5.4": dict(price_in=10.0, price_in_cached=2.0, price_out=30.0),
-}
-FALLBACK_PRICE = dict(price_in=10.0, price_in_cached=2.0, price_out=30.0)
-
-#: 各模型上下文窗口（估 token 触发压缩用）；没列出的按 128k
-CONTEXT_TOKENS = {
-    "deepseek-flash": 128_000,
-    "deepseek-v4-pro": 128_000,
-    "qwen4-max": 128_000,
-    "glm-5.4": 128_000,
-    "kimi-k3.1-pro": 256_000,
-    "MiniMax-M4": 200_000,
-}
-
-#: 每个 provider 需要的环境变量名（报错时直接告诉用户填哪个）
-NEEDED_VARS = {
-    "deepseek": ["DEEPSEEK_API_KEY", "CICI_API_KEY"],
-    "bailian": ["QWEN_API_KEY"],
-}
-
-BASES = {
-    "deepseek": "https://api.deepseek.com",
-    "bailian": "https://dashscope.aliyuncs.com/compatible-mode/v1",
-    "glm": "https://open.bigmodel.cn/api/paas/v4",
-    "kimi": "https://api.moonshot.cn/v1",
-    "minimax": "https://api.minimaxi.com/v1",
-}
-
-
 class RunnerError(RuntimeError):
     pass
-
-
-def load_env() -> dict[str, str]:
-    """合并环境变量与 .env 文件。
-
-    优先级：**真实环境变量 > .env 文件**（12-factor）。
-    这样 CI/CD 注入的 secret 能直接生效，本地开发用 .env 兜底。
-    """
-    env: dict[str, str] = {}
-    p = ROOT / ".env"
-    if p.exists():
-        for line in p.read_text(encoding="utf-8").splitlines():
-            line = line.strip()
-            if line and not line.startswith("#") and "=" in line:
-                k, v = line.split("=", 1)
-                env[k.strip()] = v.strip()
-    env.update({k: v for k, v in os.environ.items()
-                if k in env or k.endswith("_API_KEY") or k.startswith("CICI_")})
-    return env
-
-
-def is_placeholder_key(value: str | None) -> bool:
-    """看起来是示例占位符而不是真 key：空 / 全是 x / 含 <…> / your- / sk-xxx… / 重复字符。"""
-    v = str(value or "").strip()
-    if not v:
-        return True
-    low = v.lower()
-    if low in ("sk-xxxxxxxx", "sk-xxx", "xxx", "changeme") or set(low) <= {"x", "-", "0", "1"}:
-        return True
-    if "<" in v or ">" in v or low.startswith(("your", "sk-xxx", "replace")):
-        return True
-    return False
-
-
-def key_for(provider: str, env: dict[str, str]) -> str:
-    """按 provider 取 key。
-
-    优先级：**前端填的 CICI_API_KEY** > .env 里的具体 provider key。
-    桌面端把 key 通过环境变量传进来，不落盘、不改用户的 .env。
-    占位符（`sk-xxxxxxxx` / `<...>` / `your-...` 等）视为未填，返回空串。
-    """
-    override = (env.get("CICI_API_KEY") or "").strip()
-    if override and not is_placeholder_key(override):
-        return override
-    k = _provider_key(provider, env)
-    return "" if is_placeholder_key(k) else k
-
-
-def _provider_key(provider: str, env: dict[str, str]) -> str:
-    if provider == "deepseek":
-        for k in (env.get("DEEPSEEK_API_KEY"), env.get("CICI_API_KEY")):
-            if k and not is_placeholder_key(k):
-                return k
-        return ""
-    if provider == "bailian":
-        k = env.get("QWEN_API_KEY", "")
-    else:
-        k = env.get(f"{provider.upper()}_API_KEY", "")
-    return "" if is_placeholder_key(k) else k
-
-
-def provider_of(model: str, env: dict | None = None) -> str:
-    """前缀路由：有对应官方 key 才直连，没有就回退百炼（老行为不变）。"""
-    m = str(model).lower()
-    e = env or {}
-    if m.startswith("deepseek-"):
-        return "deepseek"
-    if m.startswith("glm-") and e.get("GLM_API_KEY"):
-        return "glm"
-    if (m.startswith("kimi-") or m.startswith("moonshot")) and e.get("KIMI_API_KEY"):
-        return "kimi"
-    if m.startswith("minimax") and e.get("MINIMAX_API_KEY"):
-        return "minimax"
-    return "bailian"
-
-
-def base_url_for(provider: str, env: dict) -> str:
-    """CICI_BASE_URL（自定义端点）优先，否则 BASES[provider]。"""
-    return (env.get("CICI_BASE_URL") or "").strip().rstrip("/") or BASES[provider]
-
-
-def thinking_supported(provider: str) -> bool:
-    """只有 DeepSeek / 智谱 GLM 认 `thinking: {type: enabled}`（其余兼容端点会 400）。"""
-    return provider in ("deepseek", "glm")
 
 
 def prepare_workspace(src: str | Path, dst: Path,
@@ -522,8 +391,6 @@ def _run_once_impl(spec: RunSpec, on_event=None, lc: _RunLifecycle | None = None
                     reasoning_effort=spec.reasoning_effort,
                     temperature=spec.temperature)
     rec = Recorder(run_dir / "transcript.jsonl", model=spec.model)
-    compactor = compact.Compactor(
-        llm, context_tokens=CONTEXT_TOKENS.get(spec.model, 128_000))
 
     # 模型可能试图越界找答案（misc9 实测：第 28 步 ls runs/）
 
@@ -558,12 +425,7 @@ def _run_once_impl(spec: RunSpec, on_event=None, lc: _RunLifecycle | None = None
                                    "cmd": cmd[:120]})
                 print(f"  ! 越界访问警告（{','.join(hit)}）：{cmd[:120]}")
 
-    kernel = None
-
-    def _state_facts(step: int) -> dict:
-        return compact.state_facts_of(kernel, step, cwd_alias or str(ws))
-
-    kernel = Kernel(
+    kernel, _hooks = assemble.build_kernel(
         llm=llm, dispatch=dispatch, tools=specs,
         system=system_prompt(ws, spec.hint,
                              (list(spec.hints_library) or None) if "hint" in enabled else None,
@@ -572,18 +434,18 @@ def _run_once_impl(spec: RunSpec, on_event=None, lc: _RunLifecycle | None = None
                              wsl=(os.name == "nt"),
                              thinking_hint=spec.thinking_hint,
                              cwd_alias=cwd_alias),
-        escape_after=(make_escape(esc, after_steps=spec.escape_after) if esc else None),
-        after_dispatch=annotate_tool_result,
-        before_call=compactor,
-        replay_reasoning=_env_bool("CICI_REPLAY_REASONING", spec.replay_reasoning),
-        stagnation_threshold=spec.stagnation_threshold,
-        stagnation_window=spec.stagnation_window,
-        recorder=rec, on_event=emit,   # 永远挂：emit 内部再决定要不要转发给调用方
-        repeat_block_after=spec.repeat_block_after,
-        state_facts=_state_facts,
-        budget_wrapup=spec.budget_wrapup,
+        recorder=rec, on_event=emit, interactive=False,
+        opts=assemble.Assemble(
+            model=spec.model, ws=ws, facts_cwd=cwd_alias or str(ws),
+            replay_reasoning=env_bool("CICI_REPLAY_REASONING", spec.replay_reasoning),
+            escape_after=(make_escape(esc, after_steps=spec.escape_after) if esc else None),
+            after_dispatch=annotate_tool_result,
+            stagnation_threshold=spec.stagnation_threshold,
+            stagnation_window=spec.stagnation_window,
+            repeat_block_after=spec.repeat_block_after,
+            budget_wrapup=spec.budget_wrapup,
+        ),
     )
-    compactor.on_usage = kernel.report_external_usage
     if spec.on_kernel is not None:
         try:
             spec.on_kernel(kernel)

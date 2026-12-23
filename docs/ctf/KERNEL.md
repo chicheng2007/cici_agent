@@ -21,6 +21,25 @@
 
 ---
 
+## 0. 模块布局 & 唯一装配点
+
+```
+cici/
+├── core/        kernel / llm / events / record（内核本体）
+├── drivers/     ctf（判据 / prompt / writeup / 脱困）、compact（上下文压缩）、assemble（Kernel 唯一装配点）
+├── tools/       工具层
+├── cli/         runner / bridge / chat / main / multi / bench / config / probe
+├── providers.py 模型供应商 / 密钥 / 上下文窗口 / 价格知识（无 CLI 依赖）
+├── skills.py    技能加载 / 热载
+└── mcp.py       MCP 接线
+```
+
+**`Kernel` 构造只允许在 `drivers/assemble.py` 里**：`build_kernel()` 统一挂压缩器、`state_facts` 与
+`compactor.on_usage`；`swap_llm()` 同步换模型后的 `kernel.llm` / `compactor.llm` / `context_tokens`；
+runner / bridge / chat / main 只传 `Assemble` 开关，不再各自手写一份参数子集。
+
+---
+
 ## 1. 内核是什么
 
 一个循环 + 一份消息历史 + 一次模型调用。

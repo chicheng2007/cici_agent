@@ -9,6 +9,8 @@ from .ctf import (
     system_prompt,
     write_writeup,
 )
+from .assemble import Assemble, build_kernel, swap_llm
 
 __all__ = ["make_check", "make_escape", "system_prompt", "write_writeup",
-           "find_flag", "FLAG_RE", "SYSTEM_PROMPT", "annotate_tool_result"]
+           "find_flag", "FLAG_RE", "SYSTEM_PROMPT", "annotate_tool_result",
+           "Assemble", "build_kernel", "swap_llm"]

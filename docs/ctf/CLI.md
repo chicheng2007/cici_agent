@@ -240,13 +240,19 @@ runs/<tag>/
 ## 4. 实现结构
 
 ```
-cici/cli/
-├── config.py   challenge.yaml 解析与校验（Challenge / BudgetCfg / validate）
-├── runner.py   run_once()：Kernel + tools + driver；价格表与 provider 推断
-├── multi.py    多 solver 并行编排（run = run_multi；先出即软停；runs/multi-<tag>.json）
-├── bridge.py   TUI/桌面端 JSONL over stdio 桥（支持 multi / cancel / budget）
-├── probe.py    供应商体检（usage 字段 / tool_calls / thinking / 跨模型）
-└── main.py     argparse 子命令
+cici/
+├── providers.py 供应商 / 密钥 / 上下文窗口 / 价格知识（无 CLI 依赖；runner 保留 re-export）
+├── skills.py / mcp.py
+├── drivers/     ctf（判据/prompt/writeup/脱困）、compact（压缩）、assemble（build_kernel / swap_llm = Kernel 唯一装配点）
+├── core/        kernel / llm / events / record
+├── tools/       工具层
+└── cli/
+    ├── config.py   challenge.yaml 解析与校验（Challenge / BudgetCfg / validate）
+    ├── runner.py   run_once()：tools + driver（调 assemble.build_kernel）；provider 兼容导出
+    ├── multi.py    多 solver 并行编排（run = run_multi；先出即软停；runs/multi-<tag>.json）
+    ├── bridge.py   TUI/桌面端 JSONL over stdio 桥（支持 multi / cancel / budget / setting / tools / model）
+    ├── probe.py    供应商体检（usage 字段 / tool_calls / thinking / 跨模型）
+    └── main.py     argparse 子命令
 cici/__main__.py   python3 -m cici
 ```
 

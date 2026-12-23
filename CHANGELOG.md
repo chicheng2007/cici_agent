@@ -52,10 +52,11 @@
 | `0.2.0` | 2026-12-08 | 内核评审（Cici内核评审意见与可行方案.md）落地。骨架未动，只修正确性、返回顺序、 |
 | `0.1.0` | 2026-12-08 | - 内核 cici/core/kernel.py：单线程多轮循环，run(Task) / resume(path) / request_stop() 三个入口。 |
 
-## CTF 版 Cici（agent 线，当前 v0.44.0）
+## CTF 版 Cici（agent 线，当前 v0.44.1）
 
 | 版本 | 日期 | 更新说明 |
 |---|---|---|
+| `0.44.1` | 2026-12-23 | 内部重构（P0）：provider 知识抽到 `cici/providers.py`（runner re-export）；新增 `drivers/assemble.py`（build_kernel / swap_llm / Assemble）为 Kernel 唯一装配点，5 处构造统一（bridge/chat/resume 也挂压缩+state_facts，replay_reasoning 统一读 `CICI_REPLAY_REASONING`）；测试 496。 |
 | `0.44.0` | 2026-12-23 | bridge / chat 接入自动上下文压缩：抽出 `compact.state_facts_of`；挂 `Compactor` + `state_facts` + `on_usage`；`/model` 同步 `compactor.llm` / `context_tokens`；`compacted` 事件转 status `上下文已压缩：before → after 条`；测试 489。 |
 | `0.43.1` | 2026-12-23 | 补 pwnkit 署名/许可声明（纯文档）：THIRD_PARTY_NOTICES 加「经作者授权收录」节 + pwnkit_ev docstring + README License 段/致谢 + 子项目 License 行 + cici_agentui 包元数据；测试数不变 486。 |
 | `0.43.0` | 2026-12-21 | bridge 运行中切换模型：stdin `{"type":"model","name":"…"}` → `_on_model` 更新 `state["model"]`/`llm.model`，换 provider/key 重建 LLM 并挂 `kernel.llm`，缺 key 报 status 不改；`/resume` 沿用 state model；AgentUI v0.17.0 `/model` 命令 + 模型菜单；测试 486。 |
@@ -197,9 +198,9 @@
 |---|---|
 | `core/` | 内核源码 + 20 个历史版本 + 补丁 + 审核文档 |
 | `core/Cici-core-v2.0.0/` | Cici-core v2.0.0（自主维护，对齐 Pi 风格；原版 v1.7.1 不动） |
-| `ctf/` | CTF 版 Cici（当前 v0.44.0） |
+| `ctf/` | CTF 版 Cici（当前 v0.44.1） |
 | `forensics-kit/` | 取证版工程包（MCP 工具层 + 提示词 + 校验器） |
 | `cici_agentui/` | 通用终端聊天前端（Textual，当前 v0.17.1） |
 | `scripts/` | 一键准备 / 启动 TUI（`setup.ps1` / `start-tui.ps1` / `setup.sh`） |
-| `tests/` | ctf 测试（489 unittest + 373 pytest）+ fuzz + 出题脚本 |
+| `tests/` | ctf 测试（496 unittest + 373 pytest）+ fuzz + 出题脚本 |
 | `docs/` | 工程文档（KERNEL / TOOLS / CLI / CHANGELOG / GAPS / 观察 / 报告） |

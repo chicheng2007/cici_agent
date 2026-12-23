@@ -16,8 +16,9 @@ import sys
 from pathlib import Path
 
 from .. import __version__
-from ..core import Kernel, OpenAILLM, Recorder, Task, Budget
-from ..drivers import annotate_tool_result, make_check, system_prompt, write_writeup
+from .. import providers
+from ..core import OpenAILLM, Recorder, Task, Budget
+from ..drivers import annotate_tool_result, assemble, make_check, system_prompt, write_writeup
 from ..tools import build
 from . import bridge, chat, config, multi, runner
 
@@ -241,9 +242,9 @@ def cmd_resume(args) -> int:
     run_dir = Path(args.run_dir)
     s = json.loads((run_dir / "summary.json").read_text(encoding="utf-8"))
     model = s["model"]
-    env = runner.load_env()
-    provider = runner.provider_of(model, env)
-    key = runner.key_for(provider, env)
+    env = providers.load_env()
+    provider = providers.provider_of(model, env)
+    key = providers.key_for(provider, env)
     if not key:
         print(f"{provider} 没有 key")
         return 2
@@ -256,21 +257,23 @@ def cmd_resume(args) -> int:
         except Exception:
             tools = []
     specs, dispatch = build(ws, run_dir / "artifacts", tools=tools)
-    llm = OpenAILLM(base_url=runner.base_url_for(provider, env), api_key=key, model=model,
-                    timeout=300, thinking=runner.thinking_supported(provider))
+    llm = OpenAILLM(base_url=providers.base_url_for(provider, env), api_key=key, model=model,
+                    timeout=300, thinking=providers.thinking_supported(provider))
     rec = Recorder(run_dir / "transcript.jsonl", model=model)
-    kernel = Kernel(llm=llm, dispatch=dispatch, tools=specs,
-                    system=system_prompt(ws, s.get("hint"), model=model, provider=provider,
-                                         wsl=(os.name == "nt")),
-                    recorder=rec, after_dispatch=annotate_tool_result,
-                    replay_reasoning=False,
-                    on_event=None if args.quiet else _print_event)
+    kernel, _hooks = assemble.build_kernel(
+        llm=llm, dispatch=dispatch, tools=specs,
+        system=system_prompt(ws, s.get("hint"), model=model, provider=provider,
+                             wsl=(os.name == "nt")),
+        recorder=rec, on_event=None if args.quiet else _print_event, interactive=False,
+        opts=assemble.Assemble(model=model, ws=ws, facts_cwd=str(ws),
+                               after_dispatch=annotate_tool_result),
+    )
     result = kernel.resume(
         run_dir / "transcript.jsonl",
         Task(instruction="", success=make_check(s.get("expect")),
              budget=Budget(steps=(args.steps if (args.steps or 0) > 0 else None),
                            cost=args.cost,
-                           **runner.MODEL_PRICES.get(model, runner.FALLBACK_PRICE))),
+                           **providers.MODEL_PRICES.get(model, providers.FALLBACK_PRICE))),
     )
     kernel.close()
     print(f"续跑结果：{result.reason} 步={result.steps} cost={result.cost:.4f}")

@@ -345,9 +345,9 @@ class TestBridgeModelSwitch(unittest.TestCase):
 
         out = io.StringIO()
         with mock.patch.object(bridge_mod.runner, "ROOT", root), \
-             mock.patch.object(bridge_mod.runner, "load_env", lambda: dict(env)), \
+             mock.patch.object(bridge_mod.providers, "load_env", lambda: dict(env)), \
              mock.patch.object(bridge_mod, "OpenAILLM", make_llm), \
-             mock.patch.object(bridge_mod, "Kernel", make_kernel), \
+             mock.patch.object(bridge_mod.assemble, "Kernel", make_kernel), \
              mock.patch.object(bridge_mod, "load_skills", lambda *a: []), \
              mock.patch.object(bridge_mod, "system_prompt", lambda *a, **k: "SYS"), \
              mock.patch.object(bridge_mod, "build",
@@ -460,10 +460,10 @@ class TestBridgeCompactor(unittest.TestCase):
 
         out = io.StringIO()
         with mock.patch.object(bridge_mod.runner, "ROOT", root), \
-             mock.patch.object(bridge_mod.runner, "load_env",
+             mock.patch.object(bridge_mod.providers, "load_env",
                                lambda: {"DEEPSEEK_API_KEY": "fake"}), \
              mock.patch.object(bridge_mod, "OpenAILLM", _FakeLLM), \
-             mock.patch.object(bridge_mod, "Kernel", make_kernel), \
+             mock.patch.object(bridge_mod.assemble, "Kernel", make_kernel), \
              mock.patch.object(bridge_mod, "load_skills", lambda *a: []), \
              mock.patch.object(bridge_mod, "system_prompt", lambda *a, **k: "SYS"), \
              mock.patch.object(bridge_mod, "build",
@@ -508,10 +508,10 @@ class TestBridgeWorkspace(unittest.TestCase):
         built_ws = []
         out = io.StringIO()
         with mock.patch.object(bridge_mod.runner, "ROOT", root), \
-             mock.patch.object(bridge_mod.runner, "load_env",
+             mock.patch.object(bridge_mod.providers, "load_env",
                                lambda: {"DEEPSEEK_API_KEY": "fake"}), \
              mock.patch.object(bridge_mod, "OpenAILLM", _FakeLLM), \
-             mock.patch.object(bridge_mod, "Kernel", _FakeKernel), \
+             mock.patch.object(bridge_mod.assemble, "Kernel", _FakeKernel), \
              mock.patch.object(bridge_mod, "load_skills", lambda *a: []), \
              mock.patch.object(bridge_mod, "system_prompt", lambda *a, **k: "SYS"), \
              mock.patch.object(bridge_mod, "build",

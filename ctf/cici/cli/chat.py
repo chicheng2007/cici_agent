@@ -19,8 +19,9 @@ import threading
 import time
 from pathlib import Path
 
-from ..core import Budget, Kernel, OpenAILLM, Recorder, Task
-from ..drivers import annotate_tool_result, compact, make_check, system_prompt
+from .. import providers
+from ..core import Budget, OpenAILLM, Recorder, Task
+from ..drivers import annotate_tool_result, assemble, make_check, system_prompt
 from ..skills import SkillBook, load_skills
 from ..tools import build
 from . import runner
@@ -91,10 +92,10 @@ def chat_once(args) -> int:
                 print("  换个目录，或加 --allow-project-dir", file=sys.stderr)
                 return 1
 
-    env = runner.load_env()
+    env = providers.load_env()
     model = (args.model or env.get("CICI_MODEL") or "deepseek-flash").strip()
-    provider = runner.provider_of(model, env)
-    key = runner.key_for(provider, env)
+    provider = providers.provider_of(model, env)
+    key = providers.key_for(provider, env)
     if not key:
         print(f"! 模型 {model!r} 走 {provider!r}，但缺 key", file=sys.stderr)
         print(f"  在 {runner.ROOT / '.env'} 里加一行：{provider.upper()}_API_KEY=<你的 key>",
@@ -112,33 +113,20 @@ def chat_once(args) -> int:
     specs, dispatch = build(ws, run_dir / "artifacts",
                             tools=["py", "elf_evidence", "skills"],
                             skills=skill_book if len(skill_book) else None)
-    llm = OpenAILLM(base_url=runner.base_url_for(provider, env), api_key=key,
-                    model=model, timeout=300, thinking=runner.thinking_supported(provider),
+    llm = OpenAILLM(base_url=providers.base_url_for(provider, env), api_key=key,
+                    model=model, timeout=300, thinking=providers.thinking_supported(provider),
                     reasoning_effort=getattr(args, "reasoning_effort", None))
     rec = Recorder(run_dir / "transcript.jsonl", model=model)
     inbox: queue.Queue[str | None] = queue.Queue()
-    compactor = compact.Compactor(
-        llm, context_tokens=runner.CONTEXT_TOKENS.get(model, 128_000))
-    kernel: Kernel | None = None
-
-    def _facts(step: int) -> dict:
-        return compact.state_facts_of(kernel, step, str(ws))
-
-    kernel = Kernel(
+    kernel, _hooks = assemble.build_kernel(
         llm=llm, dispatch=dispatch, tools=specs,
         system=system_prompt(ws, has_skills=bool(len(skill_book)),
                              tools=specs, model=model, provider=provider,
                              wsl=(os.name == "nt")),
-        after_dispatch=annotate_tool_result,
-        before_call=compactor,
-        state_facts=_facts,
-        replay_reasoning=False,
-        recorder=rec,
-        on_event=_event_printer(args.quiet),
-        inbox=inbox,
-        interactive=True,
+        recorder=rec, on_event=_event_printer(args.quiet), inbox=inbox, interactive=True,
+        opts=assemble.Assemble(model=model, ws=ws, facts_cwd=str(ws),
+                               after_dispatch=annotate_tool_result),
     )
-    compactor.on_usage = getattr(kernel, "report_external_usage", None)
 
     first = args.task or ""
     if not first.strip():
@@ -162,7 +150,7 @@ def chat_once(args) -> int:
             budget=Budget(
                 steps=(args.steps if (args.steps or 0) > 0 else None),
                 cost=args.cost, seconds=args.seconds,
-                **runner.MODEL_PRICES.get(model, runner.FALLBACK_PRICE),
+                **providers.MODEL_PRICES.get(model, providers.FALLBACK_PRICE),
             ),
         ))
     finally:
