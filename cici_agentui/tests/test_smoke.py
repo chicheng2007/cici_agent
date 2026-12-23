@@ -13,7 +13,7 @@ from agentui import protocol
 from agentui.adapters import DemoBackend
 from agentui.app import AgentUI
 from agentui.backend import Backend
-from agentui.widgets import HistoryInput
+from agentui.widgets import ChatInput, HistoryInput
 
 
 class BlockingBackend(Backend):
@@ -155,7 +155,7 @@ def test_smoke_chat_help_clear():
         async with app.run_test(size=(100, 30)) as pilot:
             await pilot.pause()
             assert app.query_one("#welcome", Static) is not None
-            entry = app.query_one("#entry", HistoryInput)
+            entry = app.query_one("#entry", ChatInput)
 
             # 发送一条消息，等流式结束
             entry.value = "hello"
@@ -185,7 +185,7 @@ def test_smoke_esc_cancels_busy_turn():
     async def run():
         async with app.run_test(size=(100, 30)) as pilot:
             await pilot.pause()
-            entry = app.query_one("#entry", HistoryInput)
+            entry = app.query_one("#entry", ChatInput)
             entry.value = "long task"
             await pilot.press("enter")
             assert backend.started.wait(timeout=2)
@@ -218,7 +218,7 @@ def test_busy_submit_interjects_without_new_turn():
             await pilot.pause()
             app._busy = True
             t0 = app._t0
-            entry = app.query_one("#entry", HistoryInput)
+            entry = app.query_one("#entry", ChatInput)
             assert entry.disabled is False
             entry.value = "换个思路"
             await pilot.press("enter")
@@ -262,7 +262,7 @@ def test_ask_unlocks_input_and_next_turn_works():
     async def run():
         async with app.run_test(size=(100, 30)) as pilot:
             await pilot.pause()
-            entry = app.query_one("#entry", HistoryInput)
+            entry = app.query_one("#entry", ChatInput)
 
             entry.value = "ask"
             await pilot.press("enter")
@@ -289,7 +289,7 @@ def test_error_clears_busy_thinking_and_unlocks():
     async def run():
         async with app.run_test(size=(100, 30)) as pilot:
             await pilot.pause()
-            entry = app.query_one("#entry", HistoryInput)
+            entry = app.query_one("#entry", ChatInput)
             entry.value = "boom"
             await pilot.press("enter")
             assert await _until(lambda: backend.sent == ["boom"] and not app._busy, pilot)
@@ -309,7 +309,7 @@ def test_history_up_down():
     async def run():
         async with app.run_test(size=(100, 30)) as pilot:
             await pilot.pause()
-            entry = app.query_one("#entry", HistoryInput)
+            entry = app.query_one("#entry", ChatInput)
             entry.push("first")
             entry.push("second")
             entry.focus()
@@ -332,7 +332,7 @@ def test_entry_text_and_footer_are_visible():
     async def run():
         async with app.run_test(size=(80, 24)) as pilot:
             await pilot.pause()
-            entry = app.query_one("#entry", HistoryInput)
+            entry = app.query_one("#entry", ChatInput)
             entry.focus()
             entry.value = "hello123"
             await pilot.pause()
@@ -359,7 +359,7 @@ def test_update_command_runs_git_pull(monkeypatch):
     async def run():
         async with app.run_test(size=(100, 30)) as pilot:
             await pilot.pause()
-            entry = app.query_one("#entry", HistoryInput)
+            entry = app.query_one("#entry", ChatInput)
             entry.value = "/update"
             await pilot.press("enter")
 
@@ -381,7 +381,7 @@ def test_reload_command_requests_reexec_and_shuts_down_backend():
         async with app.run_test(size=(100, 30)) as pilot:
             await pilot.pause()
             assert app._reload_requested is False
-            entry = app.query_one("#entry", HistoryInput)
+            entry = app.query_one("#entry", ChatInput)
             entry.value = "/reload"
             await pilot.press("enter")
             await pilot.pause()
@@ -398,7 +398,7 @@ def test_suggest_list_filters_as_you_type():
     async def run():
         async with app.run_test(size=(100, 30)) as pilot:
             await pilot.pause()
-            entry = app.query_one("#entry", HistoryInput)
+            entry = app.query_one("#entry", ChatInput)
             sug = app.query_one("#suggest", Static)
             assert sug.display is False
 
@@ -427,7 +427,7 @@ def test_tab_completes_and_arrows_move_suggestions():
     async def run():
         async with app.run_test(size=(100, 30)) as pilot:
             await pilot.pause()
-            entry = app.query_one("#entry", HistoryInput)
+            entry = app.query_one("#entry", ChatInput)
 
             entry.value = "/he"
             await pilot.pause()
@@ -488,7 +488,7 @@ def test_esc_closes_suggestions_without_exiting():
     async def run():
         async with app.run_test(size=(100, 30)) as pilot:
             await pilot.pause()
-            entry = app.query_one("#entry", HistoryInput)
+            entry = app.query_one("#entry", ChatInput)
             sug = app.query_one("#suggest", Static)
             entry.value = "/"
             await pilot.pause()
@@ -501,7 +501,7 @@ def test_esc_closes_suggestions_without_exiting():
             # 应用还活着：仍能继续操作输入框
             entry.value = ""
             await pilot.pause()
-            assert app.query_one("#entry", HistoryInput) is entry
+            assert app.query_one("#entry", ChatInput) is entry
 
     _run(run())
 
@@ -520,7 +520,8 @@ def test_login_menu_and_save_key(monkeypatch, tmp_path):
     async def run():
         async with app.run_test(size=(100, 30)) as pilot:
             await pilot.pause()
-            entry = app.query_one("#entry", HistoryInput)
+            entry = app.query_one("#entry", ChatInput)
+            secret = app.query_one("#secret", HistoryInput)
             sug = app.query_one("#suggest", Static)
             entry.value = "/login"
             await pilot.press("enter")
@@ -536,15 +537,17 @@ def test_login_menu_and_save_key(monkeypatch, tmp_path):
             await pilot.press("enter")
             await pilot.pause()
             assert app._login["stage"] == "key"
-            assert entry.password is True
+            assert secret.display is True
+            assert entry.display is False
             texts = [str(s.content) for s in app.query(Static)]
             assert any("DEEPSEEK_API_KEY" in t and "不回显" in t for t in texts)
 
-            entry.value = "sk-testkey123"
+            secret.value = "sk-testkey123"
             await pilot.press("enter")
             await pilot.pause()
             assert app._login is None
-            assert entry.password is False
+            assert secret.display is False
+            assert entry.display is True
             assert p.exists()
             assert "DEEPSEEK_API_KEY=sk-testkey123" in p.read_text(encoding="utf-8")
             texts = [str(s.content) for s in app.query(Static)]
@@ -576,7 +579,7 @@ def test_login_placeholder_key_shows_dash(monkeypatch, tmp_path):
     async def run():
         async with app.run_test(size=(100, 30)) as pilot:
             await pilot.pause()
-            entry = app.query_one("#entry", HistoryInput)
+            entry = app.query_one("#entry", ChatInput)
             sug = app.query_one("#suggest", Static)
             entry.value = "/login"
             await pilot.press("enter")
@@ -600,7 +603,7 @@ def test_login_set_default_ctrl_s_and_star_fallback(monkeypatch, tmp_path):
         from agentui import envfile
         async with app.run_test(size=(100, 30)) as pilot:
             await pilot.pause()
-            entry = app.query_one("#entry", HistoryInput)
+            entry = app.query_one("#entry", ChatInput)
             entry.value = "/login"
             await pilot.press("enter")
             await pilot.pause()
@@ -638,7 +641,8 @@ def test_login_esc_cancels_and_history_works(monkeypatch, tmp_path):
     async def run():
         async with app.run_test(size=(100, 30)) as pilot:
             await pilot.pause()
-            entry = app.query_one("#entry", HistoryInput)
+            entry = app.query_one("#entry", ChatInput)
+            secret = app.query_one("#secret", HistoryInput)
             entry.value = "/login"
             await pilot.press("enter")
             await pilot.pause()
@@ -647,12 +651,14 @@ def test_login_esc_cancels_and_history_works(monkeypatch, tmp_path):
             entry.value = "1"
             await pilot.press("enter")
             await pilot.pause()
-            assert entry.password is True
+            assert secret.display is True
+            assert entry.display is False
 
             await pilot.press("escape")
             await pilot.pause()
             assert app._login is None
-            assert entry.password is False
+            assert secret.display is False
+            assert entry.display is True
             assert app.query_one("#suggest", Static).display is False
 
             # 取消后 ↑↓ 恢复翻输入历史（/login 已被 push 进历史）
@@ -670,10 +676,12 @@ def test_login_custom_endpoint_flow(monkeypatch, tmp_path):
         from agentui import envfile
         async with app.run_test(size=(100, 30)) as pilot:
             await pilot.pause()
-            entry = app.query_one("#entry", HistoryInput)
+            entry = app.query_one("#entry", ChatInput)
+            secret = app.query_one("#secret", HistoryInput)
 
             async def submit(v):
-                entry.value = v
+                target = secret if secret.display else entry
+                target.value = v
                 await pilot.press("enter")
                 await pilot.pause()
 
@@ -687,10 +695,12 @@ def test_login_custom_endpoint_flow(monkeypatch, tmp_path):
 
             await submit("https://example.com/v1")
             assert app._login["stage"] == "c_key"
-            assert entry.password is True
+            assert secret.display is True
+            assert entry.display is False
             await submit("sk-custom-123456")
             assert app._login["stage"] == "c_model"
-            assert entry.password is False
+            assert secret.display is False
+            assert entry.display is True
             await submit("my-model")
             assert app._login is None
             env = envfile.read_configured(p)
@@ -708,7 +718,7 @@ def test_step_command_sets_and_clears_budget():
     async def run():
         async with app.run_test(size=(100, 30)) as pilot:
             await pilot.pause()
-            entry = app.query_one("#entry", HistoryInput)
+            entry = app.query_one("#entry", ChatInput)
             entry.value = "/step 60"
             await pilot.press("enter")
             await pilot.pause()
@@ -735,7 +745,7 @@ def test_step_command_shows_current_and_usage():
     async def run():
         async with app.run_test(size=(100, 30)) as pilot:
             await pilot.pause()
-            entry = app.query_one("#entry", HistoryInput)
+            entry = app.query_one("#entry", ChatInput)
             entry.value = "/step"
             await pilot.press("enter")
             await pilot.pause()
@@ -803,7 +813,7 @@ def test_model_command_direct():
     async def run():
         async with app.run_test(size=(100, 30)) as pilot:
             await pilot.pause()
-            entry = app.query_one("#entry", HistoryInput)
+            entry = app.query_one("#entry", ChatInput)
             entry.value = "/model deepseek-v4-pro"
             await pilot.press("enter")
             await pilot.pause()
@@ -829,7 +839,7 @@ def test_model_chooser_lists_key_status_and_selects(monkeypatch, tmp_path):
             await pilot.pause()
             assert app._model == "deepseek-flash"
 
-            entry = app.query_one("#entry", HistoryInput)
+            entry = app.query_one("#entry", ChatInput)
             sug = app.query_one("#suggest", Static)
             entry.value = "/model"
             await pilot.press("enter")
@@ -882,7 +892,7 @@ def test_settings_chooser_toggle_persist_and_quit(tmp_path, monkeypatch):
     async def run():
         async with app.run_test(size=(100, 30)) as pilot:
             await pilot.pause()
-            entry = app.query_one("#entry", HistoryInput)
+            entry = app.query_one("#entry", ChatInput)
             sug = app.query_one("#suggest", Static)
             entry.value = "/settings"
             await pilot.press("enter")
@@ -920,7 +930,7 @@ def test_settings_esc_invalid_number_and_tools_sync(tmp_path, monkeypatch):
     async def run():
         async with app.run_test(size=(100, 30)) as pilot:
             await pilot.pause()
-            entry = app.query_one("#entry", HistoryInput)
+            entry = app.query_one("#entry", ChatInput)
             sug = app.query_one("#suggest", Static)
             entry.value = "/settings"
             await pilot.press("enter")
@@ -1000,7 +1010,7 @@ def test_resume_command_sends_tag(tmp_path):
     async def run():
         async with app.run_test(size=(100, 30)) as pilot:
             await pilot.pause()
-            entry = app.query_one("#entry", HistoryInput)
+            entry = app.query_one("#entry", ChatInput)
             entry.value = "/resume /chat-x"
             await pilot.press("enter")
             await pilot.pause()
@@ -1032,7 +1042,7 @@ def test_resume_chooser_menu_and_number_select(tmp_path):
     async def run():
         async with app.run_test(size=(100, 30)) as pilot:
             await pilot.pause()
-            entry = app.query_one("#entry", HistoryInput)
+            entry = app.query_one("#entry", ChatInput)
             sug = app.query_one("#suggest", Static)
             entry.value = "/resume"
             await pilot.press("enter")
@@ -1069,7 +1079,7 @@ def test_resume_chooser_enter_highlight_and_q_cancel(tmp_path):
     async def run():
         async with app.run_test(size=(100, 30)) as pilot:
             await pilot.pause()
-            entry = app.query_one("#entry", HistoryInput)
+            entry = app.query_one("#entry", ChatInput)
             entry.value = "/resume"
             await pilot.press("enter")
             await pilot.pause()
@@ -1108,7 +1118,7 @@ def test_resume_chooser_scroll_esc_and_direct_tag(tmp_path):
     async def run():
         async with app.run_test(size=(100, 30)) as pilot:
             await pilot.pause()
-            entry = app.query_one("#entry", HistoryInput)
+            entry = app.query_one("#entry", ChatInput)
             sug = app.query_one("#suggest", Static)
             entry.value = "/resume"
             await pilot.press("enter")
@@ -1145,7 +1155,7 @@ def test_ctrl_c_does_not_quit():
     async def run():
         async with app.run_test(size=(100, 30)) as pilot:
             await pilot.pause()
-            app.query_one("#entry", HistoryInput).focus()
+            app.query_one("#entry", ChatInput).focus()
             await pilot.press("ctrl+c")
             await pilot.pause()
             assert backend.shutdowns == 0
@@ -1246,7 +1256,7 @@ def test_done_line_shows_elapsed_and_cost():
     async def run():
         async with app.run_test(size=(100, 30)) as pilot:
             await pilot.pause()
-            entry = app.query_one("#entry", HistoryInput)
+            entry = app.query_one("#entry", ChatInput)
             entry.value = "costly"
             await pilot.press("enter")
 

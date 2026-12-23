@@ -10,7 +10,7 @@ from agentui.adapters import DemoBackend
 from agentui.app import (
     AgentUI, git_check_update, git_pull, local_ctf_version, remote_version,
 )
-from agentui.widgets import HistoryInput
+from agentui.widgets import ChatInput
 
 
 def _git(cwd, *args):
@@ -282,7 +282,7 @@ def test_update_marker_shown_and_cleared(monkeypatch):
 
             # on_mount 后台检查 → topbar #upd 出现 ⬆
             assert await wait(lambda: "⬆" in str(app.query_one("#upd", Static).content))
-            entry = app.query_one("#entry", HistoryInput)
+            entry = app.query_one("#entry", ChatInput)
             entry.value = "/update"
             await pilot.press("enter")
             assert await wait(lambda: str(app.query_one("#upd", Static).content) == "")

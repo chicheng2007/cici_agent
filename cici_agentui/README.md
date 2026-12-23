@@ -21,7 +21,7 @@ cici_agentui/
 │   │   ├── subprocess_jsonl.py  # 通用子进程适配器：任何会说本协议的命令都能接
 │   │   ├── cici_bridge.py       # cici bridge 适配器（--adapter cici）
 │   │   └── demo.py              # 回显演示适配器（仅测试/UI 演示）
-│   ├── widgets.py         # 可复用组件（HistoryInput 等）
+│   ├── widgets.py         # 可复用组件：ChatInput（多行输入：Enter 发送 / Ctrl+J·Shift+Enter 换行 / 行尾 \ 续行 / 粘贴多行，最高 8 行）+ HistoryInput（历史/遮蔽单行，login 用）
 │   ├── theme.tcss         # 淡蓝 #7dd3fc × 淡紫 #c4b5fd 深色主题
 │   ├── app.py             # AgentUI 壳：只做布局、渲染事件、调度命令（菜单/更新已拆到 menus.py / update.py）
 │   └── __main__.py        # CLI 入口
@@ -73,12 +73,14 @@ agent 干活期间（忙线）也可以直接发消息 = **插话**：消息立�
 不开启新回合，不动计时与思考状态。`esc` 仍是中断（软停当前回合），与插话互不干扰；
 `/` 开头命令（`/step` `/multi` 等）忙线时照常可用。
 `/login` 打开平台菜单（DeepSeek / 阿里云百炼 / 智谱 GLM / Moonshot Kimi / MiniMax / 自定义）：
-`↑↓` 移动，数字选平台后粘贴 API key（输入不回显）→ 写入 `ctf/.env`（持久，下次还在）；
+`↑↓` 移动，数字选平台后粘贴 API key（贴 key 时切到单行遮蔽输入框 `#secret`，输入不回显）→ 写入 `ctf/.env`（持久，下次还在）；
 `Ctrl+S`（或输入 `*编号`）把高亮平台设为默认（写 `CICI_MODEL`）；`Esc` / `q` 取消。
 菜单里 `✓` 表示该平台已配**真 key**（占位符如 `sk-xxxxxxxx` / `your-…` / `<…>` 视为未填，显示 `—`），`●` 表示当前默认；改完 `/restart` 或新开 TUI 生效。
 
-快捷键：`enter` 发送 · `↑↓` 历史/候选 · `Tab` 补全 · `esc` 中断（空闲连按两次退出）·
-`Ctrl+Q` 退出 · `Ctrl+C` 复制选中文字（`Ctrl+A` 全选或鼠标拖选后用）。
+输入框支持多行：`Enter` 发送 · `Ctrl+J` / `Shift+Enter` 换行 · 行尾 `\` + `Enter` 续行 · 粘贴多行原样保留
+（`/` 开头且无换行才走命令；多行最高 8 行自适应高度，再多内部滚动）。
+快捷键：`enter` 发送 · `↑↓` 历史/候选（多行时光标先走，到首/末行才翻历史）· `Tab` 补全 ·
+`esc` 中断（空闲连按两次退出）· `Ctrl+Q` 退出 · `Ctrl+C` 复制选中文字（`Ctrl+A` 全选或鼠标拖选后用）。
 
 启动时会后台检查更新（不阻塞界面，设 `AGENTUI_NO_UPDATE_CHECK=1` 可关闭）——三态：
 - **落后**：transcript 提示「⬆ 有新版本（落后 N 个提交）—— 输入 /update 更新」，并在顶栏显示 `⬆`；
@@ -177,6 +179,6 @@ AgentUI(backend=MyBackend()).run()
 python -m pytest tests/ -q
 ```
 
-当前 97 条（protocol 16 + adapters 11 + pilot 冒烟 39 + update 8 + commands 10 + envfile 5 + menus 8）。
+当前 102 条（protocol 16 + adapters 11 + pilot 冒烟 39 + update 8 + commands 10 + envfile 5 + menus 8 + multiline 5）。
 
 License: MIT，见仓库根 [LICENSE](../LICENSE)。

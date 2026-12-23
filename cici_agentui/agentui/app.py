@@ -27,7 +27,7 @@ from .runs_list import list_runs
 from .settings import DEFAULTS, load_settings, save_settings
 from .update import (RAW_VERSION_URL, REPO_ROOT, git_check_update, git_pull,
                      local_ctf_version, remote_version)
-from .widgets import HistoryInput
+from .widgets import ChatInput, HistoryInput
 
 BLUE = "#7dd3fc"; PURPLE = "#c4b5fd"; DEEP = "#a78bfa"
 DIM = "#6b7290"; TEXT = "#d7e6f5"; ASST = "#ddd6fe"; ERR = "#e88a8a"
@@ -121,7 +121,7 @@ def platform_for_model(model: str, env: dict) -> str:
 
 def match_commands(text: str) -> list[tuple[str, str, str]]:
     """输入框内容 → 匹配的命令。非 '/' 开头、已带空格（进参数了）→ []"""
-    if not text.startswith("/") or " " in text:
+    if "\n" in text or not text.startswith("/") or " " in text:
         return []
     prefix = text[1:].lower()
     return [c for c in COMMANDS if c[0].startswith(prefix)]
@@ -216,10 +216,11 @@ class AgentUI(App):
         yield Static("", id="suggest")
         with Horizontal(id="composer"):
             yield Static("❯", id="glyph")
-            yield HistoryInput(placeholder="输入消息，Enter 发送…", id="entry")
+            yield ChatInput(placeholder="输入消息，Enter 发送 · Ctrl+J 换行", id="entry")
+            yield HistoryInput(placeholder="粘贴 key…", password=True, id="secret")
         with Horizontal(id="footer"):
             yield Static(
-                "enter 发送 · ↑↓ 历史 · esc 中断 · ctrl+q 退出 · /help 命令",
+                "enter 发送 · ctrl+j 换行 · ↑↓ 历史 · esc 中断 · ctrl+q 退出 · /help 命令",
                 id="hints", classes="hints",
             )
 
@@ -233,7 +234,7 @@ class AgentUI(App):
             self.backend.start(self._post_evt)
         except Exception as exc:  # 启动失败也要给用户看到
             self._sys(f"后端启动失败: {exc}", ERR)
-        self.query_one("#entry", HistoryInput).focus()
+        self._entry().focus()
         threading.Thread(target=self._check_update, daemon=True).start()
 
     # ---------- 后端事件 ----------
@@ -389,7 +390,10 @@ class AgentUI(App):
         self._refocus()
 
     def _refocus(self) -> None:
-        entry = self.query_one("#entry", HistoryInput)
+        if self._secret().display:
+            self._secret().focus()
+            return
+        entry = self._entry()
         if entry.disabled:
             entry.disabled = False
         entry.focus()
@@ -403,6 +407,21 @@ class AgentUI(App):
             f"{SPINNER[self._spinner_i]} 思考中… {el:.0f}s"
         )
 
+    # ---------- 输入框助手 ----------
+    def _entry(self) -> ChatInput:
+        return self.query_one("#entry", ChatInput)
+
+    def _secret(self) -> HistoryInput:
+        return self.query_one("#secret", HistoryInput)
+
+    def _set_secret(self, on: bool) -> None:
+        """登录要贴 key：切到单行遮蔽输入框（TextArea 没有密码模式）。"""
+        e, s = self._entry(), self._secret()
+        e.display = not on
+        s.display = on
+        s.value = ""
+        (s if on else e).focus()
+
     # ---------- 用户输入 ----------
     def _show_welcome(self) -> None:
         self._scroll(Static(LOGO_BIG, id="welcome-logo"))
@@ -412,10 +431,10 @@ class AgentUI(App):
             id="welcome",
         ))
 
-    @on(HistoryInput.Submitted)
-    async def _submit(self, m: HistoryInput.Submitted) -> None:
+    @on(ChatInput.Submitted)
+    async def _submit(self, m: ChatInput.Submitted) -> None:
         text = (m.input.value or "").strip()
-        entry = self.query_one("#entry", HistoryInput)
+        entry = self._entry()
         if self._login is not None:
             entry.value = ""
             self._login_input(text)
@@ -429,7 +448,7 @@ class AgentUI(App):
         entry.push(text)
         entry.value = ""
         self._hide_suggest()
-        if text.startswith("/"):
+        if text.startswith("/") and "\n" not in text:
             await self._command(text)
             return
         if self._busy:
@@ -448,6 +467,14 @@ class AgentUI(App):
         except Exception as exc:
             self._sys(f"[{ERR}]发送失败: {escape(str(exc))}[/]", ERR, "sys-err")
             self._finish_turn("done")
+
+    @on(HistoryInput.Submitted)
+    async def _submit_secret(self, m: HistoryInput.Submitted) -> None:
+        s = self._secret()
+        text = (m.input.value or "").strip()
+        s.value = ""
+        if self._login is not None:
+            self._login_input(text)
 
     async def _command(self, text: str) -> None:
         name, _, arg = text[1:].partition(" ")
@@ -805,15 +832,13 @@ class AgentUI(App):
 
     def _cancel_login(self) -> None:
         self._login = None
-        entry = self.query_one("#entry", HistoryInput)
-        entry.password = False
-        entry.value = ""      # 清掉可能已输入一半的 key，别在退出密码模式后露出来
+        self._entry().value = ""
+        self._set_secret(False)
         self._hide_suggest()
 
     def _finish_login(self) -> None:
         self._login = None
-        entry = self.query_one("#entry", HistoryInput)
-        entry.password = False
+        self._set_secret(False)
         self._hide_suggest()
 
     def move_login(self, delta: int) -> None:
@@ -826,7 +851,6 @@ class AgentUI(App):
         if self._login is None:
             return
         stage = self._login.get("stage")
-        entry = self.query_one("#entry", HistoryInput)
         if stage == "pick":
             low = text.strip().lower()
             if low in ("q", "quit", "cancel", "取消"):
@@ -859,7 +883,7 @@ class AgentUI(App):
                     self._login_prompt("输入 CICI_BASE_URL（http:// 或 https://）")
                 else:
                     self._login = {"stage": "key", "pid": p["id"]}
-                    entry.password = True
+                    self._set_secret(True)
                     var = p["vars"][0]
                     self._sys(f"[{DIM}]已选 {escape(p['name'])} —— 粘贴 {var}（输入不回显）[/]")
                     self._login_prompt(f"粘贴 {var}（{p['url']}）")
@@ -884,7 +908,7 @@ class AgentUI(App):
                 return
             self._login["url"] = text
             self._login["stage"] = "c_key"
-            entry.password = True
+            self._set_secret(True)
             self._sys("[dim]输入 CICI_API_KEY（输入不回显）[/]")
             self._login_prompt("输入 CICI_API_KEY")
             return
@@ -895,7 +919,7 @@ class AgentUI(App):
                 return
             self._login["key"] = text
             self._login["stage"] = "c_model"
-            entry.password = False
+            self._set_secret(False)
             self._sys("[dim]输入 CICI_MODEL（自定义模型名）[/]")
             self._login_prompt("输入 CICI_MODEL")
             return
@@ -954,15 +978,15 @@ class AgentUI(App):
             self._sys(f"[{ERR}]重启失败: {escape(str(exc))}[/]", ERR, "sys-err")
 
     # ---------- 命令补全 ----------
-    @on(HistoryInput.Changed)
-    def _on_entry_changed(self, m: HistoryInput.Changed) -> None:
+    @on(ChatInput.Changed)
+    def _on_entry_changed(self, m: ChatInput.Changed) -> None:
         if self._login is not None or self._menu is not None:
             return
         if self._skip_suggest_once:
             self._skip_suggest_once = False
             self._hide_suggest()
             return
-        self._refresh_suggest(m.value)
+        self._refresh_suggest(m.text_area.text)
 
     def _refresh_suggest(self, value: str) -> None:
         sugs = match_commands(value)
@@ -1007,7 +1031,7 @@ class AgentUI(App):
         if not self._suggestions:
             return
         name, args, _ = self._suggestions[self._suggest_idx]
-        entry = self.query_one("#entry", HistoryInput)
+        entry = self._entry()
         new_value = f"/{name} " if args else f"/{name}"
         if entry.value != new_value:
             self._skip_suggest_once = True

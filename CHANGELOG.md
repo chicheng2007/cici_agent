@@ -159,10 +159,11 @@
 | `0.2.0` | 2026-12-08 | 内核评审（Cici内核评审意见与可行方案.md）落地。骨架未动，只修正确性、返回顺序、 |
 | `0.1.0` | 2026-12-08 | - 内核 cici/core/kernel.py：单线程多轮循环，run(Task) / resume(path) / request_stop() 三个入口。 |
 
-## AgentUI（TUI 线，当前 v0.17.2）
+## AgentUI（TUI 线，当前 v0.18.0）
 
 | 版本 | 日期 | 更新说明 |
 |---|---|---|
+| `0.18.0` | 2026-12-24 | TUI 多行输入：`ChatInput(TextArea)` 替换输入框（Enter 发送 / Ctrl+J·Shift+Enter 换行 / 行尾 `\` + Enter 续行 / 粘贴多行，最高 8 行自适应高度）；`/login` 贴 key 切独立 `#secret` 单行遮蔽输入（TextArea 无密码模式）；composer 高度 auto；协议/命令/菜单不变；测试 97 → 102。 |
 | `0.17.2` | 2026-12-24 | app.py 瘦身（内部重构，行为不变）：menus.py 通用选择菜单（/resume /model /settings 共用一套渲染/移动/输入协议）+ update.py 更新检查；app.py 1300 → ~1058 行；测试 89 → 97。 |
 | `0.17.1` | 2026-12-23 | `pyproject.toml` 补 `license = { text = "MIT" }` 与 `[project.urls] Repository`；README 末尾补 MIT License 行；逻辑/测试不变（89）。 |
 | `0.17.0` | 2026-12-21 | `/model [名字]` 运行中切换本会话模型：`encode_model` / `set_model`；无参弹模型菜单（有 key ✓、无 key —、当前 ●，↑↓/数字/Enter，q/Esc 取消）；READY 同步 `_model`；89 测试。 |
@@ -204,7 +205,7 @@
 | `core/Cici-core-v2.0.0/` | Cici-core v2.0.0（自主维护，对齐 Pi 风格；原版 v1.7.1 不动） |
 | `ctf/` | CTF 版 Cici（当前 v0.44.4） |
 | `forensics-kit/` | 取证版工程包（MCP 工具层 + 提示词 + 校验器） |
-| `cici_agentui/` | 通用终端聊天前端（Textual，当前 v0.17.2） |
+| `cici_agentui/` | 通用终端聊天前端（Textual，当前 v0.18.0） |
 | `scripts/` | 一键准备 / 启动 TUI（`setup.ps1` / `start-tui.ps1` / `setup.sh`） |
 | `tests/` | ctf 测试（521 unittest + 373 pytest）+ fuzz + 出题脚本 |
 | `docs/` | 工程文档（KERNEL / TOOLS / CLI / CHANGELOG / GAPS / 观察 / 报告） |

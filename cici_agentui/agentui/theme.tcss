@@ -101,7 +101,7 @@ Screen {
 }
 
 #composer {
-    height: 2;      /* border-top 占 1 行 + 内容 1 行 */
+    height: auto;   /* 输入框可随行数长高（最高 8 行），border-top 占 1 行 */
     layout: horizontal;
     border-top: solid #2a2a44;
     background: #1a1a2e;
@@ -116,6 +116,8 @@ Screen {
 }
 #entry {
     height: 1;
+    max-height: 8;
+    width: 1fr;
     border: none;
     background: #1a1a2e;
     color: #d7e6f5;
@@ -123,6 +125,17 @@ Screen {
     margin: 0;
 }
 #entry:focus { border: none; }
+#secret {
+    display: none;
+    height: 1;
+    width: 1fr;
+    border: none;
+    background: #1a1a2e;
+    color: #d7e6f5;
+    padding: 0;
+    margin: 0;
+}
+#secret:focus { border: none; }
 
 #footer {
     height: 2;      /* border-top 占 1 行 + 内容 1 行 */
