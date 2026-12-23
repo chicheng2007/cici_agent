@@ -336,6 +336,21 @@ class TestToolRuntime(unittest.TestCase):
         self.assertEqual(rt.dispatch("mcp__echo__ping", {"x": 1}), "ok")
         self.assertEqual(calls, [("mcp__echo__ping", {"x": 1})])
 
+    def test_handle_setting_team_toggles_without_applying_tools(self):
+        rt, state, _k, events = self._rt()
+        applied = []
+        self.assertTrue(bridge_mod._handle_setting(
+            state, "team", True, lambda *a: applied.append(a), events.append))
+        self.assertIs(state["settings"]["team"], True)
+        self.assertEqual(applied, [])
+        self.assertEqual(events[-1]["data"]["text"], "team = 开")
+        self.assertTrue(bridge_mod._handle_setting(
+            state, "team", False, lambda *a: applied.append(a), events.append))
+        self.assertIs(state["settings"]["team"], False)
+        self.assertEqual(events[-1]["data"]["text"], "team = 关")
+        self.assertFalse(bridge_mod._handle_setting(
+            state, "nope", True, lambda *a: applied.append(a), events.append))
+
     def test_handle_setting_ignores_unknown_key(self):
         rt, state, k, events = self._rt()
         self.assertFalse(bridge_mod._handle_setting(
@@ -598,7 +613,7 @@ class TestBridgeWorkspace(unittest.TestCase):
         self.assertEqual(ready["workspace"], str(ws))
         self.assertEqual(ready.get("engine"), "cici")
         self.assertEqual(ready.get("engine_version"), cici_version)
-        self.assertEqual(ready.get("settings"), {"self_tools": False})
+        self.assertEqual(ready.get("settings"), {"self_tools": False, "team": False})
         self.assertEqual(ready.get("tools"), ["py", "elf_evidence", "skills"])
         self.assertEqual((ws / "note.txt").read_text(encoding="utf-8"), "hello")
         self.assertEqual(built_ws[0], ws)

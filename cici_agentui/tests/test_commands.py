@@ -92,6 +92,7 @@ def test_load_settings_defaults_bad_and_unknown(tmp_path):
     import json
     from agentui import settings
     p = tmp_path / "s.json"
+    assert settings.DEFAULTS["team"] is False
     assert settings.load_settings(p) == settings.DEFAULTS
     p.write_text("{bad json", encoding="utf-8")
     assert settings.load_settings(p) == settings.DEFAULTS
@@ -100,7 +101,7 @@ def test_load_settings_defaults_bad_and_unknown(tmp_path):
     p.write_text(json.dumps({"self_tools": True, "tools": ["py"], "future": 7}),
                  encoding="utf-8")
     assert settings.load_settings(p) == {
-        "self_tools": True, "tools": ["py"], "future": 7}
+        "self_tools": True, "team": False, "tools": ["py"], "future": 7}
 
 
 def test_save_settings_preserves_unknown_and_no_tmp(tmp_path):

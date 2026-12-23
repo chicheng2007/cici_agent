@@ -38,7 +38,7 @@ class TestBridgeSession(unittest.TestCase):
         self.assertIsNone(s.state["kernel"])
         self.assertIsNone(s.state["pending_resume"])
         self.assertEqual(s.state["tools"], [])
-        self.assertEqual(s.state["settings"], {"self_tools": False})
+        self.assertEqual(s.state["settings"], {"self_tools": False, "team": False})
         self.assertEqual(s.state["model"], "deepseek-flash")
 
         s.kernel = mock.Mock()
@@ -130,8 +130,32 @@ class TestBridgeSession(unittest.TestCase):
         self.assertEqual(row4["kind"], "done")
         self.assertEqual(row4["step"], 5)
 
+    def test_default_settings_include_team_false(self):
+        s = bridge_mod.Session(_args())
+        self.assertEqual(s.state["settings"], {"self_tools": False, "team": False})
+
+    def test_on_team_requires_team_setting(self):
+        s = bridge_mod.Session(_args())
+        s.team = mock.Mock()
+        s.team.status.return_value = "TEAM-ON"
+        with mock.patch.object(bridge_mod.session, "_emit") as emit:
+            s.on_team({"action": "status"})
+            self.assertEqual(emit.call_count, 1)
+            obj = emit.call_args[0][0]
+            self.assertEqual(obj["kind"], "status")
+            self.assertIn("未开启", obj["data"]["text"])
+        s.team.status.assert_not_called()
+        s.team.spawn.assert_not_called()
+
+        s.state["settings"]["team"] = True
+        with mock.patch.object(bridge_mod.session, "_emit") as emit:
+            s.on_team({"action": "status"})
+            self.assertEqual(emit.call_args[0][0]["data"]["text"], "TEAM-ON")
+        s.team.status.assert_called_once()
+
     def test_on_team_status_off(self):
         s = bridge_mod.Session(_args())
+        s.state["settings"]["team"] = True
         s.team = mock.Mock()
         s.team.status.return_value = "TEAM-STATUS"
         s.team.cancel_all.return_value = 2
@@ -147,6 +171,7 @@ class TestBridgeSession(unittest.TestCase):
 
     def test_on_team_spawn_runs_in_thread(self):
         s = bridge_mod.Session(_args())
+        s.state["settings"]["team"] = True
         s.team = mock.Mock()
         s.team.spawn.return_value = "SPAWN-OUT"
 

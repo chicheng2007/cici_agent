@@ -146,6 +146,7 @@
 | `0.45.0` | bridge / chat 接 MCP：bridge `ALL_TOOLS` 加 `mcp` + `mcp__` 前缀放行；`--mcp-config`（YAML/JSON）；Session prepare/resume 起 `McpHub`、结束 `close_all`；`load_config` 显式支持 `.json` |
 | `0.46.0` | TUI `/mcp` 查询 MCP 状态：bridge stdin `{"type":"mcp"}` → status 报告（配置 / server / 工具 / 是否挂出 / 错误）；`_stdin_reader` 第 9 可选回调 `on_mcp`；AgentUI v0.20.0 `/mcp` + `encode_mcp` + `query_mcp` |
 | `0.47.0` | TUI `/team` 智能体团队（命令式）：`drivers/team.py` TeamManager（6 角色 / 共享黑板 `.cici-team/board.md` / 上限 4 / 默认 12 步 / `runs/<tag>-team.json`）；bridge stdin `team` spawn/status/off；AgentUI v0.21.0 `/team` + `encode_team` + `team_spawn/status/off` |
+| `0.48.0` | `/team` 加开关（默认关）：settings.team 默认 false；bridge `_handle_setting` 认 team、`on_team` 未开启回提示、ready.settings 带 team；AgentUI v0.22.0 `/settings` team 项 + `/team` 拦截 |
 
 **未来工作不预分配版本号。** 下一版叫什么、是 MINOR 还是 PATCH，等做完、看它到底动了什么再定。
 预先写 `0.x.0` 会让文档出现一堆实际不存在的版本，对着它核对只会误导。

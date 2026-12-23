@@ -778,9 +778,103 @@ def test_step_command_shows_current_and_usage():
     _run(run())
 
 
+def test_team_disabled_by_default_blocks_commands(tmp_path, monkeypatch):
+    from agentui import settings
+    monkeypatch.setattr(settings, "SETTINGS_PATH", tmp_path / "settings.json")
+    backend = ScriptedBackend()
+    app = AgentUI(backend=backend)
+    assert app._settings["team"] is False
+
+    async def run():
+        async with app.run_test(size=(100, 30)) as pilot:
+            await pilot.pause()
+            entry = app.query_one("#entry", ChatInput)
+            entry.value = "/team recon 看附件"
+            await pilot.press("enter")
+            await pilot.pause()
+            assert backend.team_spawns == []
+            texts = [str(s.content) for s in app.query(Static)]
+            assert any("未开启" in t for t in texts)
+
+            entry.value = "/team"
+            await pilot.press("enter")
+            await pilot.pause()
+            assert app._menu is None
+            assert backend.team_spawns == []
+
+    _run(run())
+
+
+def test_team_enabled_via_settings_menu(tmp_path, monkeypatch):
+    from agentui import settings
+    monkeypatch.setattr(settings, "SETTINGS_PATH", tmp_path / "settings.json")
+    backend = ScriptedBackend()
+    app = AgentUI(backend=backend)
+
+    async def run():
+        async with app.run_test(size=(100, 30)) as pilot:
+            await pilot.pause()
+            entry = app.query_one("#entry", ChatInput)
+            sug = app.query_one("#suggest", Static)
+            entry.value = "/settings"
+            await pilot.press("enter")
+            await pilot.pause()
+            content = str(sug.content)
+            assert "team" in content and "智能体团队" in content
+            await pilot.press("down")       # self_tools -> team
+            await pilot.pause()
+            await pilot.press("enter")
+            await pilot.pause()
+            assert app._settings["team"] is True
+            assert backend.settings_calls[-1] == ("team", True)
+            entry.value = "q"
+            await pilot.press("enter")
+            await pilot.pause()
+            assert app._menu is None
+
+            entry.value = "/team recon 看附件"
+            await pilot.press("enter")
+            await pilot.pause()
+            assert backend.team_spawns == [("recon", "看附件")]
+
+    _run(run())
+
+
+def test_team_task_stage_cancelled_when_team_turned_off(tmp_path, monkeypatch):
+    from agentui import settings
+    monkeypatch.setattr(settings, "SETTINGS_PATH", tmp_path / "settings.json")
+    backend = ScriptedBackend()
+    app = AgentUI(backend=backend)
+    app._settings["team"] = True
+
+    async def run():
+        async with app.run_test(size=(100, 30)) as pilot:
+            await pilot.pause()
+            entry = app.query_one("#entry", ChatInput)
+            sug = app.query_one("#suggest", Static)
+            entry.value = "/team"
+            await pilot.press("enter")
+            await pilot.pause()
+            entry.value = "1"               # recon
+            await pilot.press("enter")
+            await pilot.pause()
+            assert app._team_await_role == "recon"
+            app._settings["team"] = False   # 任务输入期间被关掉
+            entry.value = "做X"
+            await pilot.press("enter")
+            await pilot.pause()
+            assert backend.team_spawns == []
+            assert app._team_await_role is None
+            texts = [str(s.content) for s in app.query(Static)]
+            assert any("智能体团队已关闭，已取消" in t for t in texts)
+
+    _run(run())
+
+
 def test_team_command_spawns_directly():
     backend = ScriptedBackend()
     app = AgentUI(backend=backend)
+    app._settings["team"] = True
 
     async def run():
         async with app.run_test(size=(100, 30)) as pilot:
@@ -799,6 +893,7 @@ def test_team_command_spawns_directly():
 def test_team_status_and_off():
     backend = ScriptedBackend()
     app = AgentUI(backend=backend)
+    app._settings["team"] = True
 
     async def run():
         async with app.run_test(size=(100, 30)) as pilot:
@@ -823,6 +918,7 @@ def test_team_menu_pick_then_task_input():
     from agentui.app import TEAM_ROLES
     backend = ScriptedBackend()
     app = AgentUI(backend=backend)
+    app._settings["team"] = True
 
     async def run():
         async with app.run_test(size=(100, 30)) as pilot:
@@ -853,6 +949,7 @@ def test_team_menu_pick_then_task_input():
 def test_team_task_input_cancel_with_q():
     backend = ScriptedBackend()
     app = AgentUI(backend=backend)
+    app._settings["team"] = True
 
     async def run():
         async with app.run_test(size=(100, 30)) as pilot:
@@ -1095,7 +1192,7 @@ def test_settings_esc_invalid_number_and_tools_sync(tmp_path, monkeypatch):
             # READY 与本地不一致 → 把本地设置/工具同步给 bridge
             backend._emit({"kind": protocol.READY, "data": {
                 "label": "mock", "tools": ["py", "elf_evidence", "skills"],
-                "settings": {"self_tools": False}}})
+                "settings": {"self_tools": False, "team": False}}})
             await pilot.pause()
             assert backend.tools_calls == [["py", "disasm"]]
             assert ("self_tools", True) in backend.settings_calls
@@ -1105,7 +1202,7 @@ def test_settings_esc_invalid_number_and_tools_sync(tmp_path, monkeypatch):
             backend.settings_calls.clear()
             backend._emit({"kind": protocol.READY, "data": {
                 "label": "mock", "tools": ["py", "disasm"],
-                "settings": {"self_tools": True}}})
+                "settings": {"self_tools": True, "team": False}}})
             await pilot.pause()
             assert backend.tools_calls == []
             assert backend.settings_calls == []
@@ -1127,7 +1224,7 @@ def test_ready_syncs_saved_tools_without_prior_tools_event(tmp_path, monkeypatch
             await pilot.pause()
             backend._emit({"kind": protocol.READY, "data": {
                 "label": "mock", "tools": ["py", "elf_evidence", "skills"],
-                "settings": {"self_tools": False}}})
+                "settings": {"self_tools": False, "team": False}}})
             await pilot.pause()
             assert backend.tools_calls == [["py", "disasm"]]
             assert ("self_tools", True) in backend.settings_calls

@@ -1,6 +1,6 @@
 # Cici 工具层设计
 
-> 对应 ctf v0.47.0（2026-12-23），**已实现**（`cici/tools/`；工具层单测 `tests/ctf/unit/tools/`）
+> 对应 ctf v0.48.0（2026-12-23），**已实现**（`cici/tools/`；工具层单测 `tests/ctf/unit/tools/`）
 > 关联：`KERNEL.md`（内核契约）、`PLAN.md`（产品方案）
 > 目标：四个工具足够 CTF，输出格式保证国模能读懂且不会撑爆上下文。
 
@@ -58,6 +58,8 @@ body（非空、≤ 32KB），写 frontmatter（name/when/tags）+ 正文到用�
 
 `/team` 是 TUI 命令式能力（不是模型工具，不占工具位）：
 
+- **默认关**：先在 TUI `/settings` 打开 `team` 项（发 `{"type":"setting","key":"team","on":true}`），
+  未开启时 `/team` 只提示不发请求/不派队友；
 - 角色：`recon`（侦察）/ `crypto`（密码）/ `reverse`（逆向）/ `web`（Web）/ `pwn`（Pwn）/ `verify`（验证）；
 - `/team` 无参弹角色菜单选角色后输入任务；`/team <角色> <任务>` 直接派；`/team status` 看队友；
   `/team off` 软停所有在跑队友；
@@ -405,7 +407,7 @@ kernel = Kernel(llm=llm, dispatch=dispatch, tools=specs, ...)
 | `cici/tools/disasm.py` | `disasm`：后端降级反汇编，ELF e_machine 识别，64KB 切片 + limit（v0.23.0） |
 | `cici/tools/pwnkit_ev/` | vendored pwnkit evidence 层：`elfread.py` ELF 解析 + `probe.py` 探测编排，纯标准库、只读不执行（v0.12.0） |
 
-测试：全量在 `tests/ctf/`（unittest 543 + pytest 373 = 916 passed；agentui 114 另算；PTY 仅 POSIX）；
+测试：全量在 `tests/ctf/`（unittest 546 + pytest 373 = 919 passed；agentui 117 另算；PTY 仅 POSIX）；
 工具层单测在 `tests/ctf/unit/tools/`，不经内核、直接调 dispatch。
 演示：`python3 tests/ctf/scripts/demo_tools.py`。
 

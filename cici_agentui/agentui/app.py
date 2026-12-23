@@ -54,6 +54,7 @@ LOGO_SMALL = "\n".join([
 # /settings 菜单项：(key, 标题, 说明)
 SETTINGS_ITEMS = [
     ("self_tools", "Agent 自己改工具", "打开后 agent 可调用 update_tools / save_skill 自己改工具与技能（默认关）"),
+    ("team", "智能体团队 /team", "打开后可用 /team 派队友（共享黑板 .cici-team/board.md，最多 4 个、默认 12 步；默认关）"),
 ]
 
 # /team 角色：(id, 中文标签)
@@ -69,7 +70,7 @@ COMMANDS = [
     ("resume", "<tag>", "续跑已有 run（runs/<tag>）"),
     ("step", "<N|off>", "临时设步数上限（本会话）"),
     ("multi", "<N|off>", "多 solver 并行（off = 关，默认关）"),
-    ("team", "[角色|status|off] [任务]", "起一个队友干子任务（无参：角色菜单）"),
+    ("team", "[角色|status|off] [任务]", "起一个队友干子任务（需 /settings 开 team；无参：角色菜单）"),
     ("model", "[名字]", "切换本会话的模型（无参：菜单；如 /model qwen4-max）"),
     ("mcp", "", "查看 MCP 服务器与工具（配置/挂载状态）"),
     ("settings", "", "设置（↑↓ 选 · Enter/数字 切换 · q 退出）"),
@@ -461,6 +462,9 @@ class AgentUI(App):
         if self._team_await_role is not None:
             entry.value = ""
             role, self._team_await_role = self._team_await_role, None
+            if not self._settings.get("team", False):
+                self._sys("[dim]智能体团队已关闭，已取消[/]")
+                return
             if text.lower() in ("q", "quit", "cancel", "取消"):
                 self._sys("[dim]已取消 /team[/]")
                 return
@@ -792,6 +796,9 @@ class AgentUI(App):
         self._apply_model(name)
 
     def _cmd_team(self, arg: str) -> None:
+        if not self._settings.get("team", False):
+            self._sys(f"[{DIM}]智能体团队未开启：/settings 里把 team 打开后再用 /team[/]")
+            return
         if not arg:
             self._open_menu(Menu("team", [r for r, _ in TEAM_ROLES], self._team_row,
                                  on_pick=self._team_role_picked,

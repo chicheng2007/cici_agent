@@ -55,7 +55,7 @@ class Session:
         self.state = {
             "multi": max(0, int(getattr(args, "multi", 0) or 0)),
             "cancel": threading.Event(), "kernel": None, "pending_resume": None,
-            "tools": [], "settings": {"self_tools": False}, "model": self.model,
+            "tools": [], "settings": {"self_tools": False, "team": False}, "model": self.model,
         }
         self.kernel = None
         self.rec = None
@@ -133,7 +133,7 @@ class Session:
         self.state.update({
             "multi": max(0, int(getattr(args, "multi", 0) or 0)),
             "kernel": None, "pending_resume": None,
-            "tools": [], "settings": {"self_tools": False}, "model": model,
+            "tools": [], "settings": {"self_tools": False, "team": False}, "model": model,
         })
         raw_tools = getattr(args, "tools", None)
         if raw_tools is None:
@@ -208,6 +208,10 @@ class Session:
         _emit({"kind": "status", "data": {"text": self.mcp_report()}})
 
     def on_team(self, obj: dict) -> None:
+        if not (self.state.get("settings") or {}).get("team"):
+            _emit({"kind": "status", "data": {
+                "text": "team: 未开启 —— 在 TUI 里 /settings 把 team 打开"}})
+            return
         if self.team is None:
             _emit({"kind": "status", "data": {"text": "team: 未启用"}})
             return

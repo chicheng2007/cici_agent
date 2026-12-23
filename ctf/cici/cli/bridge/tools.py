@@ -177,9 +177,14 @@ class _ToolRuntime:
 
 
 def _handle_setting(state: dict, key: str, on: bool, apply_tools, emit=None) -> bool:
-    if key not in ("self_tools",):
+    if key not in ("self_tools", "team"):
         return False                     # 未知键忽略（向前兼容）
-    state["settings"][key] = bool(on)
+    state.setdefault("settings", {})[key] = bool(on)
+    if key == "team":
+        if emit is not None:
+            emit({"kind": "status", "data": {"text": f"team = {'开' if on else '关'}"}})
+        return True
+    # ---- 以下原 self_tools 逻辑不变 ----
     k = state.get("kernel")
     if k is not None:
         msg = apply_tools(state["tools"], k)

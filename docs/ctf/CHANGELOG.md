@@ -2,6 +2,19 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本约定见 `VERSIONING.md`。
 
+## [0.48.0] - 2026-12-23
+
+**feat(team)：`/team` 加开关（默认关）—— settings 新增 `team: false`；bridge `_handle_setting` 认 `team`（不重挂工具，直接回 `team = 开/关` status）；`Session.on_team` 在未开启时只回 status 提示；ready.settings 自动带 `team: false`。AgentUI v0.22.0：`DEFAULTS` 加 `team: false`、`/settings` 多一项 `team`、`/team` 未开启拦截、任务输入阶段被关提示已取消。**
+ctf unittest 543 → 546（+3），agentui 114 → 117（+3），pytest 373、Cici-core v2.0.0 277（+11 subtests）不变。
+
+### 新能力
+
+- `ctf/cici/cli/bridge/tools.py`：`_handle_setting` 认 `team`（与 `self_tools` 并列）；写 `state["settings"]["team"]`，发 status `team = 开/关`，不调用 `apply_tools`、不等 kernel；未知键仍返回 False
+- `ctf/cici/cli/bridge/session.py`：初始 state 与 prepare 的 settings 均加 `"team": False`；`on_team()` 开头加门禁（未开启回 `team: 未开启 —— 在 TUI 里 /settings 把 team 打开`，不调用 team.status/spawn/cancel）；ready.settings 自动包含 team
+- `cici_agentui` v0.22.0：`settings.DEFAULTS` 加 `"team": False`；`SETTINGS_ITEMS` 加 `("team", "智能体团队 /team", …)`；`COMMANDS` 的 team 描述注明需 `/settings` 开 team；`_cmd_team` 未开启直接提示不发请求；任务输入阶段若 team 已被关，提示「智能体团队已关闭，已取消」且不发送
+- 测试：ctf 543 → 546（`_handle_setting` team + Session 默认 settings + `on_team` 门禁；原 team 测试补开开关）；agentui 114 → 117（DEFAULTS team 断言；未开启拦截 / 经 /settings 菜单开启后派队友 / 任务阶段关闭取消）
+- 文档：CLI.md setting 行补 team；TOOLS.md 团队节加「默认关」；cici_agentui README /settings 与 /team；根 README / CHANGELOG、tests/README、ctf/README、KERNEL/GAPS 计数与版本同步
+
 ## [0.47.0] - 2026-12-23
 
 **feat(team)：TUI `/team` 智能体团队（命令式，不做模型工具）—— 新增 `drivers/team.py` `TeamManager`（6 角色 recon/crypto/reverse/web/pwn/verify；队友独立 kernel，共享 workspace + 黑板 `ws/.cici-team/board.md`；上限 4、默认 12 步；产物 `runs/<tag>-team.json` + `runs/<tag>-t{i}/transcript.jsonl`）；bridge stdin 新增 `{"type":"team","action":"spawn|status|off",...}`（复用 status 回显）；AgentUI v0.21.0 新增 `/team` 命令（角色菜单 / 直接派 / status / off）、`encode_team`、`team_spawn/team_status/team_off`。**

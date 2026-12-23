@@ -15,7 +15,7 @@ cici_agentui/
 │   ├── update.py          # 更新检查 / git pull / 远端版本读取（无 UI）
 │   ├── envfile.py         # ctf/.env 文本读写（/login 用，保注释保顺序）
 │   ├── runs_list.py       # 列出 ctf/runs 可续跑记录（/resume 菜单，纯函数）
-│   ├── settings.py        # ~/.cici_tui_settings.json 读写（self_tools / tools，原子写）
+│   ├── settings.py        # ~/.cici_tui_settings.json 读写（self_tools / team / tools，原子写）
 │   ├── backend.py         # Backend 抽象接口（start/send/cancel/set_budget/shutdown）
 │   ├── adapters/          # 后端翻译层（核心不知道它们的存在）
 │   │   ├── subprocess_jsonl.py  # 通用子进程适配器：任何会说本协议的命令都能接
@@ -52,7 +52,7 @@ python -m agentui --adapter cici \
 经 `{"type":"budget","steps":N}` 发给后端（cici bridge 下一步生效；`/restart` 后回到 CLI 参数）。
 `/multi <N|off>` 设多 solver 并行（`off`/`0` = 关，默认关；N>=2 经 `{"type":"multi","n":N}` 发给后端；
 cici bridge 在 multi 模式下每条用户消息独立 fan-out、无跨轮记忆，`/multi off` 回单 agent 交互保留连续对话）。
-`/team [角色|status|off] [任务]` 派队友（`{"type":"team",...}` 给后端）：无参弹 6 角色菜单
+`/team [角色|status|off] [任务]` 派队友（`{"type":"team",...}` 给后端；**默认关**，需先在 `/settings` 打开 `team`；未开启时只提示不发请求）：无参弹 6 角色菜单
 （recon / crypto / reverse / web / pwn / verify）选角色后输入任务；`/team <角色> <任务>` 直接派；
 `/team status` 看队友状态；`/team off` 软停所有在跑队友（任务输入阶段 `q`/Esc 取消）。
 `/model [名字]` 运行中切换本会话模型（经 `{"type":"model","name":...}` 发给后端）：带名字直接切；
@@ -65,7 +65,8 @@ cici bridge 在 multi 模式下每条用户消息独立 fan-out、无跨轮记�
 也可直接输入 tag）；有 tag 时仍直接续跑。
 `/settings` 打开设置菜单（`↑↓` 选、数字或 Enter 切换、`q`/Esc 退出）：第一项 `self_tools`
 「Agent 自己改工具」（默认关；打开后 cici bridge 给单 agent 会话挂 `update_tools` 和 `save_skill`，
-agent 可自改工具集，并在工具含 `skills` 时把新技能写到 `~/.cici/skills/` 立即生效、以后会话沿用）。
+agent 可自改工具集，并在工具含 `skills` 时把新技能写到 `~/.cici/skills/` 立即生效、以后会话沿用）；
+第二项 `team`「智能体团队 /team」（默认关；打开后 `/team` 才可用；任务输入阶段被关会提示已取消）。
 设置与 agent 改过的工具集持久化在 `~/.cici_tui_settings.json`（用户主目录，不在仓库里，`/update`
 拉代码不会清）；下次 `/restart`、重开 TUI 自动沿用（multi 不接 self_tools/update_tools）。
 `/update` 在后台执行 `git pull --ff-only` 更新仓库，结果显示为一行系统消息；
@@ -163,7 +164,7 @@ agent 干活期间（忙线）也可以直接发消息 = **插话**：消息立�
   被切走的会话不 emit finished（改发 loaded status；续跑会立刻调一次模型）。
   `/mcp` 发 `{"type":"mcp"}`（bridge v0.46.0 起认）：bridge 回一条 status（配置 / server / 工具 / 挂载状态 / 错误）；
   `/team` 发 `{"type":"team","action":...}`（bridge v0.47.0 起认）：spawn / status / off，进度与结果走 status；
-  `/settings` 发 `{"type":"setting","key":"self_tools","on":...}`（bridge v0.40.0 起认）；READY 时
+  `/settings` 发 `{"type":"setting","key":"self_tools"|"team","on":...}`（bridge v0.40.0 / v0.48.0 起认）；READY 时
   把本地保存的 settings/tools 同步给 bridge，收到 `tools` 事件落盘（bridge `--tools` 定初始工具集）。
   `--adapter cici` 未指定 `--cwd` 时默认指向仓库的 `ctf/`。
 
@@ -190,6 +191,6 @@ AgentUI(backend=MyBackend()).run()
 python -m pytest tests/ -q
 ```
 
-当前 114 条（protocol 18 + adapters 13 + pilot 冒烟 44 + update 8 + commands 10 + envfile 5 + menus 8 + multiline 5 + timer 3）。
+当前 117 条（protocol 18 + adapters 13 + pilot 冒烟 47 + update 8 + commands 10 + envfile 5 + menus 8 + multiline 5 + timer 3）。
 
 License: MIT，见仓库根 [LICENSE](../LICENSE)。
