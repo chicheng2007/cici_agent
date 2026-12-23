@@ -1,18 +1,21 @@
 # Cici CLI
 
-> 版本：0.7.1
-> 入口：`python3 -m cici <子命令>`（`scripts/run_task.py` / `scripts/probe.py` 保留为兼容包装）
+> 版本：v0.44.4（ctf v0.44.4）
+> 入口：`python3 -m cici <子命令>`（`tests/ctf/scripts/run_task.py` / `tests/ctf/scripts/probe.py` 保留为兼容包装）
 
 ---
 
-## 1. 六个子命令
+## 1. 九个子命令
 
 ```bash
 python3 -m cici run <challenge-dir>        # 跑一次
+python3 -m cici chat [--workdir DIR]       # 交互式对话（REPL）
+python3 -m cici bridge [--workdir DIR]     # JSONL over stdio 桥（TUI/桌面端）
 python3 -m cici batch <challenges-root>    # 扫目录批量跑
 python3 -m cici compare <run> <run> ...    # 对比多次运行
 python3 -m cici report <run-dir>           # 重建 writeup
 python3 -m cici resume <run-dir>           # 断点续跑
+python3 -m cici bench [root]               # 回归基准：对比基线
 python3 -m cici probe [provider ...]       # 供应商体检
 ```
 
@@ -64,6 +67,21 @@ challenge=misc5 expect='flag{aes_chunk_h1dd3n_0k}' kp_resistant=True
   model=qwen4-max          hint=A  0 字符  budget=steps 不限 / 不限 / 不限
 共 6 组、6 次请求，成本上限 不限
 ```
+
+### chat
+
+交互式对话（REPL）：模型答完停下，等用户下一句；`/exit` / `/quit` / Ctrl-D 结束。
+单 agent 交互会话同样挂自动上下文压缩与脱困 / 停滞守卫。
+
+```bash
+python3 -m cici chat --workdir ./work
+python3 -m cici chat --task "先看看 data.csv" --workdir ./work
+python3 -m cici chat --workdir ./work --model qwen4-max --steps 60 --cost 2 --seconds 600
+```
+
+常用参数：`--workdir`（工作目录，默认 `.`）、`--task`（开场白）、`--check`（自动验收命令，退出码 0 即成功）、
+`--model`、`--tag`、`--steps/--cost/--seconds`（0 / 负数 = 不限）、`--reasoning-effort`、`--force`、`--quiet`、
+`--allow-project-dir`（允许工作目录是含 `cici/` 或 `.git/` 的目录）。
 
 ### bridge
 
@@ -131,6 +149,21 @@ deepseek-flash 相对 misc5-ds-A:
   misc5-ds-B               步 -2  cost -0.0364
 ```
 
+### bench
+
+回归基准：用固定题集对比基线，测的是「同一批题、同样的模型，步数 / 成本 / 成功率变了没有」。
+默认基线 `tests/ctf/profile/bench_baseline.json`。
+
+```bash
+python3 -m cici bench challenges
+python3 -m cici bench challenges --only misc5,misc9 --repeats 1
+python3 -m cici bench challenges --save          # 用本次结果更新基线
+python3 -m cici bench --save-only                # 只从 runs/ 重新生成基线，不跑
+```
+
+常用参数：`root`（默认 `challenges`）、`--baseline`、`--only`、`--model`、`--hint`、`--repeats`、
+`--save` / `--save-only`、`--quiet`。
+
 ### probe
 
 对真实端点发最小请求，摸清「文档里查不到、只能实测」的东西：
@@ -138,7 +171,7 @@ deepseek-flash 相对 misc5-ds-A:
 ```bash
 python3 -m cici probe                  # 探 .env 里配了 key 的所有 provider
 python3 -m cici probe deepseek bailian  # 只探指定的
-python3 -m cici probe --out /tmp/p     # 产物目录（默认 profile/）
+python3 -m cici probe --out /tmp/p     # 产物目录（默认 tests/ctf/profile/）
 ```
 
 | 探测项 | 为什么需要 |
@@ -150,7 +183,7 @@ python3 -m cici probe --out /tmp/p     # 产物目录（默认 profile/）
 | 并行 `tool_calls` | 内核串行执行，但要知道对手发几个 |
 | 跨模型续跑 | A 生成的历史喂给 B 是否 200 |
 
-产物：`profile/usage_matrix.json` + `profile/cross_model.json`。
+产物：`tests/ctf/profile/usage_matrix.json` + `tests/ctf/profile/cross_model.json`。
 结论用来修 `cici/core/llm.py` 的 `USAGE_FIELD_HINTS` 与 thinking 透传，不靠猜。
 
 ### report / resume
@@ -198,7 +231,7 @@ repeats: 1
 | `budget` | 否 | `steps` / `cost` / `seconds` / `tokens`（缺省不限） |
 | `budget_wrapup` | 否 | 预算耗尽收尾（默认 `true`；`false` 关闭；交互式不启用） |
 | `models` | 否 | 缺省 `[deepseek-flash]` |
-| `repeats` | 否 | 预留（当前未用于多次重复） |
+| `repeats` | 否 | 重复次数（默认 1；多次运行并统计方差；CLI `--repeats` 可覆盖） |
 
 ### 为什么 `expect` 是必填
 
@@ -249,6 +282,8 @@ cici/
 └── cli/
     ├── config.py   challenge.yaml 解析与校验（Challenge / BudgetCfg / validate）
     ├── runner.py   run_once()：tools + driver（调 assemble.build_kernel）；provider 兼容导出
+    ├── chat.py     交互式 REPL（模型答完等下一句；/exit；挂压缩 / 脱困）
+    ├── bench.py    回归基准（对比 tests/ctf/profile/bench_baseline.json）
     ├── multi.py    多 solver 并行编排（run = run_multi；先出即软停；runs/multi-<tag>.json）
     ├── bridge/     TUI/桌面端 JSONL over stdio 桥（包）
     │   ├── protocol.py   协议 docstring + UTF-8 reconfigure + _out_lock / _emit / _stdin_reader
@@ -261,29 +296,30 @@ cici/
 cici/__main__.py   python3 -m cici
 ```
 
-`scripts/run_task.py` 与 `scripts/probe.py` 已改为薄包装，保留旧参数兼容。
+`tests/ctf/scripts/run_task.py` 与 `tests/ctf/scripts/probe.py` 保留为兼容包装。
 两边行为一致，因为只有一份实现。
 
 ---
 
 ## 5. 成本口径
 
-`runner.MODEL_PRICES`（元 / 百万 token，官方价目）：
+`providers.MODEL_PRICES`（元 / 百万 token，官方价目；`runner` 仅保留 re-export）：
 
 | 模型 | 输入 | 缓存命中 | 输出 |
 |---|---|---|---|
 | deepseek-flash | 2.0 | 0.04 | 8.0 |
 | deepseek-v4-pro | 9.0 | 0.30 | 27.0 |
 | qwen4-max | 10.0 | 2.0 | 30.0 |
+| kimi-k3.1-pro | 10.0 | 2.0 | 30.0 |
+| glm-5.4 | 10.0 | 2.0 | 30.0 |
 
 未知模型回落到 qwen4-max 的价（保守）。历史 run 的 `summary.json` 里 `cost` 是当时的口径，
-用 `python3 scripts/recompute_cost.py` 可按当前价目重算。
+用 `python3 tests/ctf/scripts/recompute_cost.py` 可按当前价目重算。
 
 ---
 
 ## 6. 已知限制
 
-- `repeats` 字段解析了但未使用（多次重复 + 方差统计还没做）
 - `report` 只能从 summary 重建精简版；完整 writeup 在跑的时候已经生成
 - `resume` 需要 `workspace/` 还在（run 目录被清过就续不了）
 - `probe` 每次约 8 个请求，按供应商计费（单次几分钱）

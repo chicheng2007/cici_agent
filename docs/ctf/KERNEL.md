@@ -1,8 +1,8 @@
 # Cici 内核文档
 
-> 版本：0.6.0（2026-12-08）
+> 版本：ctf v0.44.4（2026-12-23）
 > 对应代码：`cici/core/kernel.py`、`cici/core/context.py`、`cici/core/guards.py`、`cici/core/llm.py`、`cici/core/events.py`、`cici/core/record.py`
-> 测试：`tests/`（133 用例，`python3 -m unittest discover -s tests`）
+> 测试：`tests/ctf/unit`（521 用例，其中 `unit/core` 153；`cd ctf && python3 -m unittest discover -s ../tests/ctf/unit`）
 
 **0.4.3 相对 0.4.2**：代码审核（`Cici内核v0.4.2代码审核.md`）的 F1–F4。三条都是上一轮 fix 只覆盖主路径：
 合成 id 跨进程撞名、`<tool_call>` / `Action:` 两条语法把 envelope 当参数、同一段多孤儿顺序颠倒。
@@ -501,7 +501,7 @@ kernel.resume(path, task=None, instruction=None, strict=None) -> Result
 `extract_usage` clamp：`cache_hit < 0` 或 `> prompt` → 按 0 计（保守）并记 `anomalies`，
 由 `metering_gap` 留痕。`USAGE_FIELD_HINTS` 是五家字段候选表，probe 后按实测修正。
 
-#### 实测 1：DeepSeek 官方（2026-12-08，`profile/usage_matrix.json`）
+#### 实测 1：DeepSeek 官方（2026-12-08，`tests/ctf/profile/usage_matrix.json`）
 
 - usage 字段：`prompt_tokens` / `completion_tokens` / `total_tokens` /
   `prompt_cache_hit_tokens` / `prompt_cache_miss_tokens` /
@@ -529,61 +529,54 @@ kernel.resume(path, task=None, instruction=None, strict=None) -> Result
 - 同样：调工具时 content 是空串；None 与空串历史都接受；支持并行 tool_calls；
   `thinking` / `reasoning_effort` 透传均生效
 - **跨模型续跑验证通过**：`qwen4-max` 生成的 `assistant(tool_calls) + tool` 历史
-  直接喂给 `glm-5.4`，返回 200（`profile/cross_model.json`）
+  直接喂给 `glm-5.4`，返回 200（`tests/ctf/profile/cross_model.json`）
   → 同平台内换模型 resume，至少消息结构层面不会被拒
 
 未验证：MiniMax 官方直连、以及跨 tokenizer 差异更大的组合（如 DeepSeek ↔ GLM 直连）。
-填上对应 key 后跑 `python3 scripts/probe.py <provider>` 即可。
+填上对应 key 后跑 `python3 tests/ctf/scripts/probe.py <provider>` 即可。
 
 > 测试：`loose_json` ×4、`test_tool_call_tag`、`test_sanitize_keeps_tool_calls`、`test_extract_usage_variants`、`test_cache_hit_over_prompt_clamped`
 
 ---
 
-## 11. 已知缺口（v0.6.0）
+## 11. 已知缺口（v0.44.4）
 
-| # | 缺口 | 状态 |
+原 v0.6.0 列出的内核侧缺口已基本清零：
+
+| # | 项 | 状态 |
 |---|---|---|
-| 1 | 工具层 | 完成（cici/tools，44 测试） |
-| 2 | 真实模型验证 | 完成（probe.py 覆盖 DeepSeek + 百炼三家） |
-| 3 | CLI 入口 | 待做（现在只有 scripts/run_task.py） |
-| 4 | SIGINT 未接管 | 待做：置标志 + flush；历史侧已由 _finish 的 heal 兜住 |
-| 5 | 压缩策略 | 钩子/判据/checkpoint 齐备；实跑 misc1-3（≤25 步）从未触发，暂不需要 |
-| 6 | 无流式 | UI 层，暂不做 |
-| 7 | 工具输出截断 | 完成（头 6KB + 尾 2KB + artifact） |
-| 8 | resume 只能从末尾续 | 按需 |
-| 9 | 默认判据必须精确匹配 | driver 已提供 make_check(expect)；CLI 应默认要求 --expect |
-| 10 | 停滞观测抓的是「同命令重复」 | 实跑三家强模型从未触发 repeat_count>=2；真正该观测的是「同思路换命令」，等更多失败样本再定 |
+| 1 | 工具层 | 完成（`cici/tools/`：`exec` 基础 + `files` / `py` / `elf_evidence` / `disasm` / `http` / `session` / `skill` / `get_hint` / MCP 按需） |
+| 2 | 真实模型验证 | 完成（`probe` 覆盖 DeepSeek + 百炼三家；跨模型 resume 已验证） |
+| 3 | CLI 入口 | 完成（9 个子命令：run / chat / bridge / batch / compare / report / resume / bench / probe） |
+| 4 | SIGINT 未接管 | 待做：置标志 + flush；历史侧已由 `_finish` 的 heal 兜住 |
+| 5 | 压缩策略 | 完成（`drivers.compact.Compactor` 已接 runner / chat / bridge；`state_facts` 注入） |
+| 6 | 流式 | 完成（默认 SSE 流式，`CICI_STREAM=0` 可关；`CICI_STREAM_IDLE_TIMEOUT` 空闲超时） |
+| 7 | 工具输出截断 | 完成（头 50KB + 尾 10KB，2000 行上限，env `CICI_TOOL_HEAD_CHARS/TAIL_CHARS` 可调，全量落 artifact） |
+| 8 | resume 只能从末尾续 | 按需（当前按 JSONL 追加续跑 / checkpoint 重建） |
+| 9 | 默认判据必须精确匹配 | 完成（`make_check(expect)`；CLI 用 challenge.yaml 的 `expect`，宽松匹配需显式 `--allow-loose`） |
+| 10 | 停滞观测 | 完成（L1 `RepeatGuard` / L2 `StageReview` / L3 `Stagnation` + 脱困；`tests/ctf/unit/core/test_guards.py`） |
+
+当前 CTF agent 的剩余缺口（沙箱 / 多 agent / flag 提交 / 评测数据等）见 [`GAPS.md`](GAPS.md)。
 
 ---
 
-## 12. 测试覆盖（89 用例）
+## 12. 测试覆盖（153 用例）
+
+`tests/ctf/unit/core/`（`cd ctf && python3 -m unittest discover -s ../tests/ctf/unit/core`）：
 
 ```
-tests/core/test_kernel.py
-  TestLoop        10 条：配对、异常回填、非法参数、伪调用、reasoning、只追加、单步上限
-  TestBudget      9 条：步数/费用/缓存计价/思考 token/缺 usage/软停/重试/超时
-  TestSuccess     5 条：判据切片、题面不误触发、正文 flag、赢在超支步、判据异常
-  TestResume      6 条：重建、不双插 system、跨题拒绝、seq 稳定、重放、heal
-  TestBeforeCall  2 条：配对破坏拒收、合法压缩通过
-  TestMetering    3 条：缺 usage 不记 0、盲区止损、字段错配 clamp
-  TestAudit       7 条：原地改拒收、noop 不减 epoch、compacted/healed 落盘、answer=None、
-                        resume 自动播种、keep_last 强制执行
-  TestParsing     7 条：宽松解析 ×4、文本标签、sanitize、usage 变体
-tests/core/test_compaction.py
-  TestTailView    2 条：判据视图不被压缩影响、只增不减
-  TestShapes      6 条：prune+append、改字节仍拒、旧 id 复用拒、头部保护、单元切分、noop
-  TestCheckpoint  3 条：checkpoint 落盘、优先 checkpoint 重建、压缩后 resume 等价
-  TestContracts   3 条：原地改识别、keep_last 位置对齐、外部用量计费
-  TestMeteringLines 4 条：比例止损、红利率分母、压缩超支当场停、外部用量事件字段
-tests/core/test_regressions.py
-  TestSyntheticPairing   3 条：伪调用回填后配对自洽、合成 id 唯一、resume 后仍自洽
-  TestKeepLastCompat     3 条：keep_last>0 时 prune+append 仍通、仍拦尾部被删、直接调用
-  TestRecordFixes        4 条：epoch 播种、done 只记一次、FormatError→fatal、max_retries=0 仍打一次
-  TestResumeHardening    3 条：Recorder 不可写→fatal、跨模型检测、多段孤儿全补
-  TestDemoPath           1 条：demo 真能走到 success
-tests/core/test_synth_and_heal.py
-  TestSyntheticIdDurability 2 条：跨 run 唯一、resume 后不撞旧 id
-  TestSyntheticArgsShape    3 条：`<tool_call>` 回填内层参数、`Action:` 无前导空白、plain JSON 不变
-  TestHealOrder             2 条：同一 assistant 多孤儿按序、多 assistant 按序
-  TestConstructorGuards     1 条：负数 stagnation_window 不炸
+tests/ctf/unit/core/test_kernel.py                 77 条：主循环 / 预算 / 判据 / resume / before_call / 计量 / 审计 / 解析 / 交互 / 畸形输入
+tests/ctf/unit/core/test_compaction.py             18 条：判据视图、prune/append 形状、checkpoint、契约与计量
+tests/ctf/unit/core/test_regressions.py            14 条：伪调用配对、keep_last 兼容、记录修复、resume 加固、demo
+tests/ctf/unit/core/test_guards.py                 10 条：L1 RepeatGuard / L2 StageReview / L3 Stagnation / call_sig / looks_failed / cmd_signature
+tests/ctf/unit/core/test_synth_and_heal.py          8 条：合成 id 唯一、参数形状、孤儿顺序、构造守卫
+tests/ctf/unit/core/test_context.py                 6 条：initial_messages / as_tool_call / apply_before_call / state_facts
+tests/ctf/unit/core/test_repeat_block.py            6 条：L1 相同工具参数连续失败硬拦截 + 配置
+tests/ctf/unit/core/test_stage_stall.py             4 条：L2 阶段复核 + stalled
+tests/ctf/unit/core/test_budget_wrapup.py           4 条：预算耗尽收尾
+tests/ctf/unit/core/test_interactive_solved.py      3 条：交互式 solved 不退出
+tests/ctf/unit/core/test_state_facts.py             3 条：压缩后注入宿主状态
 ```
+
+其余内核相关测试分布在 `tests/ctf/unit/`（kernel 薄委托 / assembly / compact / bridge / chat 等）
+与 `tests/ctf/legacy/`（373 条历史穷尽测试）。

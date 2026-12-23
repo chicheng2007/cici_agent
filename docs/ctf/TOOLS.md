@@ -1,6 +1,6 @@
 # Cici 工具层设计
 
-> 版本：0.5.0（2026-12-08），**已实现**（`cici/tools/`，21 条独立测试）
+> 对应 ctf v0.44.4（2026-12-23），**已实现**（`cici/tools/`；工具层单测 `tests/ctf/unit/tools/`）
 > 关联：`KERNEL.md`（内核契约）、`PLAN.md`（产品方案）
 > 目标：四个工具足够 CTF，输出格式保证国模能读懂且不会撑爆上下文。
 
@@ -51,8 +51,8 @@ agent 刚写的技能下一次调用即可见。`save_skill(name, body, when?, t
 body（非空、≤ 32KB），写 frontmatter（name/when/tags）+ 正文到用户目录（tmp + `os.replace` 原子写，
 不碰仓库 `ctf/skills/`），成功后 reload，返回「已保存并生效：<path>（用 skill(<name>) 可读）」。
 
-**不提供**：`grep`、`glob`、`http`。
-理由：`exec` 能覆盖，减少工具选择成本；`http` 留到 web 阶段作为独立能力引入。
+**不提供**：`grep`、`glob`。
+理由：`exec` 能覆盖，减少工具选择成本。（`http` 自 v0.14.0 起已是正式可选工具，见上表。）
 
 ### 2.1 Schema
 
@@ -393,9 +393,9 @@ kernel = Kernel(llm=llm, dispatch=dispatch, tools=specs, ...)
 | `cici/tools/disasm.py` | `disasm`：后端降级反汇编，ELF e_machine 识别，64KB 切片 + limit（v0.23.0） |
 | `cici/tools/pwnkit_ev/` | vendored pwnkit evidence 层：`elfread.py` ELF 解析 + `probe.py` 探测编排，纯标准库、只读不执行（v0.12.0） |
 
-测试：全量在 `tests/ctf/`（unittest/pytest 双跑，646 passed / 8 skipped，PTY 仅 POSIX）；
+测试：全量在 `tests/ctf/`（unittest 521 + pytest 373 = 894 passed；agentui 97 另算；PTY 仅 POSIX）；
 工具层单测在 `tests/ctf/unit/tools/`，不经内核、直接调 dispatch。
-演示：`python3 scripts/demo_tools.py`。
+演示：`python3 tests/ctf/scripts/demo_tools.py`。
 
 ---
 

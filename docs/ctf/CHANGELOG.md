@@ -2,6 +2,23 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本约定见 `VERSIONING.md`。
 
+## [0.44.4] - 2026-12-23
+
+**文档全量勘误（纯文档 PATCH）：修正 9 处过时 / 自相矛盾 —— `ctf/README.md` 重写对齐现状（v0.44.4、48 个 .py、14 题、9 命令、TUI/AgentUI、core v1.7.1 + v2.0.0）；`docs/ctf/KERNEL.md` 头部 + §11（已知缺口按 v0.44.4 重写，剩余指向 GAPS.md）+ §12（测试路径 `tests/ctf/unit/core/` 153 条）；`docs/ctf/CLI.md` 补 chat / bench、九个命令、providers.MODEL_PRICES 与实测路径、删 repeats 旧限制；`docs/ctf/TOOLS.md` 去掉「不提供 http」、更新测试与 demo 路径；`tests/README.md` 计数与 agentui / core v2 跑法；`docs/README.md` 篇数 / THIRD_PARTY_NOTICES / core v2；`GAPS.md` 复核到当前版本；`VERSIONING.md` 备份脚本路径与工作区路径；`PLAN.md` / `REPORT.md` 加历史文档标注；`code-hygiene.md` 补 step_intervals 现路径。新增 `tests/ctf/unit/test_repo_docs.py` 4 条防回归。**
+unittest 517 → 521（+4：test_repo_docs），pytest 373、cici_agentui 97、Cici-core v2.0.0 277（+11 subtests）不变。
+
+### 文档
+
+- 重写 `ctf/README.md`：对齐根 README 口径（v0.44.4、48 个 `.py`、14 题含 web1/crypto1/crypto2、9 命令含 chat/bridge/bench 与 `--multi`/`--steps` 等参数、`cici_agentui/` + TUI 速览、相关项目含 core v1.7.1 + v2.0.0、tests 521 + 373）
+- `docs/ctf/KERNEL.md`：头部改「ctf v0.44.4 · tests/ctf/unit（521，unit/core 153）」；§11 按 v0.44.4 重写（流式 / 压缩 / L3 / 输出截断均已完成，剩余缺口指向 GAPS.md）；§12 路径改 `tests/ctf/unit/core/` 并补 `test_guards.py` / `test_context.py` / `test_repeat_block.py` / `test_stage_stall.py` / `test_state_facts.py` / `test_budget_wrapup.py` / `test_interactive_solved.py`；profile/probe 路径同步 `tests/ctf/...`
+- `docs/ctf/CLI.md`：§1 改为九个子命令；新增 `chat` / `bench` 小节；§2 `repeats` 行改为已实装；§4 结构补 `chat.py` / `bench.py` 与 `tests/ctf/scripts/`；§5 改 `providers.MODEL_PRICES` + 补 kimi-k3.1-pro / glm-5.4 两行 + recompute 路径；§6 删除 repeats 旧限制；probe 默认产物路径同步
+- `docs/ctf/TOOLS.md`：§2 不再声称 http 不提供；测试数改 `521 + 373 = 894 passed`（agentui 97 另算）；demo 路径改 `tests/ctf/scripts/demo_tools.py`；头部同步版本与单测位置
+- `tests/README.md`：unit 521、scripts 26；补 AgentUI（97）与 Cici-core v2.0.0（277 + 11 subtests）跑法
+- `docs/README.md`：observations 16 篇、reviews 24 份、`THIRD_PARTY_NOTICES.md` 行、core v2 路径；`GAPS.md` 复核至 v0.44.4 / 521 + 373
+- `docs/ctf/VERSIONING.md`：备份 / 内核归档 / 快照脚本路径改 `tests/ctf/scripts/`，工作区改 `D:\piwork\ccagent`；新增 0.44.4 行
+- `docs/ctf/PLAN.md` / `REPORT.md` 头部加「⚠ 历史文档（v0.6.0 时点）」；`observation-guides/code-hygiene.md` 给 `step_intervals.py` 注明现路径
+- 新增 `tests/ctf/unit/test_repo_docs.py`（4 条）：根 README ctf 版本与 `cici.__version__` 一致、ctf/README 不再停在 v0.10.0、KERNEL 无 `tests/core/` / `89 用例`、docs/README 篇数与实际文件一致
+
 ## [0.44.3] - 2026-12-23
 
 **内部重构（P2，不改对外契约）：`cli/bridge.py`（750 行）拆成 `cli/bridge/` 包 —— `protocol.py`（协议说明 + stdio `_emit` / `_stdin_reader` / reconfigure）、`tools.py`（`_ToolRuntime` / 工具开关 / `update_tools` / `save_skill` / `_handle_setting`）、`workspace.py`（`_snapshot` / `_deliverables` / `_load_resume`）、`session.py`（`Session` 类：原 20 个嵌套闭包 + nonlocal → 方法）+ `__init__.py` 兼容门面 re-export 旧名。JSONL 协议、事件、文案、`_stdin_reader` 8 个回调位置参数全部不变。**

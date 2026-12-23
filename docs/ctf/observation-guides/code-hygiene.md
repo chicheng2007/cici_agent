@@ -29,7 +29,7 @@
 
 | 位置 | 版本 |
 |---|---|
-| `scripts/step_intervals.py` | v0.6.1 |
+| `scripts/step_intervals.py`（现 `tests/ctf/scripts/`） | v0.6.1 |
 | `Kernel._finish` 的 metrics | v0.7.10 |
 | （如果没人扫，还会有第三处） |
 

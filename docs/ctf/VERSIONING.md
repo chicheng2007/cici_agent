@@ -24,7 +24,7 @@
 6. 跑一致性检查：
    - 校验 `__version__` / CHANGELOG / VERSIONING 表 / git tag 四者一致
    - 不一致就不算发布完成（这条是本轮漏记 v0.6.0 之后加的）
-7. 备份：`bash scripts/backup.sh`
+7. 备份：`bash tests/ctf/scripts/backup.sh`
    - 产出 `Cici-<时间>-v<版本>.bundle`（单文件含全部分支与 tag，可 `git clone` 完整恢复）
    - 同时打包文档明文副本，脱离 git 也能直接看
    - 自动 `git bundle verify` 校验，保留最近 10 份
@@ -142,6 +142,7 @@
 | `0.44.1` | 内部重构：provider 知识抽到 `cici/providers.py`（runner re-export）；新增 `drivers/assemble.py`（`build_kernel` / `swap_llm` / `Assemble`）作为 `Kernel` 唯一装配点，5 处调用统一（bridge/chat/resume 也挂压缩+state_facts，replay_reasoning 统一读 `CICI_REPLAY_REASONING`） |
 | `0.44.2` | 内部重构：拆 `core/kernel.py` → `core/context.py`（历史不变量 + 压缩应用）+ `core/guards.py`（L1 RepeatGuard / L2 StageReview / L3 Stagnation）；内部方法同名薄委托，`_fail_counts` 保留可读写属性，测试/事件/JSONL 不变 |
 | `0.44.3` | 内部重构：`cli/bridge.py` 拆成 `cli/bridge/` 包（protocol / tools / workspace / session + 兼容门面 `__init__.py`）；`Session` 类接管原 20 个闭包与 nonlocal；JSONL 协议/事件/文案不变 |
+| `0.44.4` | 文档全量勘误（9 处过时 / 自相矛盾）：重写 ctf/README，更新 KERNEL/CLI/TOOLS/tests/README/docs/README/GAPS/VERSIONING，PLAN/REPORT 标历史；新增 test_repo_docs 4 条防回归 |
 
 **未来工作不预分配版本号。** 下一版叫什么、是 MINOR 还是 PATCH，等做完、看它到底动了什么再定。
 预先写 `0.x.0` 会让文档出现一堆实际不存在的版本，对着它核对只会误导。
@@ -159,8 +160,8 @@
 
 | 层 | 内容 | 保存位置 | 坏盘风险 |
 |---|---|---|---|
-| 工作区 | 全部文件 | `D:\piwork\Cici` | 有 |
-| git 历史 | 每次提交 | `D:\piwork\Cici\.git` | 与源码同盘，一并丢 |
+| 工作区 | 全部文件 | `D:\piwork\ccagent` | 有 |
+| git 历史 | 每次提交 | `D:\piwork\ccagent\.git` | 与源码同盘，一并丢 |
 | bundle 快照 | 全部分支 + tag，单文件可 clone | `/mnt/d/piwork/_backups/Cici` | 不同目录，仍同盘 |
 | 文档明文 | `*.md` + `docs/` 的 tar.gz | 同上 | 同上 |
 | **内核归档** | 只含 `cici/` + `tests/` + 契约文档，解包即可跑测试 | `/mnt/d/piwork/_backups/Cici/core` | 同上 |
@@ -169,9 +170,9 @@
 同盘的备份只防误删和改坏，不防坏盘。要真防，把 `CICI_BACKUP_DIR` 指到另一块盘、
 网络位置、或 `git remote add origin <远端>` + `git push --tags`（文档历史随仓库一起走）。
 
-每次发布（tag 后）跑 `scripts/backup.sh`；重构前、写新模块前手动跑一次。
+每次发布（tag 后）跑 `tests/ctf/scripts/backup.sh`；重构前、写新模块前手动跑一次。
 
-**内核单独归档**：`bash scripts/backup_core.sh`
+**内核单独归档**：`bash tests/ctf/scripts/backup_core.sh`
 
 - 只导出 `cici/` + `tests/` + `KERNEL.md` / `TOOLS.md` / `CHANGELOG.md` / `VERSIONING.md`，用 `git archive` 取 `HEAD`
 - 落 `/mnt/d/piwork/_backups/Cici/core/Cici-core-v<版本>-<时间>.tar.gz`
@@ -179,7 +180,7 @@
 - 带 `.sha256`，保留最近 10 份
 - 内核有改动、或对外发一版之后跑一次
 
-**当前版本快照**：`bash scripts/snapshot.sh`
+**当前版本快照**：`bash tests/ctf/scripts/snapshot.sh`
 - 用 `git archive HEAD` 导出**完整工作树**到一个独立目录：
   `/mnt/d/piwork/_backups/Cici/snapshots/Cici-v<版本>-<时间>/`
 - 目录里带 `SNAPSHOT.md`（版本 / commit / 时间 / 跑法），**可直接 `cd` 进去跑测试**
