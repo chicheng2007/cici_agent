@@ -109,3 +109,5 @@ ctf/
 - `../forensics-kit/` —— 取证版 Cici 的工程包（MCP 工具层 + 提示词层）
 - `../tests/` —— ctf 的测试工具（262 + 373 用例、fuzz、脚本、bench 基线）
 - `../docs/` —— 工程文档（KERNEL / TOOLS / CLI / CHANGELOG / 观察 / 报告 / 审核）
+
+License: MIT，见仓库根 [LICENSE](../LICENSE)。

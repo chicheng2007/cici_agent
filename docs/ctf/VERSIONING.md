@@ -137,6 +137,7 @@
 | `0.42.1` | 占位符 key 视为未填：`runner.is_placeholder_key()` + `key_for()` / `_provider_key()` 过滤（`.env.example` 原样不触发已就绪）；AgentUI v0.14.1 `envfile.is_placeholder()` + `/login` 菜单 ✓ 判定 |
 | `0.42.2` | 修 `.ps1` UTF-8 BOM（`install.ps1` / `setup.ps1` / `start-tui.ps1` 去掉 BOM，修 `irm … | iex` 首行 `#` / `param` 报错）+ PS 绝对路径引用（WT 重开与桌面快捷方式）+ `test_repo_scripts.py` 防回归 + README `-OutFile` 兜底 |
 | `0.43.0` | bridge 运行中切换模型：stdin `{"type":"model","name":"…"}` → `_on_model` 更新 `state["model"]`/`llm.model`，换 provider/key 重建 LLM 并挂 `kernel.llm`，缺 key 报 status 不改；`/resume` 沿用 state model；AgentUI v0.17.0 `/model` 命令 + 模型菜单 |
+| `0.43.1` | 补 pwnkit 署名/许可声明：`THIRD_PARTY_NOTICES.md` 加经作者授权收录节（Cyy0722/ctf `pwnkit` 分支）+ `pwnkit_ev` docstring / README License 段 / 子项目 License 行 + cici_agentui 包元数据（agentui v0.17.1） |
 
 **未来工作不预分配版本号。** 下一版叫什么、是 MINOR 还是 PATCH，等做完、看它到底动了什么再定。
 预先写 `0.x.0` 会让文档出现一堆实际不存在的版本，对着它核对只会误导。

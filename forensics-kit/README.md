@@ -294,3 +294,5 @@ validate_submit: 规则逐条验证
   · 多选「答案是AB」「A, B」被拒
   · 单选给多选项被拒
 ```
+
+License: MIT，见仓库根 [LICENSE](../LICENSE)。

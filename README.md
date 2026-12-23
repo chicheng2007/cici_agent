@@ -12,9 +12,9 @@
 |---|---|---|
 | **`core/`** | **Cici-core：Python 内核**（engine / providers / storage / tools / runtime，277 用例；`history/` 20 个历史版本、`patches/` 20 个补丁、`docs/` 设计说明与 19 份审核；开发者向 · 一行安装默认不含（`--with-core` 或 `git sparse-checkout add core`）） | **v1.7.1** |
 | `core/Cici-core-v2.0.0/` | **Cici-core v2.0.0（自主维护，对齐 Pi 风格）**（thinking 回传 / `bash`·`read`·`write`·`edit` / 输出 50KB·2000 行 / 分段 prompt；原版 v1.7.1 不动；开发者向 · 一行安装默认不含（`--with-core` 或 `git sparse-checkout add core`）） | **v2.0.0** |
-| `ctf/` | **CTF 版 Cici**：完整解题 agent —— `cici/`（内核 + 工具 + 驱动 + CLI）+ 14 道题（11 misc + web1 + 2 crypto）+ 技能（内置 `ctf/skills/` + 用户/agent 自写 `~/.cici/skills/`，同名优先）+ MCP 接线；`--multi N` 多 solver 并行（默认关）、`update_tools` / `save_skill`（`/settings` 的 `self_tools` 打开后才挂）、bridge `/model` 运行中换模型 | **v0.43.0** |
+| `ctf/` | **CTF 版 Cici**：完整解题 agent —— `cici/`（内核 + 工具 + 驱动 + CLI）+ 14 道题（11 misc + web1 + 2 crypto）+ 技能（内置 `ctf/skills/` + 用户/agent 自写 `~/.cici/skills/`，同名优先）+ MCP 接线；`--multi N` 多 solver 并行（默认关）、`update_tools` / `save_skill`（`/settings` 的 `self_tools` 打开后才挂）、bridge `/model` 运行中换模型 | **v0.43.1** |
 | `forensics-kit/` | **取证版 Cici 用的工程包**（美亚杯 / 数证杯电子取证赛道）：MCP 工具层（6 profile / 31 工具）+ 四角色提示词 + 答案格式校验器（安装默认不含） | — |
-| `cici_agentui/` | **通用终端聊天前端**（Textual，淡蓝×淡紫）：协议 v1 / Backend 接口 / 适配器（demo、通用 JSONL、cici bridge）/ app / widgets；命令 `/settings` `/resume` `/multi` `/model` `/login` `/update` `/reload`；忙线中可插话（下一步生效）；设置存 `~/.cici_tui_settings.json`；图标在 `assets/` | v0.17.0 |
+| `cici_agentui/` | **通用终端聊天前端**（Textual，淡蓝×淡紫）：协议 v1 / Backend 接口 / 适配器（demo、通用 JSONL、cici bridge）/ app / widgets；命令 `/settings` `/resume` `/multi` `/model` `/login` `/update` `/reload`；忙线中可插话（下一步生效）；设置存 `~/.cici_tui_settings.json`；图标在 `assets/` | v0.17.1 |
 | `scripts/` | **一键准备 / 启动 TUI / 单行安装器**：`setup.ps1` / `setup.sh` / `start-tui.ps1` / `install.ps1` / `install.sh`；桌面快捷方式 `Cici TUI.lnk` 带 cici 图标，`start-tui.ps1` 自动切进 Windows Terminal（失败降级，`-NoWt` 关） | — |
 | `tests/` | **ctf 的测试工具**：486 unittest + 373 pytest + fuzz + 出题/验收脚本 + bench 基线（安装默认不含） | — |
 | `docs/` | **工程文档**：CTF 版 Cici 的 KERNEL / TOOLS / CLI / CHANGELOG / 观察 / 报告 / 审核（安装默认不含） | — |
@@ -202,4 +202,7 @@ CTF 版 Cici 的 `KERNEL.md` / `TOOLS.md` / `CLI.md` / `VERSIONING.md` / `CHANGE
 ## License
 
 [MIT](LICENSE) © 2026 chicheng2007
+
+- 第三方内容（`ctf/skills/` 三条技能 ← ljagiello/ctf-skills，MIT；`ctf/cici/tools/pwnkit_ev/` ← Cyy0722/ctf `pwnkit` 分支，经作者授权）见 [`docs/ctf/THIRD_PARTY_NOTICES.md`](docs/ctf/THIRD_PARTY_NOTICES.md)。
+- 思路来源致谢：pi-coding-agent（MIT）、prtseek 的 CTF 多角色工作流（只借鉴思路，未拷代码）。
 

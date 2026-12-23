@@ -52,10 +52,11 @@
 | `0.2.0` | 2026-12-08 | 内核评审（Cici内核评审意见与可行方案.md）落地。骨架未动，只修正确性、返回顺序、 |
 | `0.1.0` | 2026-12-08 | - 内核 cici/core/kernel.py：单线程多轮循环，run(Task) / resume(path) / request_stop() 三个入口。 |
 
-## CTF 版 Cici（agent 线，当前 v0.43.0）
+## CTF 版 Cici（agent 线，当前 v0.43.1）
 
 | 版本 | 日期 | 更新说明 |
 |---|---|---|
+| `0.43.1` | 2026-12-23 | 补 pwnkit 署名/许可声明（纯文档）：THIRD_PARTY_NOTICES 加「经作者授权收录」节 + pwnkit_ev docstring + README License 段/致谢 + 子项目 License 行 + cici_agentui 包元数据；测试数不变 486。 |
 | `0.43.0` | 2026-12-21 | bridge 运行中切换模型：stdin `{"type":"model","name":"…"}` → `_on_model` 更新 `state["model"]`/`llm.model`，换 provider/key 重建 LLM 并挂 `kernel.llm`，缺 key 报 status 不改；`/resume` 沿用 state model；AgentUI v0.17.0 `/model` 命令 + 模型菜单；测试 486。 |
 | `0.42.2` | 2026-12-21 | 修 `.ps1` 的 UTF-8 BOM（`install.ps1` / `setup.ps1` / `start-tui.ps1`，修 `irm … | iex` 首行 `#`/`param` 报错；改纯 ASCII 源码 + `_u` 还原中文提示，避开 PS 5.1/GBK 误读）+ WT 重开/桌面快捷方式用 PowerShell 绝对路径 + `test_repo_scripts.py` 防回归 + README `-OutFile` 兜底；测试 482。 |
 | `0.42.1` | 2026-12-21 | 占位符 key 视为未填：`runner.is_placeholder_key()` + `key_for()` / `_provider_key()` 过滤（空 / 全 x / `<…>` / `your-…` / `sk-xxx…` / 重复字符）；`.env.example` 原样不再显示已就绪；测试 480。 |
@@ -153,10 +154,11 @@
 | `0.2.0` | 2026-12-08 | 内核评审（Cici内核评审意见与可行方案.md）落地。骨架未动，只修正确性、返回顺序、 |
 | `0.1.0` | 2026-12-08 | - 内核 cici/core/kernel.py：单线程多轮循环，run(Task) / resume(path) / request_stop() 三个入口。 |
 
-## AgentUI（TUI 线，当前 v0.17.0）
+## AgentUI（TUI 线，当前 v0.17.1）
 
 | 版本 | 日期 | 更新说明 |
 |---|---|---|
+| `0.17.1` | 2026-12-23 | `pyproject.toml` 补 `license = { text = "MIT" }` 与 `[project.urls] Repository`；README 末尾补 MIT License 行；逻辑/测试不变（89）。 |
 | `0.17.0` | 2026-12-21 | `/model [名字]` 运行中切换本会话模型：`encode_model` / `set_model`；无参弹模型菜单（有 key ✓、无 key —、当前 ●，↑↓/数字/Enter，q/Esc 取消）；READY 同步 `_model`；89 测试。 |
 | `0.16.0` | 2026-12-21 | TUI 插话 / 提早发送：忙线时输入框保持可用，`_submit` 不再拒绝，消息立即发送给后端（显示 `↪ …（已发，下一步生效）`），不动 `_busy`/`_t0`/spinner；协议新增 `user_input` 事件（不再降级 log），`_route` 显示「已插入对话」；`esc` 仍是中断；86 测试。 |
 | `0.15.0` | 2026-12-21 | `/reload` 原地重启 TUI：`os.execv` 换进程映象（窗口不关、同 pid/控制台，原命令行参数重放，新代码/设置立即生效）；与 `/restart`（只重启后端）区分，`/update` 后 `/reload` 即生效；83 测试。 |
@@ -194,9 +196,9 @@
 |---|---|
 | `core/` | 内核源码 + 20 个历史版本 + 补丁 + 审核文档 |
 | `core/Cici-core-v2.0.0/` | Cici-core v2.0.0（自主维护，对齐 Pi 风格；原版 v1.7.1 不动） |
-| `ctf/` | CTF 版 Cici（当前 v0.43.0） |
+| `ctf/` | CTF 版 Cici（当前 v0.43.1） |
 | `forensics-kit/` | 取证版工程包（MCP 工具层 + 提示词 + 校验器） |
-| `cici_agentui/` | 通用终端聊天前端（Textual，当前 v0.17.0） |
+| `cici_agentui/` | 通用终端聊天前端（Textual，当前 v0.17.1） |
 | `scripts/` | 一键准备 / 启动 TUI（`setup.ps1` / `start-tui.ps1` / `setup.sh`） |
 | `tests/` | ctf 测试（486 unittest + 373 pytest）+ fuzz + 出题脚本 |
 | `docs/` | 工程文档（KERNEL / TOOLS / CLI / CHANGELOG / GAPS / 观察 / 报告） |

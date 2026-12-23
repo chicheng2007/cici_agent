@@ -44,3 +44,13 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+
+## pwnkit —— 经作者授权收录
+
+- 来源仓库：<https://github.com/Cyy0722/ctf>（`pwnkit` 分支）
+- 上游路径：`pwnkit/evidence/`（`elfread.py`、`probe.py` 等）
+- 作者：Cyy0722
+- 本仓库位置：`ctf/cici/tools/pwnkit_ev/`（v0.12.0 起 vendored，`elf_evidence` 工具基于它）
+- 许可：上游仓库暂未放 LICENSE 文件；**经作者授权**收录，按本仓库 MIT License 分发
+- 本仓库改动：修过 `is_binary` UTF-8 边界误判、evidence target 路径泄漏（见 CHANGELOG 0.12.0）

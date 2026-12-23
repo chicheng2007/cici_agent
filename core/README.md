@@ -105,3 +105,5 @@ python3 scripts/fuzz_tools.py 100            # 工具层
 - 改代码的固定动作：改代码 → bump 版本 → CHANGELOG 顶部加条目 → 跑测试与 fuzz；
 - 补丁命名：`Cici-core-v<目标版本>.patch`（内容是上一版到该版的 diff）；
 - 审核报告命名：`Cici内核v<被审版本>审核.md`。
+
+License: MIT，见仓库根 [LICENSE](../LICENSE)。

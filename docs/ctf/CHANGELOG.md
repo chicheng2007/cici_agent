@@ -2,6 +2,19 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本约定见 `VERSIONING.md`。
 
+## [0.43.1] - 2026-12-23
+
+**补 pwnkit 的署名/许可声明（纯文档）：`docs/ctf/THIRD_PARTY_NOTICES.md` 新增「pwnkit —— 经作者授权收录」一节（来源 Cyy0722/ctf `pwnkit` 分支 `pwnkit/evidence/`、作者 Cyy0722、上游暂无 LICENSE、经作者授权按本仓库 MIT 分发、本仓库改动）；`ctf/cici/tools/pwnkit_ev/__init__.py` docstring 与根 README License 段同步；另补各子项目 README License 行与 cici_agentui 包元数据（agentui v0.17.1）。**
+测试数不变：unittest 486、pytest 373、cici_agentui 89、Cici-core v2.0.0 277（+11 subtests）。
+
+### 变更
+
+- `docs/ctf/THIRD_PARTY_NOTICES.md`：追加 pwnkit 经作者授权收录说明（来源 / 上游路径 / 作者 / 本仓库位置 / 许可 / 本仓库改动）
+- `ctf/cici/tools/pwnkit_ev/__init__.py`：docstring 写明 vendored 来源、作者授权与 MIT 分发
+- `README.md`：License 段新增第三方内容索引（ljagiello/ctf-skills、Cyy0722/ctf pwnkit 分支）与思路来源致谢（pi-coding-agent、prtseek）
+- `ctf/README.md` / `core/README.md` / `cici_agentui/README.md` / `forensics-kit/README.md`：末尾补 License: MIT 行
+- `cici_agentui/pyproject.toml`：补 `license = { text = "MIT" }`、`[project.urls] Repository`；agentui v0.17.1
+
 ## [0.43.0] - 2026-12-21
 
 **bridge 运行中切换模型：stdin 新增 `{"type":"model","name":"qwen4-max"}`；`_stdin_reader` 调 `on_model`，`_on_model` 更新 `state["model"]` / `llm.model`（同 provider 只改模型名；换 provider 或 key 变化重建 OpenAILLM 并替换 `kernel.llm`，base_url/api_key/thinking 一起换）；缺 key 发 status 报错且不改；`/resume` 优先用原 run 的 model，否则沿用 `state["model"]`。**

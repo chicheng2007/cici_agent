@@ -176,3 +176,5 @@ python -m pytest tests/ -q
 ```
 
 当前 89 条（protocol 16 + adapters 11 + pilot 冒烟 39 + update 8 + commands 10 + envfile 5）。
+
+License: MIT，见仓库根 [LICENSE](../LICENSE)。
