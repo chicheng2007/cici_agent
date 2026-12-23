@@ -1,5 +1,8 @@
 # MCP 服务器配置示例
 # 用法：cici run challenges/misc1 --mcp-config mcp_servers.yaml
+# 也接受 JSON（--mcp-config mcp_servers.json）：
+#   {"servers": [{"name": "echo", "command": "python",
+#                 "args": ["tests/ctf/unit/fixtures/echo_mcp_server.py"], "enabled": true}]}
 
 servers:
   # 示例：echo 服务器（测试用）

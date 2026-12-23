@@ -15,6 +15,7 @@ from ... import __version__ as cici_version
 from ... import providers
 from ...core import Budget, OpenAILLM, Recorder, Task
 from ...drivers import annotate_tool_result, assemble, compact, make_check, system_prompt
+from ...mcp import McpHub, load_config
 from ...skills import SkillBook, load_skills
 from ...tools import build
 from .. import multi, runner
@@ -58,6 +59,7 @@ class Session:
         self.kernel = None
         self.rec = None
         self.skill_book = None
+        self.mcp_hub = None
         self.tool_rt = None
         self.specs_all: list[dict] = []
         self.dispatch_all = None
@@ -111,9 +113,11 @@ class Session:
         skill_dirs = [runner.skills_dir(), user_skills]
         skill_book = SkillBook(load_skills(skill_dirs), dirs=skill_dirs)
         self.skill_book = skill_book
+        self._start_mcp(ws)
         specs_all, dispatch_all = build(
             ws, run_dir / "artifacts", tools=ALL_TOOLS,
-            skills=skill_book if len(skill_book) else None)
+            skills=skill_book if len(skill_book) else None,
+            mcp=self.mcp_hub)
         self.specs_all = specs_all
         self.dispatch_all = dispatch_all
         self.llm = OpenAILLM(
@@ -137,6 +141,29 @@ class Session:
         self.tool_rt = ToolRuntime(specs_all, dispatch_all, self.state, _emit,
                                    skill_book=skill_book, skill_dir=user_skills)
         return True
+
+    # ---------- MCP
+    def _mcp_config_path(self) -> Path:
+        raw = getattr(self.args, "mcp_config", None)
+        return Path(raw) if raw else runner.ROOT / "mcp_servers.yaml"
+
+    def _start_mcp(self, ws: Path) -> None:
+        """按 ws 起 MCP hub（旧 hub 先关）；起不来只发 status，不中断会话。"""
+        self._stop_mcp()
+        cfgs = load_config(self._mcp_config_path())
+        if not cfgs:
+            return
+        self.mcp_hub = McpHub(cfgs, cwd=ws)
+        if getattr(self.mcp_hub, "errors", None):
+            _emit({"kind": "status", "data": {"text": "MCP: " + "; ".join(self.mcp_hub.errors)}})
+
+    def _stop_mcp(self) -> None:
+        if self.mcp_hub is not None:
+            try:
+                self.mcp_hub.close_all()
+            except Exception:
+                pass
+            self.mcp_hub = None
 
     # ---------- 事件 / 输入回调
     def forward_event(self, e) -> None:
@@ -281,9 +308,11 @@ class Session:
         self.state["model"] = self.model
         self.provider = providers.provider_of(self.model, self.env)
         self.key = providers.key_for(self.provider, self.env) or self.key
+        self._start_mcp(self.ws)
         specs_all, dispatch_all = build(
             self.ws, r["transcript"].parent / "artifacts", tools=ALL_TOOLS,
-            skills=self.skill_book if len(self.skill_book) else None)
+            skills=self.skill_book if len(self.skill_book) else None,
+            mcp=self.mcp_hub)
         self.specs_all = specs_all
         self.dispatch_all = dispatch_all
         self.tool_rt.specs_all = specs_all
@@ -481,6 +510,7 @@ class Session:
                     self.kernel.close()
                 except Exception:
                     pass
+            self._stop_mcp()
 
 
 def bridge(args) -> int:

@@ -22,7 +22,7 @@ def _emit(obj: dict) -> None:
     protocol._emit(obj)
 
 
-ALL_TOOLS = ["files", "py", "elf_evidence", "disasm", "http", "pty", "skills"]
+ALL_TOOLS = ["files", "py", "elf_evidence", "disasm", "http", "pty", "skills", "mcp"]
 TOOL_NAMES = {
     "files": {"read_file", "write_file", "list_dir"},
     "pty": {"session"},
@@ -82,8 +82,12 @@ class _ToolRuntime:
         names = {"exec"}
         for n in clean:
             names |= TOOL_NAMES.get(n, set())
-        specs = [s for s in self.specs_all
-                 if (s.get("function") or {}).get("name") in names]
+        want_mcp = "mcp" in clean
+        specs = []
+        for s in self.specs_all:
+            fn = str((s.get("function") or {}).get("name") or "")
+            if fn in names or (want_mcp and fn.startswith("mcp__")):
+                specs.append(s)
         if self.state.get("settings", {}).get("self_tools"):
             specs = specs + [SPEC_UPDATE_TOOLS]
             if "skills" in clean:

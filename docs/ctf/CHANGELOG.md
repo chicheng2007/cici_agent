@@ -2,6 +2,21 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本约定见 `VERSIONING.md`。
 
+## [0.45.0] - 2026-12-23
+
+**feat(mcp)：bridge / chat 接入 MCP —— bridge `ALL_TOOLS` 加 `mcp`、`ToolRuntime.specs_for` 按 `mcp__` 前缀放行动态 MCP 工具；`bridge` / `chat` 新增 `--mcp-config`（默认读 `ctf/mcp_servers.yaml`）；Session 在 prepare / resume 起 `McpHub` 并传 `build(..., mcp=hub)`，会话结束 `close_all`；`mcp.load_config` 显式支持 `.json`（其余按 YAML 读）。**
+unittest 521 → 529（+8：test_mcp +1、test_bridge +3、test_mcp_entry 4），pytest 373、cici_agentui 105、Cici-core v2.0.0 277（+11 subtests）不变。
+
+### 新能力
+
+- `ctf/cici/mcp.py`：`load_config` 显式支持 `.json`（`json.loads`）与 `.yaml`/`.yml`/无后缀（`yaml.safe_load`）；非 dict 安全返回空；`ctf/mcp_servers.yaml` 补 JSON 等价示例注释
+- `ctf/cici/cli/bridge/tools.py`：`ALL_TOOLS` 加 `"mcp"`；`ToolRuntime.specs_for` 在选中 `mcp` 时按 `mcp__` 前缀放行 `specs_all` 里的 MCP 工具；`dispatch` 的 `mcp__…` 仍落 `dispatch_all`；`TOOL_NAMES` 不变
+- `ctf/cici/cli/main.py`：`bridge --tools` 帮助补 `mcp`；`bridge` / `chat` 新增 `--mcp-config`（`.yaml/.yml/.json`，默认 `ctf/mcp_servers.yaml`，bridge 需 `--tools` 含 `mcp` 才挂出工具）
+- `ctf/cici/cli/bridge/session.py`：`Session` 持有 `mcp_hub`；新增 `_mcp_config_path` / `_start_mcp` / `_stop_mcp`；`prepare` 与 `do_resume` 起 hub 并传 `mcp=` 给 `build`；`run` 的 finally `_stop_mcp()`；启动失败只发 `status`，不中断会话
+- `ctf/cici/cli/chat.py`：`chat_once` 读取 `--mcp-config`（默认 `ctf/mcp_servers.yaml`）起 `McpHub` 并传 `build(..., mcp=mcp_hub)`；errors 打到 stderr；结束 / 提前退出都会 `close_all`
+- 测试：新增 `test_mcp_entry.py`（4 条 bridge/chat 接入）+ `test_mcp.py` 1 条 JSON/YAML + `test_bridge.py` 3 条（`_clean_tools` / `specs_for` MCP 前缀 / dispatch 落 dispatch_all）
+- 文档：CLI.md（chat/bridge `--mcp-config`）、TOOLS.md（MCP 行）、ctf/README（MCP 配置与 JSON）、根 README/CHANGELOG、tests/README、KERNEL/GAPS 计数与版本同步
+
 ## [0.44.4] - 2026-12-23
 
 **文档全量勘误（纯文档 PATCH）：修正 9 处过时 / 自相矛盾 —— `ctf/README.md` 重写对齐现状（v0.44.4、48 个 .py、14 题、9 命令、TUI/AgentUI、core v1.7.1 + v2.0.0）；`docs/ctf/KERNEL.md` 头部 + §11（已知缺口按 v0.44.4 重写，剩余指向 GAPS.md）+ §12（测试路径 `tests/ctf/unit/core/` 153 条）；`docs/ctf/CLI.md` 补 chat / bench、九个命令、providers.MODEL_PRICES 与实测路径、删 repeats 旧限制；`docs/ctf/TOOLS.md` 去掉「不提供 http」、更新测试与 demo 路径；`tests/README.md` 计数与 agentui / core v2 跑法；`docs/README.md` 篇数 / THIRD_PARTY_NOTICES / core v2；`GAPS.md` 复核到当前版本；`VERSIONING.md` 备份脚本路径与工作区路径；`PLAN.md` / `REPORT.md` 加历史文档标注；`code-hygiene.md` 补 step_intervals 现路径。新增 `tests/ctf/unit/test_repo_docs.py` 4 条防回归。**

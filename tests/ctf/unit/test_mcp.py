@@ -1,6 +1,7 @@
 """MCP：协议握手、工具列表、调用、错误处理、注册表桥接。"""
 from __future__ import annotations
 
+import json
 import sys
 import tempfile
 import unittest
@@ -134,6 +135,40 @@ class TestConfig(unittest.TestCase):
         self.assertEqual([c.name for c in cfgs], ["echo", "disabled-one"])
         self.assertTrue(cfgs[0].enabled)
         self.assertFalse(cfgs[1].enabled)
+
+    def test_load_config_json_and_yaml(self):
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            data = {"servers": [
+                {"name": "echo", "command": sys.executable,
+                 "args": [str(SERVER)], "enabled": True},
+                {"name": "off", "command": "x", "enabled": False},
+            ]}
+            p_json = base / "mcp_servers.json"
+            p_json.write_text(json.dumps(data), encoding="utf-8")
+            p_yaml = base / "mcp_servers.yaml"
+            p_yaml.write_text(
+                "servers:\n"
+                "  - name: echo\n"
+                f"    command: {json.dumps(sys.executable)}\n"
+                f"    args: [{json.dumps(str(SERVER))}]\n"
+                "    enabled: true\n"
+                "  - name: \"off\"\n"
+                "    command: x\n"
+                "    enabled: false\n",
+                encoding="utf-8",
+            )
+            cj = load_config(p_json)
+            cy = load_config(p_yaml)
+            for cfgs in (cj, cy):
+                self.assertEqual([c.name for c in cfgs], ["echo", "off"])
+                self.assertTrue(cfgs[0].enabled)
+                self.assertFalse(cfgs[1].enabled)
+            hub = McpHub(cj)
+            try:
+                self.assertEqual([s.cfg.name for s in hub.servers], ["echo"])
+            finally:
+                hub.close_all()
 
 
 if __name__ == "__main__":

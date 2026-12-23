@@ -22,6 +22,7 @@ from pathlib import Path
 from .. import providers
 from ..core import Budget, OpenAILLM, Recorder, Task
 from ..drivers import annotate_tool_result, assemble, make_check, system_prompt
+from ..mcp import McpHub, load_config
 from ..skills import SkillBook, load_skills
 from ..tools import build
 from . import runner
@@ -110,9 +111,16 @@ def chat_once(args) -> int:
     run_dir.mkdir(parents=True, exist_ok=True)
 
     skill_book = SkillBook(load_skills(runner.skills_dir()))
+    cfg_path = (Path(args.mcp_config) if getattr(args, "mcp_config", None)
+                else runner.ROOT / "mcp_servers.yaml")
+    cfgs = load_config(cfg_path)
+    mcp_hub = McpHub(cfgs, cwd=ws) if cfgs else None
+    if mcp_hub is not None and getattr(mcp_hub, "errors", None):
+        print("! MCP: " + "; ".join(mcp_hub.errors), file=sys.stderr)
     specs, dispatch = build(ws, run_dir / "artifacts",
                             tools=["py", "elf_evidence", "skills"],
-                            skills=skill_book if len(skill_book) else None)
+                            skills=skill_book if len(skill_book) else None,
+                            mcp=mcp_hub)
     llm = OpenAILLM(base_url=providers.base_url_for(provider, env), api_key=key,
                     model=model, timeout=300, thinking=providers.thinking_supported(provider),
                     reasoning_effort=getattr(args, "reasoning_effort", None))
@@ -134,8 +142,14 @@ def chat_once(args) -> int:
         try:
             first = input("你> ").strip()
         except (EOFError, KeyboardInterrupt):
+            kernel.close()
+            if mcp_hub is not None:
+                mcp_hub.close_all()
             return 0
         if not first:
+            kernel.close()
+            if mcp_hub is not None:
+                mcp_hub.close_all()
             return 0
 
     print(f"（记录写入 {run_dir}）\n")
@@ -156,6 +170,8 @@ def chat_once(args) -> int:
     finally:
         stop.set()
         kernel.close()
+        if mcp_hub is not None:
+            mcp_hub.close_all()
 
     print(f"\n== {result.reason} | {result.steps} 步 | {result.cost:.4f} 元 | 记录 {run_dir.name}")
     return 0

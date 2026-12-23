@@ -274,6 +274,34 @@ class TestToolRuntime(unittest.TestCase):
             self.assertIn("body", msg)
             self.assertFalse((user / "ok.md").exists())
 
+    def test_clean_tools_accepts_mcp(self):
+        self.assertEqual(bridge_mod._clean_tools(["mcp", "py", "nope"]), ["mcp", "py"])
+
+    def test_specs_for_mcp_prefix_gating(self):
+        specs = [_spec("mcp__echo__ping"), _spec("read_file"), _spec("py")]
+        state = {"settings": {"self_tools": False}, "tools": [], "kernel": None}
+        rt = bridge_mod._ToolRuntime(specs, lambda n, a: "", state)
+
+        names_mcp = {s["function"]["name"] for s in rt.specs_for(["mcp"])[1]}
+        self.assertIn("mcp__echo__ping", names_mcp)
+        self.assertNotIn("read_file", names_mcp)
+
+        names_py = {s["function"]["name"] for s in rt.specs_for(["py"])[1]}
+        self.assertIn("py", names_py)
+        self.assertNotIn("mcp__echo__ping", names_py)
+
+        names_none = {s["function"]["name"] for s in rt.specs_for([])[1]}
+        self.assertNotIn("mcp__echo__ping", names_none)
+        self.assertNotIn("read_file", names_none)
+
+    def test_dispatch_mcp_tool_goes_to_dispatch_all(self):
+        calls = []
+        state = {"settings": {"self_tools": False}, "tools": [], "kernel": None}
+        rt = bridge_mod._ToolRuntime(
+            [], lambda n, a: calls.append((n, a)) or "ok", state)
+        self.assertEqual(rt.dispatch("mcp__echo__ping", {"x": 1}), "ok")
+        self.assertEqual(calls, [("mcp__echo__ping", {"x": 1})])
+
     def test_handle_setting_ignores_unknown_key(self):
         rt, state, k, events = self._rt()
         self.assertFalse(bridge_mod._handle_setting(

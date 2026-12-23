@@ -367,6 +367,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--force", action="store_true")
     p.add_argument("--quiet", action="store_true")
     p.add_argument("--allow-project-dir", action="store_true")
+    p.add_argument("--mcp-config", default=None,
+                   help="MCP 服务器配置（.yaml/.yml/.json；默认读 ctf/mcp_servers.yaml）")
     p.set_defaults(func=cmd_chat)
 
     p = sub.add_parser("bridge", help="JSONL over stdio（桌面端用的桥）")
@@ -385,7 +387,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--multi", type=int, default=0,
                    help="多 solver 并行下注（N>=2 启用，默认关）：每 solver 一个方向卡+独立 tag/别名，先出 flag 即软停其他")
     p.add_argument("--tools", default="py,elf_evidence,skills",
-                   help="初始工具开关（逗号分隔；可选 files,py,elf_evidence,disasm,http,pty,skills；exec 永远在）")
+                   help="初始工具开关（逗号分隔；可选 files,py,elf_evidence,disasm,http,pty,skills,mcp；exec 永远在）")
+    p.add_argument("--mcp-config", default=None,
+                   help="MCP 服务器配置（.yaml/.yml/.json；默认读 ctf/mcp_servers.yaml；"
+                        "--tools 里含 mcp 才挂出工具）")
     p.add_argument("--reasoning-effort", choices=["low", "high", "max"], default=None,
                    help="推理强度（默认 high；环境变量 CICI_REASONING_EFFORT 可覆盖）")
     p.set_defaults(func=cmd_bridge)

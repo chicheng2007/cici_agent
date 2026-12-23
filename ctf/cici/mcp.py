@@ -8,7 +8,7 @@
 为什么不改 core：内核只认 `tools + dispatch`，MCP 只是又一批工具。
 注册进 Registry 之后，模型调用和内置工具没有任何区别。
 
-配置（引擎根下 `mcp_servers.yaml`）：
+配置（引擎根下 `mcp_servers.yaml`，也接受同结构的 `.json`）：
 
     servers:
       - name: filesystem
@@ -281,19 +281,24 @@ class McpHub:
 
 
 def load_config(path: Path | str | None) -> list[McpServerConfig]:
-    """读 mcp_servers.yaml。没有文件就返回空（不报错）。"""
+    """读 MCP 服务器配置：.json 用 json.loads，其余（.yaml/.yml/无后缀）用 yaml.safe_load。
+    JSON 是 YAML 子集，两种写法都认；没有文件就返回空（不报错）。"""
     if not path:
         return []
     p = Path(path)
     if not p.is_file():
         return []
     try:
-        import yaml
-        raw = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
+        text = p.read_text(encoding="utf-8")
+        if p.suffix.lower() == ".json":
+            raw = json.loads(text) or {}
+        else:
+            import yaml
+            raw = yaml.safe_load(text) or {}
     except Exception:
         return []
     out: list[McpServerConfig] = []
-    for item in raw.get("servers") or []:
+    for item in (raw.get("servers") if isinstance(raw, dict) else None) or []:
         cfg = McpServerConfig.from_dict(item)
         if cfg:
             out.append(cfg)

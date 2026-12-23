@@ -52,10 +52,11 @@
 | `0.2.0` | 2026-12-08 | 内核评审（Cici内核评审意见与可行方案.md）落地。骨架未动，只修正确性、返回顺序、 |
 | `0.1.0` | 2026-12-08 | - 内核 cici/core/kernel.py：单线程多轮循环，run(Task) / resume(path) / request_stop() 三个入口。 |
 
-## CTF 版 Cici（agent 线，当前 v0.44.4）
+## CTF 版 Cici（agent 线，当前 v0.45.0）
 
 | 版本 | 日期 | 更新说明 |
 |---|---|---|
+| `0.45.0` | 2026-12-23 | bridge / chat 接 MCP：bridge `ALL_TOOLS` 加 `mcp` + `ToolRuntime.specs_for` 按 `mcp__` 前缀放行；`bridge`/`chat` 新增 `--mcp-config`（YAML/JSON，默认 `ctf/mcp_servers.yaml`）；Session prepare/resume 起 `McpHub`、结束 `close_all`；`mcp.load_config` 显式支持 `.json`；测试 529。 |
 | `0.44.4` | 2026-12-23 | 文档全量勘误（纯文档 PATCH）：重写 ctf/README，修正 KERNEL / CLI / TOOLS / tests/README / docs/README / GAPS / VERSIONING 与历史标注；新增 test_repo_docs 4 条防回归；测试 521。 |
 | `0.44.3` | 2026-12-23 | 内部重构（P2）：`cli/bridge.py`（750 行）拆为 `cli/bridge/` 包（protocol / tools / workspace / session + 兼容 `__init__`）；Session 类接管原 20 个闭包，JSONL 协议/事件/文案不变；测试 517。 |
 | `0.44.2` | 2026-12-23 | 内部重构（P1）：拆 `core/kernel.py`（1348 → 1001）→ `core/context.py`（历史不变量 + 压缩应用）+ `core/guards.py`（L1 RepeatGuard / L2 StageReview / L3 Stagnation）；公开 API/事件/JSONL 不变，内部方法同名薄委托，`_fail_counts` 可读写属性；测试 512。 |
@@ -204,9 +205,9 @@
 |---|---|
 | `core/` | 内核源码 + 20 个历史版本 + 补丁 + 审核文档 |
 | `core/Cici-core-v2.0.0/` | Cici-core v2.0.0（自主维护，对齐 Pi 风格；原版 v1.7.1 不动） |
-| `ctf/` | CTF 版 Cici（当前 v0.44.4） |
+| `ctf/` | CTF 版 Cici（当前 v0.45.0） |
 | `forensics-kit/` | 取证版工程包（MCP 工具层 + 提示词 + 校验器） |
 | `cici_agentui/` | 通用终端聊天前端（Textual，当前 v0.19.0） |
 | `scripts/` | 一键准备 / 启动 TUI（`setup.ps1` / `start-tui.ps1` / `setup.sh`） |
-| `tests/` | ctf 测试（521 unittest + 373 pytest）+ fuzz + 出题脚本 |
+| `tests/` | ctf 测试（529 unittest + 373 pytest）+ fuzz + 出题脚本 |
 | `docs/` | 工程文档（KERNEL / TOOLS / CLI / CHANGELOG / GAPS / 观察 / 报告） |

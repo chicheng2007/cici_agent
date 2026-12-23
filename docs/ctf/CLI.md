@@ -1,6 +1,6 @@
 # Cici CLI
 
-> 版本：v0.44.4（ctf v0.44.4）
+> 版本：v0.45.0（ctf v0.45.0）
 > 入口：`python3 -m cici <子命令>`（`tests/ctf/scripts/run_task.py` / `tests/ctf/scripts/probe.py` 保留为兼容包装）
 
 ---
@@ -77,11 +77,15 @@ challenge=misc5 expect='flag{aes_chunk_h1dd3n_0k}' kp_resistant=True
 python3 -m cici chat --workdir ./work
 python3 -m cici chat --task "先看看 data.csv" --workdir ./work
 python3 -m cici chat --workdir ./work --model qwen4-max --steps 60 --cost 2 --seconds 600
+
+# 接 MCP（YAML 或 JSON；默认读 ctf/mcp_servers.yaml）
+python3 -m cici chat --workdir ./work --mcp-config mcp_servers.json
 ```
 
 常用参数：`--workdir`（工作目录，默认 `.`）、`--task`（开场白）、`--check`（自动验收命令，退出码 0 即成功）、
 `--model`、`--tag`、`--steps/--cost/--seconds`（0 / 负数 = 不限）、`--reasoning-effort`、`--force`、`--quiet`、
-`--allow-project-dir`（允许工作目录是含 `cici/` 或 `.git/` 的目录）。
+`--allow-project-dir`（允许工作目录是含 `cici/` 或 `.git/` 的目录）、
+`--mcp-config`（MCP 配置 `.yaml/.yml/.json`，默认 `ctf/mcp_servers.yaml`；有配置即挂 `mcp__*` 工具）。
 
 ### bridge
 
@@ -101,8 +105,11 @@ python3 -m cici bridge --workdir ./work --model deepseek-flash [--multi 3] [--to
 - stdin `{"type":"resume","tag":"chat-…"}`：切到已有 `runs/<tag>` 续跑（`tag` 是 `runs/` 下的目录名，
   不带路径）；被切走的会话不 emit `finished`（改发 `已载入 runs/<tag>（N 条历史），继续。` status）；
   `kernel.resume` 会立刻调一次模型（同 `cici resume` 语义）；tag 不存在时发 fatal 但进程不退出。
-- `--tools <逗号分隔>`：初始工具开关（默认 `py,elf_evidence,skills`；可选 `files,py,elf_evidence,disasm,http,pty,skills`；
-  `exec` 永远在）。
+- `--tools <逗号分隔>`：初始工具开关（默认 `py,elf_evidence,skills`；
+  可选 `files,py,elf_evidence,disasm,http,pty,skills,mcp`；`exec` 永远在）。
+- MCP：`--mcp-config <path>` 指定配置（`.yaml` / `.yml` / `.json`，默认读 `ctf/mcp_servers.yaml`）；
+  当前工具集含 `mcp`（如 `--tools py,mcp` 或运行中切换工具集）才挂出 `mcp__<server>__<tool>`；
+  `/resume` 切到另一 workspace 时重建 hub；会话结束关闭子进程；启动失败只发 status，不中断会话。
 - stdin `{"type":"setting","key":"self_tools","on":true}`：开关「Agent 自己改工具」（默认关；未知 key 忽略）；
   打开时单 agent 会话挂 `update_tools` 工具，agent 可用 `{"tools":[...]}` 自改本会话工具集（会替换列表；
   非法参数返回错误文本不崩）；若当前工具含 `skills` 还挂 `save_skill`（写技能到用户目录并立即生效）；

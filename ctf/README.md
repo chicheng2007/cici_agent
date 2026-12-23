@@ -2,7 +2,7 @@
 
 本地运行的 CTF 解题 agent。给它一个题目目录，它自己看文件、跑命令、写脚本、拿 flag。
 
-**当前版本 v0.44.4**（ctf 版 Cici；详见 [`docs/ctf/CHANGELOG.md`](../docs/ctf/CHANGELOG.md)）。
+**当前版本 v0.45.0**（ctf 版 Cici；详见 [`docs/ctf/CHANGELOG.md`](../docs/ctf/CHANGELOG.md)）。
 配套：TUI 前端 `../cici_agentui/`（AgentUI）、Python 内核 `../core/`（v1.7.1 / v2.0.0，见文末相关项目）。
 
 ---
@@ -42,6 +42,7 @@ TUI 速览：`/help` · `/clear` · `/restart` · `/reload` · `/resume [tag]` �
 `/multi <N|off>` · `/model [名字]` · `/settings` · `/update` · `/login [平台]` · `/quit`。
 支持忙线插话、`/resume` 选择菜单、`/model` 运行中换模型、`/settings` 的 `self_tools`（agent 自改工具/技能），
 详见 [`../cici_agentui/README.md`](../cici_agentui/README.md)。
+TUI 走 bridge 接 MCP：启动 bridge 加 `--mcp-config <yaml|json>`，并在 `--tools` 里含 `mcp`（或运行中切工具集）才挂出 MCP 工具。
 
 ---
 
@@ -82,8 +83,8 @@ TUI 里也可以直接 `/login` 选平台粘贴 key（写进 `ctf/.env`，`Ctrl+
 | 命令 | 作用 |
 |---|---|
 | `run` | 跑一个 challenge（A/B/C 三档 hint、`--model`、`--multi N`、`--steps/--cost/--seconds`、`--temperature`、`--repeats`、`--no-escape`、`--stagnation`、`--dry`、`--force`） |
-| `chat` | 交互式对话（模型答完停下，等你说下一句；`/exit` 结束；带 `--workdir` / `--task` / `--check` / `--model` / `--steps` 等） |
-| `bridge` | JSONL over stdio —— 给 TUI / 桌面端用的桥（支持 `user` / `cancel` / `budget` / `multi` / `model` / `resume` / `setting` / `tools` / `exit`） |
+| `chat` | 交互式对话（模型答完停下，等你说下一句；`/exit` 结束；带 `--workdir` / `--task` / `--check` / `--model` / `--steps` / `--mcp-config` 等） |
+| `bridge` | JSONL over stdio —— 给 TUI / 桌面端用的桥（支持 `user` / `cancel` / `budget` / `multi` / `model` / `resume` / `setting` / `tools` / `exit`；`--mcp-config` 接 MCP） |
 | `batch` | 扫目录跑所有 challenge |
 | `compare` | 对比若干 run 的指标 |
 | `report` | 从 transcript 重建 writeup |
@@ -96,6 +97,8 @@ TUI 里也可以直接 `/login` 选平台粘贴 key（写进 `ctf/.env`，`Ctrl+
   `--cost C` 按 C/N 分摊，先出 flag 即软停其余，汇总写 `runs/multi-<tag>.json`。
 - `chat` / `bridge` 的单 agent 交互会话自动挂上下文压缩；bridge 还支持 `--tools` / `settings` /
   运行中 `/model` / `/resume`，`self_tools` 打开后挂 `update_tools` / `save_skill`。
+- MCP：`run` / `batch` / `bridge` / `chat` 均支持 `--mcp-config`（`.yaml` / `.yml` / `.json`，默认读 `ctf/mcp_servers.yaml`）；
+  bridge 当前工具集含 `mcp`（如 `--tools py,mcp`）才挂出 `mcp__<server>__<tool>`，chat 有配置即挂；配置示例见 `ctf/mcp_servers.yaml`。
 - `--steps <= 0` 表示不限；预算默认不限，只有 `challenge.yaml` 写了或 CLI 显式给才生效。
 - 完整参数与协议示例见 [`docs/ctf/CLI.md`](../docs/ctf/CLI.md)。
 
@@ -151,10 +154,10 @@ ctf/
 - `../core/Cici-core-v2.0.0/` —— Cici-core v2.0.0（自主维护，对齐 Pi 风格；thinking 回传 / `bash`·`read`·`write`·`edit`）
 - `../cici_agentui/` —— 通用终端聊天前端（TUI，agentui v0.19.0；经 `cici bridge` 接入）
 - `../forensics-kit/` —— 取证版 Cici 的工程包（MCP 工具层 + 提示词层）
-- `../tests/` —— ctf 的测试工具（521 + 373 用例、fuzz、脚本、bench 基线；unit 含 4 条文档防回归）
+- `../tests/` —— ctf 的测试工具（529 + 373 用例、fuzz、脚本、bench 基线；unit 含 4 条文档防回归）
 - `../docs/` —— 工程文档（KERNEL / TOOLS / CLI / CHANGELOG / 观察 / 报告 / 审核 / GAPS）
 
-> 测试：`cd ctf && python3 -m unittest discover -s ../tests/ctf/unit`（521 用例）+
+> 测试：`cd ctf && python3 -m unittest discover -s ../tests/ctf/unit`（529 用例）+
 > `python3 -m pytest ../tests/ctf/legacy -q`（373 用例）；agentui 105 与 core v2 277+11 另见 [`../tests/README.md`](../tests/README.md)。
 
 License: MIT，见仓库根 [LICENSE](../LICENSE)。
