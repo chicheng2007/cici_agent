@@ -21,6 +21,7 @@
   {"type": "budget", "steps": 60}   运行时改预算（steps/cost/seconds 任选；0/null = 不限）
   {"type": "multi", "n": 3}         设多 solver 并行（N>=2 启用；0/1 关，默认关）
   {"type": "model", "name": "qwen4-max"} 切换本会话模型（运行中生效）
+  {"type": "mcp"}                   查询 MCP 状态（bridge 回一条 status）
   {"type": "resume", "tag": "<tag>"} 续跑已有 run（tag 是 ctf/runs/ 下的目录名，不带路径）
   {"type": "setting", "key": "self_tools", "on": true}  开关 TUI 设置（Agent 自己改工具）
   {"type": "tools", "list": ["py", "disasm"]}           替换当前工具集
@@ -116,6 +117,10 @@ def encode_multi(n: int) -> str:
 
 def encode_model(name: str) -> str:
     return json.dumps({"type": "model", "name": name}, ensure_ascii=False) + "\n"
+
+
+def encode_mcp() -> str:
+    return json.dumps({"type": "mcp"}, ensure_ascii=False) + "\n"
 
 
 def encode_resume(tag: str) -> str:

@@ -1,10 +1,12 @@
 """适配器单测：demo 回显 + 通用子进程协议适配。"""
 from __future__ import annotations
 
+import io
 import sys
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 from agentui import protocol
 from agentui.adapters import CiciBridgeBackend, DemoBackend, SubprocessJsonlBackend
@@ -211,6 +213,16 @@ def test_cici_bridge_cancel_soft_stops_and_ends_session(tmp_path):
           and "已请求中断" in e["data"]["text"])
     time.sleep(0.2)
     assert backend._proc is None or backend._proc.poll() is not None
+
+
+def test_query_mcp_writes_mcp_line():
+    for cls in (SubprocessJsonlBackend, CiciBridgeBackend):
+        backend = cls([sys.executable, "-c", "pass"])
+        sin = io.StringIO()
+        backend._proc = SimpleNamespace(poll=lambda: None, stdin=sin)
+        backend.query_mcp()
+        assert sin.getvalue() == '{"type": "mcp"}\n'
+        assert protocol.encode_mcp() == '{"type": "mcp"}\n'
 
 
 def test_default_cwd_points_to_ctf():

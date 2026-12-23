@@ -2,7 +2,7 @@
 
 本地运行的 CTF 解题 agent。给它一个题目目录，它自己看文件、跑命令、写脚本、拿 flag。
 
-**当前版本 v0.45.0**（ctf 版 Cici；详见 [`docs/ctf/CHANGELOG.md`](../docs/ctf/CHANGELOG.md)）。
+**当前版本 v0.46.0**（ctf 版 Cici；详见 [`docs/ctf/CHANGELOG.md`](../docs/ctf/CHANGELOG.md)）。
 配套：TUI 前端 `../cici_agentui/`（AgentUI）、Python 内核 `../core/`（v1.7.1 / v2.0.0，见文末相关项目）。
 
 ---
@@ -39,7 +39,7 @@ python3 -m agentui --adapter cici --cwd ../ctf \
 ```
 
 TUI 速览：`/help` · `/clear` · `/restart` · `/reload` · `/resume [tag]` · `/step <N|off>` ·
-`/multi <N|off>` · `/model [名字]` · `/settings` · `/update` · `/login [平台]` · `/quit`。
+`/multi <N|off>` · `/model [名字]` · `/mcp` · `/settings` · `/update` · `/login [平台]` · `/quit`。
 支持忙线插话、`/resume` 选择菜单、`/model` 运行中换模型、`/settings` 的 `self_tools`（agent 自改工具/技能），
 详见 [`../cici_agentui/README.md`](../cici_agentui/README.md)。
 TUI 走 bridge 接 MCP：启动 bridge 加 `--mcp-config <yaml|json>`，并在 `--tools` 里含 `mcp`（或运行中切工具集）才挂出 MCP 工具。
@@ -152,12 +152,12 @@ ctf/
 
 - `../core/` —— Python 内核（v1.7.1）完整版：源码 + 历史版本 + 补丁 + 文档
 - `../core/Cici-core-v2.0.0/` —— Cici-core v2.0.0（自主维护，对齐 Pi 风格；thinking 回传 / `bash`·`read`·`write`·`edit`）
-- `../cici_agentui/` —— 通用终端聊天前端（TUI，agentui v0.19.0；经 `cici bridge` 接入）
+- `../cici_agentui/` —— 通用终端聊天前端（TUI，agentui v0.20.0；经 `cici bridge` 接入）
 - `../forensics-kit/` —— 取证版 Cici 的工程包（MCP 工具层 + 提示词层）
-- `../tests/` —— ctf 的测试工具（529 + 373 用例、fuzz、脚本、bench 基线；unit 含 4 条文档防回归）
+- `../tests/` —— ctf 的测试工具（533 + 373 用例、fuzz、脚本、bench 基线；unit 含 4 条文档防回归）
 - `../docs/` —— 工程文档（KERNEL / TOOLS / CLI / CHANGELOG / 观察 / 报告 / 审核 / GAPS）
 
-> 测试：`cd ctf && python3 -m unittest discover -s ../tests/ctf/unit`（529 用例）+
-> `python3 -m pytest ../tests/ctf/legacy -q`（373 用例）；agentui 105 与 core v2 277+11 另见 [`../tests/README.md`](../tests/README.md)。
+> 测试：`cd ctf && python3 -m unittest discover -s ../tests/ctf/unit`（533 用例）+
+> `python3 -m pytest ../tests/ctf/legacy -q`（373 用例）；agentui 108 与 core v2 277+11 另见 [`../tests/README.md`](../tests/README.md)。
 
 License: MIT，见仓库根 [LICENSE](../LICENSE)。

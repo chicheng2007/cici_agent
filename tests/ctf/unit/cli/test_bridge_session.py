@@ -129,6 +129,46 @@ class TestBridgeSession(unittest.TestCase):
         self.assertEqual(row4["kind"], "done")
         self.assertEqual(row4["step"], 5)
 
+    def test_mcp_report_unconfigured(self):
+        s = bridge_mod.Session(_args())
+        text = s.mcp_report()
+        self.assertIn("未配置", text)
+        self.assertIn("--mcp-config", text)
+        self.assertIn("mcp_servers.yaml", text)
+        self.assertIn("update_tools", text)
+
+    def test_mcp_report_hub_states(self):
+        s = bridge_mod.Session(_args())
+        tool = SimpleNamespace(full_name="mcp__echo__echo")
+        hub = SimpleNamespace(
+            servers=[SimpleNamespace(
+                cfg=SimpleNamespace(name="echo", command="python"),
+                tools=[tool])],
+            errors=[],
+            tools=lambda: [tool],
+        )
+        s.mcp_hub = hub
+        s.state["tools"] = ["mcp"]
+        text = s.mcp_report()
+        self.assertIn("echo（python）", text)
+        self.assertIn("mcp__echo__echo", text)
+        self.assertIn("已挂 mcp", text)
+
+        s.state["tools"] = []
+        self.assertIn("未挂", s.mcp_report())
+
+        hub.errors = ["boom"]
+        self.assertIn("错误：boom", s.mcp_report())
+
+    def test_on_mcp_emits_status(self):
+        s = bridge_mod.Session(_args())
+        with mock.patch.object(bridge_mod.session, "_emit") as emit:
+            s.on_mcp()
+        emit.assert_called_once()
+        obj = emit.call_args[0][0]
+        self.assertEqual(obj["kind"], "status")
+        self.assertIn("MCP", obj["data"]["text"])
+
     def test_finished_interrupted(self):
         s = bridge_mod.Session(_args())
         s.tag = "chat-x"

@@ -24,13 +24,14 @@ from cici.skills import MAX_BODY, SkillBook, load_skills
 
 class TestStdinReader(unittest.TestCase):
     def _feed(self, text, on_cancel=None, on_budget=None, on_multi=None,
-              on_resume=None, on_setting=None, on_tools=None, on_model=None):
+              on_resume=None, on_setting=None, on_tools=None, on_model=None,
+              on_mcp=None):
         q: queue.Queue = queue.Queue()
         orig = sys.stdin
         sys.stdin = io.StringIO(text)
         try:
             _stdin_reader(q, on_cancel, on_budget, on_multi, on_resume,
-                          on_setting, on_tools, on_model)
+                          on_setting, on_tools, on_model, on_mcp)
         finally:
             sys.stdin = orig
         items = []
@@ -88,6 +89,22 @@ class TestStdinReader(unittest.TestCase):
             on_model=got.append)
         self.assertEqual(got, ["X", ""])
         self.assertEqual(items, ["hi", None])
+
+    def test_mcp_calls_callback_and_eight_arg_compat(self):
+        got = []
+        items = self._feed('{"type":"mcp"}\n{"type":"user","text":"hi"}\n',
+                           on_mcp=lambda: got.append(1))
+        self.assertEqual(got, [1])
+        self.assertEqual(items, ["hi", None])
+        # 只传 8 个位置参数（不带 on_mcp）也不炸
+        q: queue.Queue = queue.Queue()
+        orig = sys.stdin
+        sys.stdin = io.StringIO('{"type":"mcp"}\n')
+        try:
+            _stdin_reader(q, None, None, None, None, None, None, None)
+        finally:
+            sys.stdin = orig
+        self.assertEqual(q.get_nowait(), None)
 
     def test_resume_calls_callback_and_ignores_empty(self):
         got = []

@@ -105,6 +105,9 @@ class SubprocessJsonlBackend(Backend):
     def set_tools(self, names: list[str]) -> None:
         self._write(protocol.encode_tools(names))
 
+    def query_mcp(self) -> None:
+        self._write(protocol.encode_mcp())
+
     def shutdown(self) -> None:
         proc = self._proc
         if proc is None or proc.poll() is not None:

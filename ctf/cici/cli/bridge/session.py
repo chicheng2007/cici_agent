@@ -165,6 +165,32 @@ class Session:
                 pass
             self.mcp_hub = None
 
+    def mcp_report(self) -> str:
+        """`/mcp` 要看的文本：配置路径 / server 与工具 / 是否已挂出 / 错误 + 配置提示。"""
+        path = self._mcp_config_path()
+        hub = self.mcp_hub
+        enabled = "mcp" in (self.state.get("tools") or [])
+        if hub is None:
+            return (f"MCP：未配置（{path} 里没有启用的 server）\n"
+                    "配置：填 ctf/mcp_servers.yaml（YAML 或 JSON）→ 启动加 --mcp-config <文件> → "
+                    "--tools 里含 mcp 才挂出（或 /settings 开 self_tools，让 agent 用 update_tools 加上）")
+        tools = hub.tools()
+        head = (f"MCP：{path} · {len(hub.servers)} 个 server / {len(tools)} 个工具 · "
+                + ("当前工具集已挂 mcp" if enabled else
+                   "当前工具集未挂（--tools …,mcp，或 /settings 开 self_tools 后 update_tools 加上）"))
+        lines = [head]
+        for s in hub.servers:
+            names = [t.full_name for t in s.tools]
+            lines.append(f"  {s.cfg.name}（{s.cfg.command}）: "
+                         + (", ".join(names) if names else "（无工具）"))
+        if getattr(hub, "errors", None):
+            lines.append("错误：" + "; ".join(hub.errors))
+        return "\n".join(lines)
+
+    def on_mcp(self) -> None:
+        """stdin {"type":"mcp"}：回一条 status（TUI 直接显示）。"""
+        _emit({"kind": "status", "data": {"text": self.mcp_report()}})
+
     # ---------- 事件 / 输入回调
     def forward_event(self, e) -> None:
         kind = getattr(e, "kind", "")
@@ -482,7 +508,7 @@ class Session:
         threading.Thread(target=protocol._stdin_reader,
                          args=(self.inbox, self.on_cancel, self.on_budget,
                                self.on_multi, self.on_resume, self.on_setting,
-                               self.on_tools, self.on_model),
+                               self.on_tools, self.on_model, self.on_mcp),
                          daemon=True).start()
         self.before = workspace._snapshot(self.ws)
         self.instruction = (self.args.task or "").strip()

@@ -12,11 +12,11 @@
 |---|---|---|
 | **`core/`** | **Cici-core：Python 内核**（engine / providers / storage / tools / runtime，277 用例；`history/` 20 个历史版本、`patches/` 20 个补丁、`docs/` 设计说明与 19 份审核；开发者向 · 一行安装默认不含（`--with-core` 或 `git sparse-checkout add core`）） | **v1.7.1** |
 | `core/Cici-core-v2.0.0/` | **Cici-core v2.0.0（自主维护，对齐 Pi 风格）**（thinking 回传 / `bash`·`read`·`write`·`edit` / 输出 50KB·2000 行 / 分段 prompt；原版 v1.7.1 不动；开发者向 · 一行安装默认不含（`--with-core` 或 `git sparse-checkout add core`）） | **v2.0.0** |
-| `ctf/` | **CTF 版 Cici**：完整解题 agent —— `cici/`（内核 + 工具 + 驱动/装配 + 供应商 + CLI）+ 14 道题（11 misc + web1 + 2 crypto）+ 技能（内置 `ctf/skills/` + 用户/agent 自写 `~/.cici/skills/`，同名优先）+ MCP 接线；`--multi N` 多 solver 并行（默认关）、`update_tools` / `save_skill`（`/settings` 的 `self_tools` 打开后才挂）、bridge `/model` 运行中换模型、bridge/chat 自动上下文压缩、内核拆 `context.py` / `guards.py`、bridge 拆包 `cli/bridge/`、文档全量勘误、bridge/chat 接 MCP（`--mcp-config` YAML/JSON） | **v0.45.0** |
+| `ctf/` | **CTF 版 Cici**：完整解题 agent —— `cici/`（内核 + 工具 + 驱动/装配 + 供应商 + CLI）+ 14 道题（11 misc + web1 + 2 crypto）+ 技能（内置 `ctf/skills/` + 用户/agent 自写 `~/.cici/skills/`，同名优先）+ MCP 接线；`--multi N` 多 solver 并行（默认关）、`update_tools` / `save_skill`（`/settings` 的 `self_tools` 打开后才挂）、bridge `/model` 运行中换模型、bridge/chat 自动上下文压缩、内核拆 `context.py` / `guards.py`、bridge 拆包 `cli/bridge/`、文档全量勘误、bridge/chat 接 MCP（`--mcp-config` YAML/JSON）、TUI `/mcp` 查询 MCP 状态 | **v0.46.0** |
 | `forensics-kit/` | **取证版 Cici 用的工程包**（美亚杯 / 数证杯电子取证赛道）：MCP 工具层（6 profile / 31 工具）+ 四角色提示词 + 答案格式校验器（安装默认不含） | — |
-| `cici_agentui/` | **通用终端聊天前端**（Textual，淡蓝×淡紫）：协议 v1 / Backend 接口 / 适配器（demo、通用 JSONL、cici bridge）/ app / menus / update / widgets；命令 `/settings` `/resume` `/multi` `/model` `/login` `/update` `/reload`；忙线中可插话（下一步生效）；设置存 `~/.cici_tui_settings.json`；输入支持多行（Enter 发送 / Ctrl+J·Shift+Enter 换行 / 行尾 `\` 续行）；顶栏右上角实时显示思考/输出计时；图标在 `assets/` | v0.19.0 |
+| `cici_agentui/` | **通用终端聊天前端**（Textual，淡蓝×淡紫）：协议 v1 / Backend 接口 / 适配器（demo、通用 JSONL、cici bridge）/ app / menus / update / widgets；命令 `/settings` `/resume` `/multi` `/model` `/mcp` `/login` `/update` `/reload`；忙线中可插话（下一步生效）；设置存 `~/.cici_tui_settings.json`；输入支持多行（Enter 发送 / Ctrl+J·Shift+Enter 换行 / 行尾 `\` 续行）；顶栏右上角实时显示思考/输出计时；图标在 `assets/` | v0.20.0 |
 | `scripts/` | **一键准备 / 启动 TUI / 单行安装器**：`setup.ps1` / `setup.sh` / `start-tui.ps1` / `install.ps1` / `install.sh`；桌面快捷方式 `Cici TUI.lnk` 带 cici 图标，`start-tui.ps1` 自动切进 Windows Terminal（失败降级，`-NoWt` 关） | — |
-| `tests/` | **ctf 的测试工具**：529 unittest + 373 pytest + fuzz + 出题/验收脚本 + bench 基线（安装默认不含） | — |
+| `tests/` | **ctf 的测试工具**：533 unittest + 373 pytest + fuzz + 出题/验收脚本 + bench 基线（安装默认不含） | — |
 | `docs/` | **工程文档**：CTF 版 Cici 的 KERNEL / TOOLS / CLI / CHANGELOG / 观察 / 报告 / 审核（安装默认不含） | — |
 
 ```
@@ -55,7 +55,7 @@ bash scripts/setup.sh                 # 默认不跑测试；有 tests/ 时加 -
 
 ```
 /help  /clear  /restart  /reload  /resume [tag]  /step <N|off>  /multi <N|off>
-/model [名字]  /settings  /update  /login [平台]  /quit
+/model [名字]  /mcp  /settings  /update  /login [平台]  /quit
 ```
 
 - 输入：`Enter` 发送 · `Ctrl+J` / `Shift+Enter` 换行 · 行尾 `\` + `Enter` 续行 · 粘贴多行原样发出（最高 8 行自适应高度；`/login` 贴 key 切单行遮蔽输入框 `#secret`）；
@@ -63,6 +63,7 @@ bash scripts/setup.sh                 # 默认不跑测试；有 tests/ 时加 -
 - `/reload`：原地重启 TUI（`os.execv`，窗口不关、同 pid/控制台，原参数重放；新代码/设置立即生效）；`/restart` 只重启后端子进程；
 - 插话：agent 干活期间（忙线）输入框仍可用，发的消息立即进后端 inbox、下一步生效（显示 `↪`）；`esc` 仍是中断，`/` 命令（`/step` `/multi`）随时可用；
 - `/model [名字]`：运行中换模型（带参直切；无参弹模型菜单：有 key ✓ / 无 key — / 当前 ●，↑↓/数字/Enter）；
+- `/mcp`：查看 MCP 服务器与工具（配置路径 / server / 工具 / 当前工具集是否已挂出 / 错误与配置提示；走 bridge 查询）；
 - `/resume [tag]`：无参弹会话选择菜单（`ctf/runs/` 下所有 run，`↑↓`/数字/Enter，`q` 取消）；
 - `/multi <N|off>`：多 solver 并行下注（默认关；每 solver 一个方向卡 + 独立工作区/别名，先出 flag 即软停其余）；
 - `/settings`：开关项（目前 `self_tools`：打开后 agent 可调 `update_tools` / `save_skill` 自己改工具与技能，默认关；设置存 `~/.cici_tui_settings.json`，不随 git 更新丢失）；
@@ -96,8 +97,8 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1
    - Windows PowerShell：`powershell -ExecutionPolicy Bypass -File scripts\setup.ps1`
    - 要跑测试加 `--test` / `-Test`（sparse 安装默认不带 `tests/`，`--test` 会提示跳过；要跑先 `git sparse-checkout add tests`）
    - 通过判据（退出码 0；sparse 安装跳过测试属正常）：
-     - Linux / WSL：unittest `529 OK`、legacy `373 passed`、agentui `105 passed`
-     - Windows：unittest 允许若干 skipped（PTY 类只在 POSIX 跑）、legacy `373 passed`、agentui `105 passed`
+     - Linux / WSL：unittest `533 OK`、legacy `373 passed`、agentui `108 passed`
+     - Windows：unittest 允许若干 skipped（PTY 类只在 POSIX 跑）、legacy `373 passed`、agentui `108 passed`
    - 之后一律用 `.venv` 里的 python：`.venv/bin/python`（WSL）/ `.venv\Scripts\python.exe`（Windows）
 
 2. **填 API key**（必须向用户要，不要自己编）
@@ -180,7 +181,7 @@ Textual TUI（淡蓝 × 淡紫）。核心只认 protocol 规范化事件，后�
 ```bash
 pip install pytest
 cd ctf
-python3 -m unittest discover -s ../tests/ctf/unit    # 529 用例
+python3 -m unittest discover -s ../tests/ctf/unit    # 533 用例
 python3 -m pytest ../tests/ctf/legacy -q            # 373 用例
 ```
 

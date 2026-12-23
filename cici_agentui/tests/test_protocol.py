@@ -93,6 +93,11 @@ def test_encode_model():
         "type": "model", "name": "deepseek-flash"}
 
 
+def test_encode_mcp():
+    assert protocol.encode_mcp() == '{"type": "mcp"}\n'
+    assert json.loads(protocol.encode_mcp()) == {"type": "mcp"}
+
+
 def test_encode_resume():
     assert json.loads(protocol.encode_resume("t1")) == {"type": "resume", "tag": "t1"}
     assert protocol.encode_resume("t1") == '{"type": "resume", "tag": "t1"}\n'

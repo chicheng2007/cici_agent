@@ -2,6 +2,19 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本约定见 `VERSIONING.md`。
 
+## [0.46.0] - 2026-12-23
+
+**feat(mcp)：TUI `/mcp` 查询 MCP 状态 —— bridge stdin 新增 `{"type":"mcp"}` → 回一条 status（配置路径 / server 与工具 / 是否已挂出 / 错误 + 配置提示）；`_stdin_reader` 加第 9 个可选回调 `on_mcp`（原 8 个位置参数调用不变）；AgentUI v0.20.0 新增 `/mcp` 命令、`protocol.encode_mcp()`、`Backend.query_mcp()` 与子进程适配器透传。**
+ctf unittest 529 → 533（+4），agentui 105 → 108（+3），pytest 373、Cici-core v2.0.0 277（+11 subtests）不变。
+
+### 新能力
+
+- `ctf/cici/cli/bridge/protocol.py`：协议 docstring 加 `{"type":"mcp"}`；`_stdin_reader(..., on_mcp=None)` 第 9 个可选回调，收到 `mcp` 调 `on_mcp()`
+- `ctf/cici/cli/bridge/session.py`：`Session.mcp_report()`（配置路径 / server 与工具 / 当前工具集是否已挂 mcp / 错误 + 配置提示）、`on_mcp()` 发 `status`；`run()` 启动 stdin 线程传入 `self.on_mcp`；`/resume` 换 hub 后报告自动跟随
+- `cici_agentui` v0.20.0：`protocol.encode_mcp()`、`Backend.query_mcp()`（默认 no-op）、`SubprocessJsonlBackend.query_mcp()` 写 `{"type":"mcp"}`；`COMMANDS` 加 `mcp`、`/mcp` 调 `_cmd_mcp()`（查询提示 + 不支持兜底提示）；`/help` 自动包含
+- 测试：ctf 529 → 533（`_stdin_reader` on_mcp / 8 参数兼容、`mcp_report` 未配置 / 假 hub 已挂未挂与 errors、`on_mcp` status）；agentui 105 → 108（protocol `encode_mcp`、adapter `query_mcp` 写行、smoke `/mcp` 调后端 + `/help` 含 mcp）
+- 文档：CLI.md bridge stdin 加 `mcp` 行；cici_agentui README 加 `/mcp` 与协议行；根 README/CHANGELOG、tests/README、ctf/README、KERNEL/GAPS/TOOLS 计数与版本同步
+
 ## [0.45.0] - 2026-12-23
 
 **feat(mcp)：bridge / chat 接入 MCP —— bridge `ALL_TOOLS` 加 `mcp`、`ToolRuntime.specs_for` 按 `mcp__` 前缀放行动态 MCP 工具；`bridge` / `chat` 新增 `--mcp-config`（默认读 `ctf/mcp_servers.yaml`）；Session 在 prepare / resume 起 `McpHub` 并传 `build(..., mcp=hub)`，会话结束 `close_all`；`mcp.load_config` 显式支持 `.json`（其余按 YAML 读）。**

@@ -144,6 +144,7 @@
 | `0.44.3` | 内部重构：`cli/bridge.py` 拆成 `cli/bridge/` 包（protocol / tools / workspace / session + 兼容门面 `__init__.py`）；`Session` 类接管原 20 个闭包与 nonlocal；JSONL 协议/事件/文案不变 |
 | `0.44.4` | 文档全量勘误（9 处过时 / 自相矛盾）：重写 ctf/README，更新 KERNEL/CLI/TOOLS/tests/README/docs/README/GAPS/VERSIONING，PLAN/REPORT 标历史；新增 test_repo_docs 4 条防回归 |
 | `0.45.0` | bridge / chat 接 MCP：bridge `ALL_TOOLS` 加 `mcp` + `mcp__` 前缀放行；`--mcp-config`（YAML/JSON）；Session prepare/resume 起 `McpHub`、结束 `close_all`；`load_config` 显式支持 `.json` |
+| `0.46.0` | TUI `/mcp` 查询 MCP 状态：bridge stdin `{"type":"mcp"}` → status 报告（配置 / server / 工具 / 是否挂出 / 错误）；`_stdin_reader` 第 9 可选回调 `on_mcp`；AgentUI v0.20.0 `/mcp` + `encode_mcp` + `query_mcp` |
 
 **未来工作不预分配版本号。** 下一版叫什么、是 MINOR 还是 PATCH，等做完、看它到底动了什么再定。
 预先写 `0.x.0` 会让文档出现一堆实际不存在的版本，对着它核对只会误导。

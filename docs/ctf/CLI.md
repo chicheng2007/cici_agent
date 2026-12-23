@@ -1,6 +1,6 @@
 # Cici CLI
 
-> 版本：v0.45.0（ctf v0.45.0）
+> 版本：v0.46.0（ctf v0.46.0）
 > 入口：`python3 -m cici <子命令>`（`tests/ctf/scripts/run_task.py` / `tests/ctf/scripts/probe.py` 保留为兼容包装）
 
 ---
@@ -121,6 +121,8 @@ python3 -m cici bridge --workdir ./work --model deepseek-flash [--multi 3] [--to
 - stdin `{"type":"model","name":"qwen4-max"}`：运行中切换本会话模型（缺 key 发 status 报错且不改；
   同 provider 只更新 `llm.model`；换 provider 或 key 变化时重建 LLM 并替换 `kernel.llm`；下一步生效）。
   `/resume` 优先用原 run 的 model，否则沿用当前 `state["model"]`；同时同步 `compactor.llm` 与 `context_tokens`。
+- stdin `{"type":"mcp"}`：查询 MCP 状态，回一条 `status`（配置路径 / server 与工具 / 当前工具集
+  是否已挂 mcp / 错误 + 配置提示；`/resume` 换 hub 后自动跟随）。
 - 自动上下文压缩：bridge / `cici chat` 的单 agent 交互会话挂 `drivers.compact.Compactor`（按模型上下文窗口触发，
   `CONTEXT_TOKENS`）；超窗口时把较早历史压成摘要，成功后注入宿主状态（`step / cwd / solved / failed_routes`）。
   bridge 把内核 `compacted` 事件转成 status：`上下文已压缩：before → after 条`（失败为 `压缩未生效`）。

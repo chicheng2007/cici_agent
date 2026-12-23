@@ -65,6 +65,7 @@ class ScriptedBackend(Backend):
         self.settings_calls: list[tuple] = []
         self.tools_calls: list[list[str]] = []
         self.models: list[str] = []
+        self.mcp_queries = 0
         self.shutdowns = 0
 
     def start(self, on_event) -> None:
@@ -101,6 +102,9 @@ class ScriptedBackend(Backend):
 
     def set_model(self, name: str) -> None:
         self.models.append(name)
+
+    def query_mcp(self) -> None:
+        self.mcp_queries += 1
 
     def shutdown(self) -> None:
         self.shutdowns += 1
@@ -758,6 +762,32 @@ def test_step_command_shows_current_and_usage():
             assert backend.budgets == []
             texts = [str(s.content) for s in app.query(Static)]
             assert any("用法：/step <N|off>" in t for t in texts)
+
+    _run(run())
+
+
+def test_mcp_command_queries_backend_and_help_lists_it():
+    from agentui.app import COMMANDS
+    assert "mcp" in [c[0] for c in COMMANDS]
+    backend = ScriptedBackend()
+    app = AgentUI(backend=backend)
+
+    async def run():
+        async with app.run_test(size=(100, 30)) as pilot:
+            await pilot.pause()
+            entry = app.query_one("#entry", ChatInput)
+            entry.value = "/mcp"
+            await pilot.press("enter")
+            await pilot.pause()
+            assert backend.mcp_queries == 1
+            texts = [str(s.content) for s in app.query(Static)]
+            assert any("查询 MCP" in t for t in texts)
+
+            entry.value = "/help"
+            await pilot.press("enter")
+            await pilot.pause()
+            texts = [str(s.content) for s in app.query(Static)]
+            assert any("/mcp" in t for t in texts)
 
     _run(run())
 

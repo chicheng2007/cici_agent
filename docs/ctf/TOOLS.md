@@ -1,6 +1,6 @@
 # Cici 工具层设计
 
-> 对应 ctf v0.45.0（2026-12-23），**已实现**（`cici/tools/`；工具层单测 `tests/ctf/unit/tools/`）
+> 对应 ctf v0.46.0（2026-12-23），**已实现**（`cici/tools/`；工具层单测 `tests/ctf/unit/tools/`）
 > 关联：`KERNEL.md`（内核契约）、`PLAN.md`（产品方案）
 > 目标：四个工具足够 CTF，输出格式保证国模能读懂且不会撑爆上下文。
 
@@ -39,7 +39,7 @@
 | `skill` | 不带 `name` 列技能、带 `name` 取正文（v0.13.0 两个并成一个） | `skills` |
 | `save_skill` | 新增/覆盖一条用户技能（写 `~/.cici/skills/<name>.md`，立即生效；仅 bridge 且 `self_tools` 开 + 工具含 `skills`；v0.41.0） | `skills` + `self_tools` |
 | `get_hint` | 分步提示（`hint_library` 非空才有） | `hint` |
-| MCP 工具 | `mcp__<server>__<tool>`；run / batch / bridge(TUI) / chat 均支持；配置 `--mcp-config`（YAML 或 JSON，默认 `ctf/mcp_servers.yaml`） | `mcp`（bridge 需选中；chat 有配置即挂） |
+| MCP 工具 | `mcp__<server>__<tool>`；run / batch / bridge(TUI) / chat 均支持；配置 `--mcp-config`（YAML 或 JSON，默认 `ctf/mcp_servers.yaml`）；TUI `/mcp` 查状态 | `mcp`（bridge 需选中；chat 有配置即挂） |
 
 14 题 challenge.yaml 未改（v0.30.0）；想保留旧的文件工具体验，在 `tools:` 里加 `files`。
 工具越少，模型选错的概率越低（国模在 >6 时开始选错）。
@@ -393,7 +393,7 @@ kernel = Kernel(llm=llm, dispatch=dispatch, tools=specs, ...)
 | `cici/tools/disasm.py` | `disasm`：后端降级反汇编，ELF e_machine 识别，64KB 切片 + limit（v0.23.0） |
 | `cici/tools/pwnkit_ev/` | vendored pwnkit evidence 层：`elfread.py` ELF 解析 + `probe.py` 探测编排，纯标准库、只读不执行（v0.12.0） |
 
-测试：全量在 `tests/ctf/`（unittest 529 + pytest 373 = 902 passed；agentui 105 另算；PTY 仅 POSIX）；
+测试：全量在 `tests/ctf/`（unittest 533 + pytest 373 = 906 passed；agentui 108 另算；PTY 仅 POSIX）；
 工具层单测在 `tests/ctf/unit/tools/`，不经内核、直接调 dispatch。
 演示：`python3 tests/ctf/scripts/demo_tools.py`。
 

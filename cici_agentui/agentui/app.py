@@ -66,6 +66,7 @@ COMMANDS = [
     ("step", "<N|off>", "临时设步数上限（本会话）"),
     ("multi", "<N|off>", "多 solver 并行（off = 关，默认关）"),
     ("model", "[名字]", "切换本会话的模型（无参：菜单；如 /model qwen4-max）"),
+    ("mcp", "", "查看 MCP 服务器与工具（配置/挂载状态）"),
     ("settings", "", "设置（↑↓ 选 · Enter/数字 切换 · q 退出）"),
     ("update", "", "git pull 更新仓库（重启 TUI 生效）"),
     ("login", "[平台]", "配置 API key / 设默认 API"),
@@ -512,6 +513,8 @@ class AgentUI(App):
             self._cmd_multi(arg.strip())
         elif name == "model":
             self._cmd_model(arg.strip())
+        elif name == "mcp":
+            self._cmd_mcp()
         elif name == "settings":
             self._open_settings_chooser()
         elif name == "update":
@@ -767,6 +770,15 @@ class AgentUI(App):
             self._open_model_chooser()
             return
         self._apply_model(name)
+
+    def _cmd_mcp(self) -> None:
+        self._sys(f"[{DIM}]· 查询 MCP …[/]")
+        try:
+            self.backend.query_mcp()
+        except Exception as exc:
+            self._sys(f"[{ERR}]查询 MCP 失败: {escape(str(exc))}[/]", ERR, "sys-err")
+            return
+        self._sys(f"[{DIM}]（若 2 秒内无输出：该后端不支持 MCP 查询；bridge 需 ctf ≥ v0.46.0）[/]")
 
     # ---------- /settings 菜单 ----------
     def _settings_row(self, i: int, key: str, hi: bool) -> str:

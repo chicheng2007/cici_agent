@@ -54,6 +54,8 @@ python -m agentui --adapter cici \
 cici bridge 在 multi 模式下每条用户消息独立 fan-out、无跨轮记忆，`/multi off` 回单 agent 交互保留连续对话）。
 `/model [名字]` 运行中切换本会话模型（经 `{"type":"model","name":...}` 发给后端）：带名字直接切；
 无参弹出模型选择菜单（列出各平台模型，配了 key 标 `✓`、没配标 `—`、当前模型标 `●`，`↑↓`/数字/Enter 选择，`q`/Esc 取消）。
+`/mcp` 查看 MCP 状态（发 `{"type":"mcp"}` 给后端，cici bridge 回一条 status：配置路径 / server 与工具 /
+当前工具集是否已挂出 / 错误与配置提示；`/resume` 换 hub 后自动跟随；后端不支持时只显示查询提示）。
 `/resume [tag]` 续跑已有 run（`tag` 是 `ctf/runs/` 下的目录名，经 `{"type":"resume","tag":"<tag>"}`
 发给后端；cici bridge 会切到那条历史并立刻续跑一次模型，旧会话不显示“会话已结束”；tag 不存在只报 fatal 不退出）。
 不带 tag 时会弹出可续跑记录菜单（按 mtime 倒序的滚动窗口：`↑↓` 选、数字或 Enter 确认、`q`/Esc 取消，
@@ -129,6 +131,7 @@ agent 干活期间（忙线）也可以直接发消息 = **插话**：消息立�
 `{"type":"cancel"}`、`{"type":"budget","steps":N,"cost":...,"seconds":...}`（字段可省；0/null = 不限）、
 `{"type":"multi","n":N}`（设多 solver 并行；0/1 = 关）、
 `{"type":"model","name":"qwen4-max"}`（切换本会话模型）、
+`{"type":"mcp"}`（查询 MCP 状态；bridge 回一条 status）、
 `{"type":"resume","tag":"<tag>"}`（续跑 `ctf/runs/<tag>`；tag 不带路径）、
 `{"type":"setting","key":"self_tools","on":true}`（开关 TUI 设置）、
 `{"type":"tools","list":["py","disasm"]}`（替换当前工具集）、`{"type":"shutdown"}`。
@@ -153,6 +156,7 @@ agent 干活期间（忙线）也可以直接发消息 = **插话**：消息立�
   `/multi` 发 `{"type":"multi","n":N}`（bridge v0.36.0 起认）：每条用户消息独立 fan-out 多 solver。
   `/resume` 发 `{"type":"resume","tag":"<tag>"}`（bridge v0.38.0 起认）：切到已有 run 续跑，
   被切走的会话不 emit finished（改发 loaded status；续跑会立刻调一次模型）。
+  `/mcp` 发 `{"type":"mcp"}`（bridge v0.46.0 起认）：bridge 回一条 status（配置 / server / 工具 / 挂载状态 / 错误）；
   `/settings` 发 `{"type":"setting","key":"self_tools","on":...}`（bridge v0.40.0 起认）；READY 时
   把本地保存的 settings/tools 同步给 bridge，收到 `tools` 事件落盘（bridge `--tools` 定初始工具集）。
   `--adapter cici` 未指定 `--cwd` 时默认指向仓库的 `ctf/`。
@@ -180,6 +184,6 @@ AgentUI(backend=MyBackend()).run()
 python -m pytest tests/ -q
 ```
 
-当前 105 条（protocol 16 + adapters 11 + pilot 冒烟 39 + update 8 + commands 10 + envfile 5 + menus 8 + multiline 5 + timer 3）。
+当前 108 条（protocol 17 + adapters 12 + pilot 冒烟 40 + update 8 + commands 10 + envfile 5 + menus 8 + multiline 5 + timer 3）。
 
 License: MIT，见仓库根 [LICENSE](../LICENSE)。
