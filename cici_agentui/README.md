@@ -46,7 +46,8 @@ python -m agentui --adapter cici \
 
 `/help` · `/clear` · `/restart` · `/reload` · `/quit`；
 `/reload` 在当前进程里原地重启 TUI（`os.execv` 换一份新进程映象：窗口不关、同 pid / 控制台，
-原命令行参数原样重放；新代码与新设置立即生效）。与 `/restart` 的区别：`/restart` 只重启后端子进程
+原命令行参数经环境变量 `AGENTUI_RELOAD_ARGS`（JSON）传入，Windows 带引号的 `--backend` 也不会被拆坏；
+新代码与新设置立即生效）。与 `/restart` 的区别：`/restart` 只重启后端子进程
 （TUI 进程和已加载代码不变）；`/reload` 重启整个 TUI 进程，`/update` 拉完代码后用它生效，不用 `/quit` 再开。
 `/step <N|off>` 临时设当前会话步数上限（`/step off` 或 `/step 0` 回不限；`/step` 看当前），
 经 `{"type":"budget","steps":N}` 发给后端（cici bridge 下一步生效；`/restart` 后回到 CLI 参数）。
@@ -199,6 +200,6 @@ AgentUI(backend=MyBackend()).run()
 python -m pytest tests/ -q
 ```
 
-当前 131 条（protocol 19 + adapters 18 + pilot 冒烟 54 + update 8 + commands 11 + envfile 5 + menus 8 + multiline 5 + timer 3）。
+当前 133 条（protocol 19 + adapters 18 + pilot 冒烟 54 + update 8 + commands 13 + envfile 5 + menus 8 + multiline 5 + timer 3）。
 
 License: MIT，见仓库根 [LICENSE](../LICENSE)。

@@ -165,10 +165,11 @@
 | `0.2.0` | 2026-12-08 | 内核评审（Cici内核评审意见与可行方案.md）落地。骨架未动，只修正确性、返回顺序、 |
 | `0.1.0` | 2026-12-08 | - 内核 cici/core/kernel.py：单线程多轮循环，run(Task) / resume(path) / request_stop() 三个入口。 |
 
-## AgentUI（TUI 线，当前 v0.24.1）
+## AgentUI（TUI 线，当前 v0.24.2）
 
 | 版本 | 日期 | 更新说明 |
 |---|---|---|
+| `0.24.2` | 2026-12-23 | 修 Windows `/reload` 失效：`_reexec` 的 `os.execv` argv 固定为 `python -m agentui`（无空格无引号），原参数 JSON 经环境变量 `AGENTUI_RELOAD_ARGS` 传给新进程，`main()` 取出即清并还原 argv（Windows CRT 不再拆坏带引号的 `--backend`）；测试 131 → 133。 |
 | `0.24.1` | 2026-12-23 | 修 cici 适配器丢 speaker：`translate_line` 的 assistant / tool 保留 `speaker` 字段 → `/team` 群聊里队友发言（`◆ verify#0`）不再消失/被并进主 agent 气泡；`reasoning` 行不再当灰字打印；测试 127 → 131。 |
 | `0.24.0` | 2026-12-23 | `/settings` 加 `computer_use`「Computer Use（窗口操控）」（默认关）：`settings.DEFAULTS` 加 `computer_use: false`，菜单第三项；打开后 bridge 给 agent 挂 `window` 工具（仅 Windows，会动鼠标键盘）；测试 125 → 127。 |
 | `0.23.0` | 2026-12-24 | `/team` 改群聊模式：`/team`/`on`/`off`/`status`/`cancel`/`<角色> <任务>`；删除无参角色菜单与任务输入阶段；`team_mode` / `team_cancel` 后端接口；assistant/tool 带 speaker 时显示 `◆ recon#0` 且不污染主流式；READY 重置团队模式；测试 120 → 125。 |
@@ -219,7 +220,7 @@
 | `core/Cici-core-v2.0.0/` | Cici-core v2.0.0（自主维护，对齐 Pi 风格；原版 v1.7.1 不动） |
 | `ctf/` | CTF 版 Cici（当前 v0.50.0） |
 | `forensics-kit/` | 取证版工程包（MCP 工具层 + 提示词 + 校验器） |
-| `cici_agentui/` | 通用终端聊天前端（Textual，当前 v0.24.1） |
+| `cici_agentui/` | 通用终端聊天前端（Textual，当前 v0.24.2） |
 | `scripts/` | 一键准备 / 启动 TUI（`setup.ps1` / `start-tui.ps1` / `setup.sh`） |
 | `tests/` | ctf 测试（566 unittest + 373 pytest）+ fuzz + 出题脚本 |
 | `docs/` | 工程文档（KERNEL / TOOLS / CLI / CHANGELOG / GAPS / 观察 / 报告） |

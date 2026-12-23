@@ -140,3 +140,37 @@ def test_computer_use_setting_default_off(tmp_path):
     from agentui import settings
     assert settings.DEFAULTS["computer_use"] is False
     assert settings.load_settings(tmp_path / "none.json")["computer_use"] is False
+
+
+def test_reexec_passes_args_via_env(monkeypatch):
+    import json, os, sys
+    from agentui import __main__ as M
+    nasty = ['--adapter', 'cici', '--backend',
+             '"D:\\piwork\\ccagent\\.venv\\Scripts\\python.exe" -m cici bridge '
+             '--workdir "C:\\Users\\cc\\cici-workspace" --model deepseek-flash']
+    monkeypatch.setattr(sys, "argv", ["agentui", *nasty])
+    seen = {}
+
+    def fake_execv(path, argv):
+        seen["path"], seen["argv"] = path, argv
+        raise SystemExit(0)
+
+    monkeypatch.setattr(M.os, "execv", fake_execv)
+    monkeypatch.delenv(M.RELOAD_ENV, raising=False)
+    try:
+        M._reexec()
+    except SystemExit:
+        pass
+    assert seen["argv"] == [sys.executable, "-m", "agentui"]
+    assert json.loads(os.environ[M.RELOAD_ENV]) == nasty
+    monkeypatch.delenv(M.RELOAD_ENV, raising=False)
+
+
+def test_main_restores_argv_from_reload_env(monkeypatch, capsys):
+    import json, os
+    from agentui import __main__ as M
+    monkeypatch.setenv(M.RELOAD_ENV, json.dumps(["--print-protocol"]))
+    assert M.main() == 0
+    out = capsys.readouterr().out
+    assert out.strip()                                     # --print-protocol 有输出 = 参数被还原
+    assert M.RELOAD_ENV not in os.environ                  # 取出即清

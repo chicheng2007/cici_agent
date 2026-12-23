@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import shlex
 import sys
@@ -10,6 +11,8 @@ from pathlib import Path
 from . import __version__, protocol
 from .adapters import CiciBridgeBackend, DemoBackend, SubprocessJsonlBackend
 from .app import AgentUI
+
+RELOAD_ENV = "AGENTUI_RELOAD_ARGS"
 
 
 def _default_cwd() -> str | None:
@@ -38,6 +41,15 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    if argv is None:                                 # 只认「命令行没给 argv」
+        raw = os.environ.pop(RELOAD_ENV, None)       # 取出即清，避免再被读到
+        if raw:
+            try:
+                loaded = json.loads(raw)
+            except (json.JSONDecodeError, ValueError):
+                loaded = None
+            if isinstance(loaded, list):
+                argv = [str(x) for x in loaded]
     args = build_parser().parse_args(argv)
     if args.print_protocol:
         print(protocol.protocol_document())
@@ -69,15 +81,29 @@ def main(argv: list[str] | None = None) -> int:
     return 0
 
 
+def _reload_args(argv: list[str] | None = None) -> list[str]:
+    return list(sys.argv[1:] if argv is None else argv)
+
+
 def _reexec_argv(argv: list[str] | None = None) -> list[str]:
-    """原地重启的命令行：python -m agentui <原来的参数>（可测的纯函数）。"""
-    args = list(sys.argv[1:] if argv is None else argv)
-    return [sys.executable, "-m", "agentui", *args]
+    """完整命令行（POSIX 直接可用；保留给旧测试/旧调用）。"""
+    return [sys.executable, "-m", "agentui", *_reload_args(argv)]
 
 
 def _reexec() -> int:
+    """原地重启 TUI。
+
+    exec 的 argv 固定为 `python -m agentui`（无空格无引号）；原参数 JSON 放环境变量
+    AGENTUI_RELOAD_ARGS 传过去 —— Windows 的 os.execv 走 CRT 拼命令行，会把含空格+引号
+    的参数（如 --backend "D:\\py.exe" -m cici bridge …）拆坏。
+    """
+    args = _reload_args()
+    if args:
+        os.environ[RELOAD_ENV] = json.dumps(args, ensure_ascii=False)
+    else:
+        os.environ.pop(RELOAD_ENV, None)
     try:
-        os.execv(sys.executable, _reexec_argv())
+        os.execv(sys.executable, [sys.executable, "-m", "agentui"])
     except OSError as exc:
         print(f"[agentui] 重启失败（{exc}），请手动重新打开", file=sys.stderr)
         return 1
