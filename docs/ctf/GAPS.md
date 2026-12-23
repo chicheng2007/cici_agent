@@ -65,7 +65,6 @@
 
 > 站点仓库 `chicheng2007.github.io`（首页 / `cici_agent/` 项目页 / `blog/` + `style.css` 已上线）。
 > 2026-12-20 已完成视觉升级与内容同步（assets 图标 + og.png、双主题、特性卡片、v0.41.0 / agentui v0.14.0、blog v0.41）。
-> 2026-12-21：Cici 官方角色页 `cici_community/`（Cici·呲 · 女仆形态档案馆）已上线，首页 / `cici_agent` 页加入口。
 
 - [x] **favicon**：`assets/favicon.ico`（由 cici-icon.ico 复制）+ `assets/cici-icon.svg`；所有页面 `<head>` 加
       favicon.ico / svg 图标 / apple-touch-icon（透明 256）。
