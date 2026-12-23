@@ -483,7 +483,7 @@ kernel = Kernel(llm=llm, dispatch=dispatch, tools=specs, ...)
 | `cici/tools/win_uia_host.ps1` | 纯 ASCII PowerShell 5.1 UIA 宿主：JSON 行协议 + list/focus/tree/invoke/setval/type/keys/clip/click/shot；树预算/折叠/q 过滤/模态标记（v0.50.0） |
 | `cici/tools/window_tool.py` | `window` 工具：9 动作、树/列表渲染、invoke/click/type/key 后 delta 校验、剪贴板恢复、6KB 截断（v0.50.0，仅 Windows，`/settings` computer_use 门控） |
 
-测试：全量在 `tests/ctf/`（unittest 566 + pytest 373 = 939 passed；agentui 127 另算；PTY 仅 POSIX）；
+测试：全量在 `tests/ctf/`（unittest 566 + pytest 373 = 939 passed；agentui 131 另算；PTY 仅 POSIX）；
 工具层单测在 `tests/ctf/unit/tools/`（含 `test_win_host.py` 假进程注入、`test_window_tool.py` 假 host），
 不经内核、直接调 dispatch。
 演示：`python3 tests/ctf/scripts/demo_tools.py`。

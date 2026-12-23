@@ -5,12 +5,14 @@ finished …），但负载字段不同，必须在这里翻译成 protocol 规�
 
   cici bridge 输出                              规范化事件
   ------------------------------------------    ------------------------------------
-  {"kind":"assistant","data":{"content":...}}   assistant  data:{"text": ...}
-  {"kind":"tool_start","data":{"name","arguments"}}  tool  data:{"name","brief"}
+  {"kind":"assistant","data":{"content":...}}   assistant  data:{"text": ..., "speaker"?: ...}
+  {"kind":"tool_start","data":{"name","arguments"}}  tool  data:{"name","brief", "speaker"?: ...}
   {"kind":"fatal","data":{"error":...}}         error      data:{"text": ...}
   {"kind":"awaiting_input","data":{"text"}}     ask        interface 不再重复展示
   {"kind":"finished","data":{...汇总...}}       丢弃（内核 done 已经结束过回合）
   {"kind":"user_input",...}                     丢弃（界面已渲染用户消息）
+
+reasoning / step_start / tool_end(无错) / finished / user_input 丢弃。
 
 输入方向：{"type":"user","text"}、{"type":"exit"}、{"type":"cancel"}、{"type":"multi","n":N}、{"type":"resume","tag":"…"}。
 cancel 是软停：bridge 调 kernel.request_stop()，当前模型调用/工具跑完这一步后内核发
@@ -75,6 +77,9 @@ def translate_line(line: str) -> Optional[dict]:
     # 该步只是模型调用开始，没有展示价值
     if raw == "step_start":
         return None
+    # 思考文本：内核只给 200 字预览，进 TUI 是灰字噪音，不展示
+    if raw == "reasoning":
+        return None
     if raw == "tool_end":
         if data.get("error"):
             return {"kind": protocol.STATUS, "data": {
@@ -89,14 +94,23 @@ def translate_line(line: str) -> Optional[dict]:
         text = "" if content is None else str(content)
         if not text:
             return None
-        return {"kind": protocol.ASSISTANT, "data": {"text": text}}
+        out = {"kind": protocol.ASSISTANT, "data": {"text": text}}
+        spk = str(data.get("speaker") or "").strip()
+        if spk:
+            out["data"]["speaker"] = spk      # 群聊队友发言（如 verify#0）→ App 走 _append_member
+        return out
 
     if kind == protocol.TOOL:
         name = str(data.get("name") or "?")
         brief = data.get("brief")
         if brief is None:
             brief = _brief(data.get("arguments"))
-        return {"kind": protocol.TOOL, "data": {"name": name, "brief": str(brief).strip()}}
+        out = {"kind": protocol.TOOL,
+               "data": {"name": name, "brief": str(brief).strip()}}
+        spk = str(data.get("speaker") or "").strip()
+        if spk:
+            out["data"]["speaker"] = spk      # App 在行首加 ◆ verify#0
+        return out
 
     if kind == protocol.ERROR:
         text = data.get("text") or data.get("error") or ""

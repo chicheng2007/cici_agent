@@ -158,12 +158,12 @@ ctf/
 
 - `../core/` —— Python 内核（v1.7.1）完整版：源码 + 历史版本 + 补丁 + 文档
 - `../core/Cici-core-v2.0.0/` —— Cici-core v2.0.0（自主维护，对齐 Pi 风格；thinking 回传 / `bash`·`read`·`write`·`edit`）
-- `../cici_agentui/` —— 通用终端聊天前端（TUI，agentui v0.24.0；经 `cici bridge` 接入）
+- `../cici_agentui/` —— 通用终端聊天前端（TUI，agentui v0.24.1；经 `cici bridge` 接入）
 - `../forensics-kit/` —— 取证版 Cici 的工程包（MCP 工具层 + 提示词层）
 - `../tests/` —— ctf 的测试工具（566 + 373 用例、fuzz、脚本、bench 基线；unit 含 4 条文档防回归）
 - `../docs/` —— 工程文档（KERNEL / TOOLS / CLI / CHANGELOG / 观察 / 报告 / 审核 / GAPS）
 
 > 测试：`cd ctf && python3 -m unittest discover -s ../tests/ctf/unit`（566 用例）+
-> `python3 -m pytest ../tests/ctf/legacy -q`（373 用例）；agentui 127 与 core v2 277+11 另见 [`../tests/README.md`](../tests/README.md)。
+> `python3 -m pytest ../tests/ctf/legacy -q`（373 用例）；agentui 131 与 core v2 277+11 另见 [`../tests/README.md`](../tests/README.md)。
 
 License: MIT，见仓库根 [LICENSE](../LICENSE)。

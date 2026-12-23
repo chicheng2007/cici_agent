@@ -125,6 +125,29 @@ def test_cici_translate_drops_summary_and_echo():
     assert ready["data"]["label"] == "cici · deepseek-flash"
 
 
+def test_cici_translate_keeps_speaker_for_team():
+    out = translate_line(json.dumps({"kind": "assistant", "data": {
+        "text": "结论", "speaker": "verify#0"}}))
+    assert out == {"kind": "assistant", "data": {"text": "结论", "speaker": "verify#0"}}
+
+
+def test_cici_translate_main_assistant_has_no_speaker():
+    out = translate_line(json.dumps({"kind": "assistant", "step": 2, "data": {
+        "content": "主 agent 回答", "tool_calls": [], "synthetic": False}}))
+    assert out == {"kind": "assistant", "data": {"text": "主 agent 回答"}}
+
+
+def test_cici_translate_tool_keeps_speaker():
+    out = translate_line(json.dumps({"kind": "tool", "data": {
+        "name": "exec", "brief": "", "speaker": "verify#0"}}))
+    assert out == {"kind": "tool", "data": {"name": "exec", "brief": "", "speaker": "verify#0"}}
+
+
+def test_cici_translate_drops_reasoning():
+    assert translate_line(json.dumps({"kind": "reasoning", "step": 1, "data": {
+        "text": "The user wants..."}})) is None
+
+
 CICI_BRIDGE_SRC = """
 import json, sys
 for line in sys.stdin:

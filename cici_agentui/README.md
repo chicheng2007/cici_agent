@@ -170,7 +170,8 @@ agent 干活期间（忙线）也可以直接发消息 = **插话**：消息立�
   被切走的会话不 emit finished（改发 loaded status；续跑会立刻调一次模型）。
   `/mcp` 发 `{"type":"mcp"}`（bridge v0.46.0 起认）：bridge 回一条 status（配置 / server / 工具 / 挂载状态 / 错误）；
   `/team` 发 `{"type":"team","action":...}`（bridge v0.47.0 / v0.49.0 起认）：on / off / cancel / spawn / status，
-  群聊队友发言经 assistant/tool 的 speaker 字段显示为 `◆ recon#0`；
+  cici 适配器保留 assistant/tool 的 `speaker` 字段（不丢），群聊队友发言显示为 `◆ recon#0`；`reasoning` /
+  `step_start` / `tool_end`（无错）/ `finished` / `user_input` 丢弃；
   `/settings` 发 `{"type":"setting","key":"self_tools"|"team"|"computer_use","on":...}`（bridge v0.40.0 / v0.48.0 / v0.50.0 起认）；READY 时
   把本地保存的 settings/tools 同步给 bridge，收到 `tools` 事件落盘（bridge `--tools` 定初始工具集）。
   `--adapter cici` 未指定 `--cwd` 时默认指向仓库的 `ctf/`。
@@ -198,6 +199,6 @@ AgentUI(backend=MyBackend()).run()
 python -m pytest tests/ -q
 ```
 
-当前 127 条（protocol 19 + adapters 14 + pilot 冒烟 54 + update 8 + commands 11 + envfile 5 + menus 8 + multiline 5 + timer 3）。
+当前 131 条（protocol 19 + adapters 18 + pilot 冒烟 54 + update 8 + commands 11 + envfile 5 + menus 8 + multiline 5 + timer 3）。
 
 License: MIT，见仓库根 [LICENSE](../LICENSE)。
