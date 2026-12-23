@@ -17,34 +17,26 @@
 """
 from __future__ import annotations
 
-import copy
+import copy  # noqa: F401 — tests patch cici.core.kernel.copy; context shares module
 import json
-import re
 import queue
-import statistics
 import time
 import uuid
-from collections import Counter, deque
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Protocol
 
+from . import context, guards
+from .context import (ORPHAN_TEXT, _is_subsequence, _unit_ids, apply_before_call,
+                      as_tool_call, check_rewrite, heal_orphan_tool_calls,
+                      initial_messages, units_of, verify_pairing)
 from .events import Event
+from .guards import SIG_STOP as _SIG_STOP, call_sig, cmd_signature, looks_failed
 from .llm import LLMError, extract_usage, sanitize, tool_calls_of
 from .record import FORMAT_VERSION, FormatError, Recorder, load_state
 
-ORPHAN_TEXT = "[未执行：run 已中止，此调用没有结果]"
-
 #: 这些工具必须串行执行（交互式会话有状态，并行会互相踩）
 SEQUENTIAL_TOOLS = {"session", "pty", "pty_session"}
-
-#: 命令特征提取时忽略的高频词（Python 关键字、常用模块名之外的功能词）
-_SIG_STOP = {
-    "import", "from", "print", "open", "read", "write", "file", "for", "while",
-    "def", "return", "with", "as", "if", "else", "elif", "try", "except",
-    "python", "python3", "bin", "usr", "echo", "cat", "the", "and", "not",
-    "true", "false", "none", "self", "len", "str", "int", "bytes",
-}
 
 
 class LLM(Protocol):
@@ -163,171 +155,6 @@ class Result:
         return round(self.cache_hit_tokens / total, 4) if total else 0.0
 
 
-# ---------------------------------------------------------------- 不变量工具
-def heal_orphan_tool_calls(msgs: list[dict]) -> list[dict]:
-    """给所有没有应答的 tool_calls 补哨兵 tool 消息。
-
-    从后往前扫每一个 assistant-with-tool_calls（不是只补最后一个），
-    插在该 assistant 的 tool 块末尾，保持顺序与 id 一致。
-    """
-    inserts: list[tuple[int, int, dict]] = []
-    for i in range(len(msgs) - 1, -1, -1):
-        m = msgs[i]
-        if not isinstance(m, dict):
-            continue
-        calls = m.get("tool_calls")
-        if m.get("role") != "assistant" or not isinstance(calls, list) or not calls:
-            continue
-        j = i + 1
-        while j < len(msgs) and isinstance(msgs[j], dict) and msgs[j].get("role") == "tool":
-            j += 1
-        answered = {msgs[k].get("tool_call_id") for k in range(i + 1, j)
-                    if isinstance(msgs[k], dict)}
-        for c in calls:
-            if not isinstance(c, dict):
-                continue
-            cid = c.get("id") or ""
-            if cid in answered:
-                continue
-            inserts.append((j, len(inserts), {
-                "role": "tool",
-                "tool_call_id": cid,
-                "name": (c.get("function") or {}).get("name", "")
-                        if isinstance(c.get("function"), dict) else "",
-                "content": ORPHAN_TEXT,
-            }))
-    added: list[dict] = []
-    # 同一位置有多个哨兵时，按原顺序倒着插，插完才是正序（insert 会右推）
-    for pos, order, msg in sorted(inserts, key=lambda x: (-x[0], -x[1])):
-        msgs.insert(pos, msg)
-        added.append(msg)
-    return added
-
-
-def verify_pairing(msgs: list[dict]) -> str | None:
-    """检查 tool_call 与 tool 消息是否自洽。返回问题描述或 None。"""
-    open_calls: list[str] = []
-    for i, m in enumerate(msgs):
-        if not isinstance(m, dict):
-            continue
-        role = m.get("role")
-        if role == "assistant":
-            calls = m.get("tool_calls")
-            for c in (calls if isinstance(calls, list) else []):
-                if isinstance(c, dict):
-                    open_calls.append(c.get("id") or f"?{i}")
-        elif role == "tool":
-            cid = m.get("tool_call_id")
-            if cid in open_calls:
-                open_calls.remove(cid)
-            else:
-                return f"第 {i} 条 tool 消息引用了不存在的 tool_call_id={cid}"
-    if open_calls:
-        return f"{len(open_calls)} 个 tool_call 没有对应 tool 消息: {open_calls[:3]}"
-    return None
-
-
-def units_of(msgs: list[dict]) -> list[list[dict]]:
-    """把历史切成不可分割的单元：一个 assistant turn + 它的全部 tool 消息。"""
-    units: list[list[dict]] = []
-    i = 0
-    while i < len(msgs):
-        m = msgs[i]
-        if m.get("role") == "assistant" and m.get("tool_calls"):
-            unit = [m]
-            j = i + 1
-            while j < len(msgs) and msgs[j].get("role") == "tool":
-                unit.append(msgs[j])
-                j += 1
-            units.append(unit)
-            i = j
-        else:
-            units.append([m])
-            i += 1
-    return units
-
-
-def _is_subsequence(kept: list[list[dict]], old: list[list[dict]]) -> bool:
-    """kept 是否按顺序、逐字节相等地出现在 old 里。"""
-    pos = 0
-    for unit in kept:
-        found = False
-        while pos < len(old):
-            if old[pos] == unit:
-                pos += 1
-                found = True
-                break
-            pos += 1
-        if not found:
-            return False
-    return True
-
-
-def _unit_ids(unit: list[dict]) -> set[str]:
-    ids: set[str] = set()
-    for m in unit:
-        if m.get("tool_call_id"):
-            ids.add(str(m["tool_call_id"]))
-        for c in m.get("tool_calls") or []:
-            if c.get("id"):
-                ids.add(str(c["id"]))
-    return ids
-
-
-def check_rewrite(
-    old_msgs: list[dict], new_msgs: list[dict], keep_last_units: int = 0
-) -> tuple[bool, str]:
-    """压缩钩子的合法性检查。返回 (是否接受, how)。
-
-    how ∈ noop / prune / append / prune+append / 拒绝原因。
-
-    允许：保留一段旧单元（逐字节相等、可跳着删整单元）+ 末尾追加若干全新单元。
-    拒绝：中间插入、原地改保留字节、同时删改、追加复用旧 id、删头、破坏 keep_last。
-
-    keep_last_units 比对的是**保留段（kept）的尾部**，不是整条新历史的尾部：
-    否则「保留旧单元 + 追加摘要」这种标准压缩会被追加单元顶掉位置、必然违规。
-    """
-    if new_msgs == old_msgs:
-        return True, "noop"
-
-    old_units = units_of(old_msgs)
-    new_units = units_of(new_msgs)
-    if not new_units:
-        return False, "新历史为空"
-
-    # 头部保护：system 与首条 user 删掉 = 模型失锚或丢掉题面
-    head_len = min(2, len(old_units))
-    if new_units[:head_len] != old_units[:head_len]:
-        return False, "头部单元（system / 首条 user）不可删除或修改"
-
-    old_ids: set[str] = set()
-    for m in old_msgs:
-        old_ids |= _unit_ids([m])
-
-    reasons: list[str] = []
-    for split in range(len(new_units), -1, -1):
-        kept, added = new_units[:split], new_units[split:]
-        if any(_unit_ids(unit) & old_ids for unit in added):
-            reasons.append("追加单元复用了旧的 tool_call id")
-            continue
-        if not _is_subsequence(kept, old_units):
-            reasons.append("保留部分不是旧单元的按序子集（可能原地改了字节）")
-            continue
-        if keep_last_units:
-            k = min(keep_last_units, len(old_units), len(kept))
-            if kept[-k:] != old_units[-k:]:
-                reasons.append(f"最近 {keep_last_units} 个旧单元必须原样保留")
-                continue
-        if not added:
-            return True, "prune"
-        if kept == old_units:
-            return True, "append"
-        return True, "prune+append"
-
-    uniq = list(dict.fromkeys(reasons))
-    return False, "；".join(uniq) or "既不是删除整单元，也不是合法的末尾追加"
-
-
 # ---------------------------------------------------------------- 内核
 class Kernel:
     DEFAULT_SYSTEM = (
@@ -392,7 +219,6 @@ class Kernel:
         #: True 时把 assistant 的 reasoning_content 回放进历史（DeepSeek 多轮思考链）；
         #: 需显式开启，默认保持旧行为（reasoning 只记 event）。
         self.replay_reasoning = replay_reasoning
-        self._stuck_streak = 0
         self._escape_texts: set[str] = set()
         self.strict_resume = strict_resume
         self.keep_last_units = keep_last_units
@@ -405,13 +231,13 @@ class Kernel:
         self.await_timeout = await_timeout
         #: L1：相同工具+参数连续失败 N 次后硬拦截（0 = 关闭）
         self.repeat_block_after = max(0, int(repeat_block_after or 0))
-        self._fail_counts: dict[tuple[str, str], int] = {}
         #: L2：每 N 次工具结果做一次阶段复核（0 = 关闭）
         self.review_every = max(0, int(review_every or 0))
-        self._review_window: deque[tuple[tuple[str, str], bool]] = deque(
-            maxlen=self.review_every or 1)
-        self._tool_results = 0
-        self._last_review_at = 0
+        self._repeat = guards.RepeatGuard(self.repeat_block_after)
+        self._stage = guards.StageReview(self.review_every)
+        self._stag = guards.Stagnation(window=stagnation_window,
+                                       threshold=stagnation_threshold,
+                                       similarity=self.stagnation_similarity)
         #: C：压缩成功后注入宿主状态（返回 dict；0 参或接收 step 的 callable 均可）
         self.state_facts = state_facts
         #: L3：非交互下连续 N 次答完但无新成功证据 → stalled（0 = 关闭）
@@ -429,11 +255,17 @@ class Kernel:
         self._stop = False
         self._solved: bool = False
         self._solved_answer: str | None = None
-        self._recent: deque[str] = deque(maxlen=max(1, stagnation_window or 0))
-        self._recent_sigs: list[set[str]] = []
-        self._last_tool: str = ""
         self._meter_blind = 0
         self._pending_usage: list[tuple[str, dict]] = []
+
+    # ---------- 兼容属性（外部直接读写的旧字段）
+    @property
+    def _fail_counts(self) -> dict:
+        return self._repeat.counts
+
+    @_fail_counts.setter
+    def _fail_counts(self, value) -> None:
+        self._repeat.counts = value
 
     # ---------- 外部控制
     def request_stop(self) -> None:
@@ -474,10 +306,8 @@ class Kernel:
         self._solved = False
         self._solved_answer = None
         self._wrapped = False
-        self._fail_counts = {}
-        self._review_window.clear()
-        self._tool_results = 0
-        self._last_review_at = 0
+        self._repeat.reset()
+        self._stage.reset()
         self._answer_streak = 0
         try:
             msgs = self._initial_messages(task)
@@ -812,8 +642,8 @@ class Kernel:
             run_tail.append(m)
             got = True
         if got:
-            self._recent_sigs.clear()
-            self._stuck_streak = 0
+            self._stag.recent_sigs.clear()
+            self._stag.streak = 0
         return msgs
 
     def _await_user(self, step: int, last_text: str, cost: float,
@@ -844,8 +674,8 @@ class Kernel:
             if not text.strip():
                 continue
             self._emit("user_input", step, text=text[:200])
-            self._recent_sigs.clear()
-            self._stuck_streak = 0
+            self._stag.recent_sigs.clear()
+            self._stag.streak = 0
             return {"role": "user", "content": text}
 
     # ---------- 续跑
@@ -900,105 +730,18 @@ class Kernel:
 
     # ---------- 内部
     def _initial_messages(self, task: Task) -> list[dict]:
-        if task.resume_from:
-            msgs = load_state(task.resume_from)["messages"]
-            if msgs:
-                # JSONL 即真相：不再重复插 system；只在老格式缺 system 时补一条
-                if msgs[0].get("role") != "system":
-                    msgs.insert(0, {"role": "system", "content": self.system})
-                    self._record("message", 0, msgs[0])
-                return msgs
-        msgs = [{"role": "system", "content": self.system}]
-        if task.instruction:
-            msgs.append({"role": "user", "content": task.instruction})
-        if self.recorder:
-            for m in msgs:
-                self._record("message", 0, m)
-        return msgs
+        return context.initial_messages(self.system, task.instruction,
+                                        resume_from=task.resume_from,
+                                        record=self._record)
 
     def _as_tool_call(self, c: dict) -> dict:
-        """把合成调用规范成 assistant.tool_calls 的形状。
-
-        arguments 用**已经解析过的对象**，不用 raw：
-        `<tool_call>` 的 raw 是外层 envelope、`Action:` 的 raw 带前导换行，
-        直接抄会把 envelope 当成工具参数（R1 的 400 故障换个入口复发）。
-        """
-        args = c.get("arguments")
-        raw = args if isinstance(args, str) else json.dumps(args or {}, ensure_ascii=False)
-        return {"id": c["id"], "type": "function",
-                "function": {"name": c["name"], "arguments": raw}}
+        return context.as_tool_call(c)
 
     def _apply_before_call(self, msgs: list[dict], step: int) -> list[dict]:
-        """压缩钩子（契约）。
-
-        - 钩子不改历史就 ``return msgs``（同一个对象）→ noop 快路径：不 deepcopy、
-          不 check_rewrite / verify_pairing、不 emit/record compacted。
-        - 钩子返回新 list **或**原地改过（结构变了）→ 才拿调用前的浅拷贝做快照深拷、
-          走原有校验，通过后 recorder.checkpoint 开新 epoch。
-        """
-        before = list(msgs)              # 浅拷贝：只复制引用，O(N) 不复制内容
-        try:
-            new_msgs = self.before_call(msgs)
-        except Exception as e:
-            err = f"{type(e).__name__}: {e}"
-            self._emit("compacted", step, ok=False, error=err)
-            self._record("compacted", step, {"ok": False, "error": err})
-            return before
-        if (new_msgs is msgs and len(before) == len(msgs)
-                and all(a is b for a, b in zip(before, msgs))):
-            return msgs                                  # 快路径：钩子没动历史（noop）
-        if not isinstance(new_msgs, list) or not new_msgs:
-            err = "before_call 必须返回非空 list"
-            self._emit("compacted", step, ok=False, error=err)
-            self._record("compacted", step, {"ok": False, "error": err})
-            return before
-        snapshot = copy.deepcopy(before)                 # 只有真要压缩才深拷贝
-        ok, how = check_rewrite(snapshot, new_msgs, self.keep_last_units)
-        if not ok:
-            self._emit("compacted", step, ok=False, error=how)
-            self._record("compacted", step, {"ok": False, "error": how})
-            return before
-
-        problem = verify_pairing(new_msgs)
-        if problem:
-            # 不接受破坏配对的历史：让模型 400 比拒绝更糟
-            self._emit("compacted", step, ok=False, error=problem)
-            self._record("compacted", step, {"ok": False, "error": problem})
-            return before
-
-        if how == "noop":
-            self._emit("compacted", step, ok=True, how="noop", before=len(snapshot), after=len(snapshot))
-            return before
-
-        # C：压缩成功后注入宿主状态；旧宿主状态只留最新一条
-        if self.state_facts is not None:
-            try:
-                try:
-                    facts = self.state_facts()
-                except TypeError:
-                    facts = self.state_facts(step)
-            except Exception:
-                facts = {}
-            if facts:
-                try:
-                    body = json.dumps(facts, ensure_ascii=False)
-                except Exception:
-                    body = str(facts)
-                tail_msg = {"role": "user", "content": "【宿主状态】" + body}
-                new_msgs = [
-                    m for m in new_msgs
-                    if not (isinstance(m, dict) and m.get("role") == "user"
-                            and str(m.get("content") or "").startswith("【宿主状态】"))
-                ] + [tail_msg]
-
-        epoch = None
-        if self.recorder:
-            epoch = self.recorder.checkpoint(new_msgs, step)   # 快照 + 开新 epoch
-        self._emit("compacted", step, ok=True, how=how, before=len(snapshot),
-                   after=len(new_msgs), epoch=epoch)
-        self._record("compacted", step, {"ok": True, "how": how, "before": len(snapshot),
-                                         "after": len(new_msgs), "epoch": epoch})
-        return new_msgs
+        return context.apply_before_call(
+            msgs, step, before_call=self.before_call, state_facts=self.state_facts,
+            keep_last_units=self.keep_last_units, recorder=self.recorder,
+            emit=self._emit, record=self._record)
 
     def _chat_with_retry(self, msgs: list[dict], step: int,
                          tools: list[dict] | None = None) -> dict:
@@ -1058,68 +801,30 @@ class Kernel:
 
     @staticmethod
     def _call_sig(c: dict) -> tuple[str, str]:
-        args = c.get("arguments")
-        try:
-            a = json.dumps(args or {}, sort_keys=True, ensure_ascii=False, default=str)
-        except Exception:
-            a = str(args)
-        return (str(c.get("name") or ""), a)
+        return guards.call_sig(c)
 
     @staticmethod
     def _looks_failed(c: dict, result: str) -> bool:
-        """失败判定：参数错 / 工具抛异常 / 结果头 400 字内有 exit=N 且 N != 0。"""
-        if c.get("parse_error"):
-            return True
-        if not isinstance(result, str):
-            return False
-        if result.startswith("工具执行失败:"):
-            return True
-        m = re.search(r"\bexit=(-?\d+)", result[:400])
-        return bool(m and int(m.group(1)) != 0)
+        return guards.looks_failed(c, result)
+
+    @staticmethod
+    def _cmd_signature(c: dict) -> set[str]:
+        return guards.cmd_signature(c)
 
     def _repeat_blocked(self, c: dict) -> str | None:
-        if not self.repeat_block_after:
-            return None
-        n = self._fail_counts.get(self._call_sig(c), 0)
-        if n >= self.repeat_block_after:
-            return (f"工具未执行：相同工具参数（{c.get('name')}）已连续失败 {n} 次。"
-                    "不要原样重复；先检查环境/参数/前置条件，或改变假设后再试。")
-        return None
+        return self._repeat.blocked(c)
 
     def _note_result(self, c: dict, result: str) -> None:
-        if not self.repeat_block_after:
-            return
-        k = self._call_sig(c)
-        if self._looks_failed(c, result):
-            self._fail_counts[k] = self._fail_counts.get(k, 0) + 1
-        else:
-            self._fail_counts.pop(k, None)      # 成功一次就清零
+        self._repeat.note(c, result)
 
     def _note_stage_tool(self, c: dict, result: str) -> None:
-        if not self.review_every:
-            return
-        self._tool_results += 1
-        self._review_window.append((self._call_sig(c), self._looks_failed(c, result)))
+        self._stage.note(c, result)
 
     def _maybe_stage_review(self, msgs: list[dict], step: int) -> list[dict]:
-        if not self.review_every or len(self._review_window) < self.review_every:
+        text = self._stage.review(step)
+        if not text:
             return msgs
-        if self._tool_results - self._last_review_at < self.review_every:
-            return msgs
-        self._last_review_at = self._tool_results
-        keys = [k for k, _ in self._review_window]
-        dup = max(Counter(keys).values(), default=0)
-        fails = sum(1 for _, failed in self._review_window if failed)
-        if dup < 3 and fails < 4:
-            return msgs
-        msg = {
-            "role": "user",
-            "content": (
-                f"【阶段复核】最近 {len(self._review_window)} 次工具调用："
-                f"重复 {dup}、失败 {fails}。先用一句话写清「当前假设 / 已排除 / "
-                "下一步最小验证动作」，再继续。"
-            ),
-        }
+        msg = {"role": "user", "content": text}
         self._record("message", step, msg)
         return msgs + [msg]
 
@@ -1127,66 +832,14 @@ class Kernel:
         return {"role": "tool", "tool_call_id": c["id"], "name": c["name"], "content": ORPHAN_TEXT}
 
     def _track_repeat(self, c: dict, result: str) -> int:
-        """原地打转的观测：最近 stagnation_window 次里，同工具+同参数+同结果出现几次。
-
-        `stagnation_window < 2` 时窗口装不下第二次出现，repeat_count 恒为 0
-        —— 等价于关闭该观测，不报错。想真看到重复，至少设 3。
-        """
-        if not self.stagnation_window:
-            return 0
-        key = f"{c['name']}:{hash(json.dumps(c.get('arguments'), sort_keys=True, ensure_ascii=False))}:{hash(result)}"
-        self._recent.append(key)
-        n = sum(1 for k in self._recent if k == key)
-        return n if n >= 2 else 0
-
-    @staticmethod
-    def _cmd_signature(c: dict) -> set[str]:
-        """命令的「特征词」集合：去掉数字、路径、变量名，只留关键词。
-
-        misc9 的 20 步都是「python3 -c 里 from Crypto.Cipher import AES」的变体——
-        参数 hash 全不同（脚本名 t.py → t19.py），但关键词高度重合。
-        """
-        args = c.get("arguments") or {}
-        # 只认命令类参数；read_file 的 {"path": ...} 不算命令（否则会把文件读取当成"尝试"）
-        cmd = args.get("command") or args.get("cmd") or args.get("script")
-        if not isinstance(cmd, str) or not cmd.strip():
-            return set()
-        words = re.findall(r"[A-Za-z_][A-Za-z_0-9]{2,}", cmd)
-        return {w.lower() for w in words if w.lower() not in _SIG_STOP}
+        return self._stag.repeat_count(c, result)
 
     def _track_stagnation(self, c: dict, step: int) -> int:
-        """维护「命令特征连续相似」的步数，必要时 emit stagnation 事件。
-
-        `_stuck_streak` 无论开关都会更新（escape 钩子要用），
-        `stagnation_threshold` 只控制是否 emit 事件。
-        """
-        if not self.stagnation_threshold and not self.escape_after:
-            return 0
-        self._last_tool = str(c.get("name") or "")
-        sig = self._cmd_signature(c)
-        if not sig:
-            self._recent_sigs.clear()
-            self._stuck_streak = 0
-            return 0
-        self._recent_sigs.append(sig)
-        keep = max(self.stagnation_threshold or 0, 6)
-        self._recent_sigs = self._recent_sigs[-keep:]
-        if len(self._recent_sigs) < 2:
-            self._stuck_streak = 1
-            return 0
-        sims = []
-        for a, b in zip(self._recent_sigs, self._recent_sigs[1:]):
-            union = len(a | b) or 1
-            sims.append(len(a & b) / union)
-        if statistics.median(sims) >= self.stagnation_similarity:
-            self._stuck_streak += 1
-        else:
-            self._stuck_streak = 1
-        if self.stagnation_threshold and self._stuck_streak >= self.stagnation_threshold:
-            self._emit("stagnation", step, streak=self._stuck_streak)
-            self._record("stagnation", step, {"streak": self._stuck_streak})
-            return self._stuck_streak
-        return 0
+        self._stag.threshold = max(0, int(self.stagnation_threshold or 0))
+        self._stag.similarity = self.stagnation_similarity
+        return self._stag.note(c, step, sig_fn=self._cmd_signature,
+                               escape_enabled=bool(self.escape_after),
+                               emit=self._emit, record=self._record)
 
     def _maybe_escape(self, task: Task, msgs: list[dict], step: int,
                       cost: float, usage: dict) -> list[dict]:
@@ -1194,10 +847,10 @@ class Kernel:
         state = {
             "step": step,
             "cost": cost,
-            "stuck": self._stuck_streak,
+            "stuck": self._stag.streak,
             "prompt_tokens": usage.get("prompt_tokens", 0),
             "budget_cost": task.budget.cost,
-            "last_tool": self._last_tool,
+            "last_tool": self._stag.last_tool,
         }
         try:
             text = self.escape_after(state)

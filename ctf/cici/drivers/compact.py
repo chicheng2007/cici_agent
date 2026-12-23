@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import json
 
-from ..core.kernel import units_of
+from ..core.context import units_of
 from ..core.llm import LLMError
 
 SUMMARY_MARKER = "【更早对话的摘要】"

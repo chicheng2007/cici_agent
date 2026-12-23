@@ -1,7 +1,7 @@
 # Cici 内核文档
 
 > 版本：0.6.0（2026-12-08）
-> 对应代码：`cici/core/kernel.py`、`cici/core/llm.py`、`cici/core/events.py`、`cici/core/record.py`
+> 对应代码：`cici/core/kernel.py`、`cici/core/context.py`、`cici/core/guards.py`、`cici/core/llm.py`、`cici/core/events.py`、`cici/core/record.py`
 > 测试：`tests/`（133 用例，`python3 -m unittest discover -s tests`）
 
 **0.4.3 相对 0.4.2**：代码审核（`Cici内核v0.4.2代码审核.md`）的 F1–F4。三条都是上一轮 fix 只覆盖主路径：
@@ -26,6 +26,10 @@
 ```
 cici/
 ├── core/        kernel / llm / events / record（内核本体）
+│   ├── kernel.py   循环 / 分派 / 计费 / solved / 收尾（只留壳与薄委托）
+│   ├── context.py  历史不变量（heal / verify / units / check_rewrite）+ 压缩应用 apply_before_call + 初始消息
+│   ├── guards.py   L1 RepeatGuard / L2 StageReview / L3 Stagnation + call_sig / looks_failed / cmd_signature
+│   └── llm.py / events.py / record.py
 ├── drivers/     ctf（判据 / prompt / writeup / 脱困）、compact（上下文压缩）、assemble（Kernel 唯一装配点）
 ├── tools/       工具层
 ├── cli/         runner / bridge / chat / main / multi / bench / config / probe
@@ -207,6 +211,10 @@ class Result:
 
 > `stagnation_window`：漂动窗口大小。`<= 1` 时窗口装不下第二次出现，`repeat_count` 恒为 0
 > （等价关闭、不报错，容易误以为失效）；想真看到重复信号至少设 3。
+>
+> 防打转守卫实现位于 `cici/core/guards.py`：L1 `RepeatGuard`（相同工具+参数连续失败硬拦截）、
+> L2 `StageReview`（每 N 次工具结果做一次阶段复核）、L3 `Stagnation`（命令特征相似度 streak +
+> 同命令同结果 `repeat_count`）；`kernel.py` 上的同名方法都是薄委托。
 
 ---
 
@@ -263,6 +271,9 @@ while budget.steps is None or step < budget.steps:   # 每轮重读；运行时�
 ---
 
 ## 5. 六条不变量
+
+> 实现位于 `cici/core/context.py`（`heal_orphan_tool_calls` / `verify_pairing` / `units_of` /
+> `check_rewrite` / `apply_before_call`）；`cici/core/kernel.py` 顶部 re-export 旧名。
 
 ### 5.1 每个 tool_call 必有配对 tool 消息
 
@@ -321,6 +332,9 @@ JSONL 即真相；压缩时写 `checkpoint` 快照，重建从最近快照起算
 ---
 
 ## 6. 上下文压缩钩子（before_call）
+
+> 校验与压缩应用实现在 `cici/core/context.py`（`apply_before_call` / `check_rewrite` /
+> `verify_pairing`），内核经同名薄委托 `_apply_before_call` 调用。
 
 ```python
 Kernel(..., before_call=f, keep_last_units=K)

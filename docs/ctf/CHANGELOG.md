@@ -2,6 +2,19 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本约定见 `VERSIONING.md`。
 
+## [0.44.2] - 2026-12-23
+
+**内部重构（P1，不改对外契约）：拆 `core/kernel.py`（1348 → 1001 行）——新增 `core/context.py`（历史不变量 `heal_orphan_tool_calls` / `verify_pairing` / `units_of` / `check_rewrite` + 压缩应用 `apply_before_call` + 初始消息）与 `core/guards.py`（L1 `RepeatGuard` / L2 `StageReview` / L3 `Stagnation` + `call_sig` / `looks_failed` / `cmd_signature`）。公开 API、事件、JSONL 格式、`Kernel.__init__` 签名不变；测试/fuzz 直接调用的内部方法保留同名薄委托；`kernel._fail_counts` 仍是可读写属性。**
+unittest 496 → 512（+16：test_guards 10 + test_context 6），pytest 373、cici_agentui 97、Cici-core v2.0.0 277（+11 subtests）不变。
+
+### 重构
+
+- 新增 `ctf/cici/core/context.py`：历史不变量与 `check_rewrite` 原样搬入；`initial_messages` / `as_tool_call` / `apply_before_call` 纯函数化（`emit` / `record` / `recorder` 由参数传入），noop 快路径、快照深拷、配对校验、`state_facts` 注入与 checkpoint 契约逐字保留
+- 新增 `ctf/cici/core/guards.py`：`SIG_STOP` / `call_sig` / `looks_failed` / `cmd_signature`；三个状态机 `RepeatGuard`（L1 重复失败硬拦截）、`StageReview`（L2 阶段复核）、`Stagnation`（L3 命令相似度 streak + 重复观测）
+- `ctf/cici/core/kernel.py`：顶部 re-export `context` / `guards` 旧名（含 `_is_subsequence` / `_unit_ids` / `_SIG_STOP`）；`_apply_before_call` / `_track_repeat` / `_track_stagnation` / `_note_result` / `_note_stage_tool` / `_maybe_stage_review` / `_repeat_blocked` / `_call_sig` / `_looks_failed` / `_cmd_signature` / `_initial_messages` / `_as_tool_call` 全部改为同名薄委托；`_fail_counts` 为可读写 property；`run()` 重置改走 `_repeat.reset()` / `_stage.reset()`；`_cmd_signature` 经 `sig_fn` 注入仍可被 `mock.patch.object` 替换
+- `ctf/cici/drivers/compact.py`：`units_of` 改从 `..core.context` import（kernel re-export 仍兜底）
+- 测试：新增 `tests/ctf/unit/core/test_guards.py`（10 条）与 `tests/ctf/unit/core/test_context.py`（6 条）；文档 KERNEL.md 模块布局补 context.py / guards.py 与职责、不变量/压缩章节标注新模块路径
+
 ## [0.44.1] - 2026-12-23
 
 **内部重构（P0，不改对外契约）：Kernel 唯一装配点 `drivers/assemble.py`（`Assemble` / `build_kernel` / `swap_llm`），5 处构造全部改走它；provider 知识抽到 `cici/providers.py`（runner 保留 re-export）。行为统一：bridge / chat / cici resume 也挂上压缩 + state_facts；`replay_reasoning` 统一读 `CICI_REPLAY_REASONING`（默认 True），要关设 env=0 或显式传 False。**

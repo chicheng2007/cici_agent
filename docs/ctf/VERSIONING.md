@@ -140,6 +140,7 @@
 | `0.43.1` | 补 pwnkit 署名/许可声明：`THIRD_PARTY_NOTICES.md` 加经作者授权收录节（Cyy0722/ctf `pwnkit` 分支）+ `pwnkit_ev` docstring / README License 段 / 子项目 License 行 + cici_agentui 包元数据（agentui v0.17.1） |
 | `0.44.0` | bridge / chat 接入自动上下文压缩：`compact.state_facts_of` 共用；bridge `_make_kernel` / resume 挂 `Compactor` + `state_facts` + `on_usage`；`/model` 同步 `compactor.llm` / `context_tokens`；`compacted` 事件转 status `上下文已压缩：before → after 条` |
 | `0.44.1` | 内部重构：provider 知识抽到 `cici/providers.py`（runner re-export）；新增 `drivers/assemble.py`（`build_kernel` / `swap_llm` / `Assemble`）作为 `Kernel` 唯一装配点，5 处调用统一（bridge/chat/resume 也挂压缩+state_facts，replay_reasoning 统一读 `CICI_REPLAY_REASONING`） |
+| `0.44.2` | 内部重构：拆 `core/kernel.py` → `core/context.py`（历史不变量 + 压缩应用）+ `core/guards.py`（L1 RepeatGuard / L2 StageReview / L3 Stagnation）；内部方法同名薄委托，`_fail_counts` 保留可读写属性，测试/事件/JSONL 不变 |
 
 **未来工作不预分配版本号。** 下一版叫什么、是 MINOR 还是 PATCH，等做完、看它到底动了什么再定。
 预先写 `0.x.0` 会让文档出现一堆实际不存在的版本，对着它核对只会误导。
