@@ -6,11 +6,9 @@ from __future__ import annotations
 
 import math
 import os
-import re
-import subprocess
+import subprocess  # noqa: F401 — tests patch app_mod.subprocess.run (shared module)
 import threading
 import time
-import urllib.request
 from pathlib import Path
 from typing import Optional
 
@@ -24,16 +22,16 @@ from textual.widgets import Markdown, Static
 
 from . import __version__, envfile, protocol
 from .backend import Backend
+from .menus import SUGGEST_VISIBLE, Menu, suggest_window
 from .runs_list import list_runs
 from .settings import DEFAULTS, load_settings, save_settings
+from .update import (RAW_VERSION_URL, REPO_ROOT, git_check_update, git_pull,
+                     local_ctf_version, remote_version)
 from .widgets import HistoryInput
 
 BLUE = "#7dd3fc"; PURPLE = "#c4b5fd"; DEEP = "#a78bfa"
 DIM = "#6b7290"; TEXT = "#d7e6f5"; ASST = "#ddd6fe"; ERR = "#e88a8a"
 SPINNER = ["✢", "✳", "✶", "✻", "✽"]
-
-#: 命令候选列表的滚动窗口行数（+ 上下提示行 ≤ 8 = #suggest 的 max-height）
-SUGGEST_VISIBLE = 6
 
 # cici TUI logo（来自 assets/ 的 cici-tui-icon.txt，Rich markup）
 # 大号版：4 行 × 14 列，欢迎页 / 启动画面
@@ -129,15 +127,6 @@ def match_commands(text: str) -> list[tuple[str, str, str]]:
     return [c for c in COMMANDS if c[0].startswith(prefix)]
 
 
-def suggest_window(n: int, idx: int, vis: int = SUGGEST_VISIBLE) -> tuple[int, int]:
-    """候选列表滚动窗口：返回 (start, vis)；让高亮项尽量留在窗口内。"""
-    if n <= 0 or vis <= 0:
-        return 0, 0
-    v = min(vis, n)
-    start = max(0, min(idx - v // 2, n - v))
-    return start, v
-
-
 def _build_help() -> str:
     width = max(len(f"/{n}" + (f" {a}" if a else "")) for n, a, _ in COMMANDS) + 2
     lines = [f"[b]{PURPLE}可用命令[/b]"]
@@ -150,113 +139,24 @@ def _build_help() -> str:
 
 HELP_TEXT = _build_help()
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
-
-
-def git_pull(repo: str, timeout: int = 60) -> tuple[bool, str]:
-    """在 repo 里 git pull --ff-only。返回 (ok, 输出/错误)。"""
+def _resume_row(i: int, it: dict, hi: bool) -> str:
+    mark = f"[{BLUE}]›[/]" if hi else " "
+    tag_s = str(it.get("tag") or "")
+    model = str(it.get("model") or "—")
+    if len(model) > 12:
+        model = model[:11] + "…"
+    steps = it.get("steps")
+    steps_s = "—" if steps is None else f"{steps}步"
+    cost = it.get("cost")
     try:
-        r = subprocess.run(["git", "-C", repo, "pull", "--ff-only"],
-                           capture_output=True, text=True, timeout=timeout)
-    except FileNotFoundError:
-        return False, "没装 git"
-    except subprocess.TimeoutExpired:
-        return False, f"git pull 超时（{timeout}s）"
-    out = ((r.stdout or "") + (r.stderr or "")).strip()
-    return r.returncode == 0, out[-400:]
-
-
-RAW_VERSION_URL = (
-    "https://raw.githubusercontent.com/chicheng2007/cici_agent/main/ctf/cici/__init__.py"
-)
-
-
-def git_check_update(repo: str, timeout: int = 20) -> tuple[str, int, str]:
-    """→ (status, n, detail)；status ∈ ("behind", "current", "error")。detail = 一句原因。"""
-    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
-
-    def _run(args: list[str]):
-        return subprocess.run(
-            ["git", "-C", repo, "-c", "credential.helper=", *args],
-            capture_output=True, text=True, timeout=timeout,
-            env=env, stdin=subprocess.DEVNULL)
-
-    try:
-        r = _run(["fetch", "--quiet"])
-    except FileNotFoundError:
-        return "error", 0, "没装 git"
-    except subprocess.TimeoutExpired:
-        return "error", 0, f"fetch 超时（{timeout}s）"
-    except Exception as e:
-        return "error", 0, f"fetch 失败: {str(e)[:80]}"
-    if r.returncode != 0:
-        err = (r.stderr or "").strip()
-        low = err.lower()
-        if "not a git repository" in low or "cannot change to" in low:
-            return "error", 0, "不是 git 仓库"
-        return "error", 0, f"fetch 失败: {err[:80] or '未知错误'}"
-
-    try:
-        u = _run(["rev-list", "--count", "HEAD..@{u}"])
-        if u.returncode == 0:
-            try:
-                n = int((u.stdout or "0").strip() or 0)
-            except ValueError:
-                return "error", 0, "fetch 失败: rev-list 输出异常"
-            return ("behind", n, "") if n > 0 else ("current", 0, "")
-        # 没 upstream → 用 ls-remote origin HEAD 与本地 HEAD 比
-        ls = _run(["ls-remote", "origin", "HEAD"])
-        if ls.returncode != 0:
-            err = (ls.stderr or u.stderr or "").strip()[:80]
-            return "error", 0, f"fetch 失败: {err or 'ls-remote 失败'}"
-        remote_sha = (ls.stdout or "").strip().split()[0] if (ls.stdout or "").strip() else ""
-        hp = _run(["rev-parse", "HEAD"])
-        if hp.returncode != 0:
-            err = (hp.stderr or "").strip()[:80]
-            return "error", 0, f"fetch 失败: {err or 'rev-parse 失败'}"
-        local_sha = (hp.stdout or "").strip()
-        if remote_sha != local_sha:
-            return "behind", 1, "ls-remote"
-        return "current", 0, ""
-    except FileNotFoundError:
-        return "error", 0, "没装 git"
-    except subprocess.TimeoutExpired:
-        return "error", 0, f"fetch 超时（{timeout}s）"
-    except Exception as e:
-        return "error", 0, f"fetch 失败: {str(e)[:80]}"
-
-
-def remote_version(timeout: int = 6) -> str | None:
-    """urllib 拿 RAW_VERSION_URL，正则 __version__ = "x.y.z" → 版本字符串；失败 None。"""
-    try:
-        resp = urllib.request.urlopen(RAW_VERSION_URL, timeout=timeout)
-        if hasattr(resp, "__enter__"):
-            with resp as r:
-                data = r.read()
-            if not isinstance(data, (bytes, bytearray, str)):
-                # 兼容 MagicMock 把 read.return_value 挂在 urlopen 返回值本身
-                read = getattr(resp, "read", None)
-                if callable(read):
-                    data = read()
-        else:
-            data = resp.read()
-        text = (data.decode("utf-8", errors="replace")
-                if isinstance(data, (bytes, bytearray)) else str(data))
-        m = re.search(r'__version__\s*=\s*"([^"]+)"', text)
-        return m.group(1) if m else None
-    except Exception:
-        return None
-
-
-def local_ctf_version() -> str | None:
-    """本机 ctf/cici/__init__.py 的 __version__（没有 → None）。"""
-    p = REPO_ROOT / "ctf" / "cici" / "__init__.py"
-    try:
-        text = p.read_text(encoding="utf-8")
-    except OSError:
-        return None
-    m = re.search(r'__version__\s*=\s*"([^"]+)"', text)
-    return m.group(1) if m else None
+        cost_s = "—" if cost is None else f"¥{float(cost):.2f}"
+    except (TypeError, ValueError):
+        cost_s = "—"
+    when = str(it.get("when") or "—")
+    return (
+        f"{mark} {i + 1:<2} {escape(tag_s):<28} {escape(model):<13} "
+        f"{steps_s:>5} {cost_s:>7}  {escape(when)}"
+    )
 
 
 class BackendMsg(Message):
@@ -296,12 +196,10 @@ class AgentUI(App):
         self._suggest_idx = 0
         self._skip_suggest_once = False
         self._login: Optional[dict] = None
-        self._resume_pick: Optional[dict] = None
+        self._menu: Optional[Menu] = None
         self._settings = load_settings()
         self._tools: list[str] = []
-        self._settings_menu: Optional[dict] = None
         self._model: str = ""
-        self._model_menu: Optional[dict] = None
         self._engine: Optional[dict] = None
         self._reload_requested = False
 
@@ -522,17 +420,9 @@ class AgentUI(App):
             entry.value = ""
             self._login_input(text)
             return
-        if self._resume_pick is not None:
+        if self._menu is not None:
             entry.value = ""
-            self._resume_input(text)
-            return
-        if self._settings_menu is not None:
-            entry.value = ""
-            self._settings_input(text)
-            return
-        if self._model_menu is not None:
-            entry.value = ""
-            self._model_input(text)
+            self._menu_submit(text)
             return
         if not text:
             return
@@ -584,7 +474,7 @@ class AgentUI(App):
         elif name == "model":
             self._cmd_model(arg.strip())
         elif name == "settings":
-            self._start_settings_menu()
+            self._open_settings_chooser()
         elif name == "update":
             self._sys(f"[{DIM}]↻ 正在更新仓库：git pull …[/]")
             threading.Thread(target=self._do_update, daemon=True).start()
@@ -668,107 +558,78 @@ class AgentUI(App):
     def _cmd_resume(self, arg: str) -> None:
         tag = arg.strip().lstrip("/")
         if not tag:
-            self._start_resume_picker()
+            self._open_resume_chooser()
             return
         self.backend.resume(tag)
         self._sys(f"[{DIM}]· 续跑 runs/{escape(tag)} …[/]")
 
+    # ---------- 通用菜单 ----------
+    def _open_menu(self, m: Menu) -> None:
+        self._suggestions = []
+        self._suggest_idx = 0
+        self._skip_suggest_once = False
+        self._menu = m
+        self._render_menu()
+
+    def _render_menu(self) -> None:
+        if self._menu is None:
+            return
+        w = self.query_one("#suggest", Static)
+        w.update(self._menu.render())
+        w.display = True
+
+    def _close_menu(self) -> None:
+        self._menu = None
+        self._hide_suggest()
+
+    def move_menu(self, delta: int) -> None:
+        if self._menu is None:
+            return
+        self._menu.move(delta)
+        self._render_menu()
+
+    def _menu_submit(self, raw: str) -> None:
+        m = self._menu
+        if m is None:
+            return
+        res = m.handle(raw)
+        if res == "cancel":
+            self._close_menu()
+            return
+        if res == "bad":
+            self._sys(f"[{ERR}]没有这个编号（1-{len(m.items)}）[/]", ERR, "sys-err")
+            return
+        if res in ("pick", "raw"):
+            item = raw.strip() if res == "raw" else m.items[m.idx]
+            closing = m.close_on_pick
+            if closing:
+                self._close_menu()
+            if m.on_pick:
+                m.on_pick(item)
+            if not closing and self._menu is m:
+                self._render_menu()
+
     # ---------- /resume 选择器 ----------
-    def _start_resume_picker(self) -> None:
+    def _open_resume_chooser(self) -> None:
         rd = self._runs_dir()
         items = list_runs(rd) if rd is not None else []
         if not items:
             self._sys("runs/ 里没有可续跑的记录", ERR)
             return
-        self._suggestions = []
-        self._suggest_idx = 0
-        self._resume_pick = {"idx": 0, "items": items}
-        self._render_resume_menu()
+        self._open_menu(Menu("resume", items, _resume_row,
+                             on_pick=self._pick_resume_tag,
+                             on_cancel=lambda: self._sys("[dim]已取消 /resume[/]"),
+                             raw_fallback=True))
         self._sys("[dim]已进入 /resume —— ↑↓ 选 · 数字/Enter 确认 · q 取消[/]")
 
-    def _render_resume_menu(self) -> None:
-        if not self._resume_pick:
-            return
-        items = self._resume_pick["items"]
-        idx = self._resume_pick["idx"]
-        n = len(items)
-        start, vis = suggest_window(n, idx, SUGGEST_VISIBLE)
-        lines = []
-        if start > 0:
-            lines.append(f"[{DIM}]  ↑ 还有 {start} 条[/]")
-        for i in range(start, start + vis):
-            it = items[i]
-            mark = f"[{BLUE}]›[/]" if i == idx else " "
-            tag_s = str(it.get("tag") or "")
-            model = str(it.get("model") or "—")
-            if len(model) > 12:
-                model = model[:11] + "…"
-            steps = it.get("steps")
-            steps_s = "—" if steps is None else f"{steps}步"
-            cost = it.get("cost")
-            try:
-                cost_s = "—" if cost is None else f"¥{float(cost):.2f}"
-            except (TypeError, ValueError):
-                cost_s = "—"
-            when = str(it.get("when") or "—")
-            lines.append(
-                f"{mark} {i + 1:<2} {escape(tag_s):<28} {escape(model):<13} "
-                f"{steps_s:>5} {cost_s:>7}  {escape(when)}"
-            )
-        tail = n - (start + vis)
-        if tail > 0:
-            lines.append(f"[{DIM}]  ↓ 还有 {tail} 条[/]")
-        lines.append("↑↓ 移动 · Enter/数字 选择 · q/Esc 取消")
-        w = self.query_one("#suggest", Static)
-        w.update("\n".join(lines))
-        w.display = True
-
-    def move_resume(self, delta: int) -> None:
-        if not self._resume_pick:
-            return
-        n = len(self._resume_pick["items"])
-        if not n:
-            return
-        self._resume_pick["idx"] = (self._resume_pick["idx"] + delta) % n
-        self._render_resume_menu()
-
-    def _finish_resume_picker(self) -> None:
-        self._resume_pick = None
-        self._hide_suggest()
-
-    def _cancel_resume_picker(self) -> None:
-        self._resume_pick = None
-        self._hide_suggest()
-        self._sys("[dim]已取消 /resume[/]")
-
-    def _resume_input(self, text: str) -> None:
-        if not self._resume_pick:
-            return
-        items = self._resume_pick["items"]
-        raw = text.strip()
-        low = raw.lower()
-        if low in ("q", "quit", "cancel", "取消"):
-            self._cancel_resume_picker()
-            return
-        tag = None
-        if raw == "":
-            idx = self._resume_pick["idx"]
-            if 0 <= idx < len(items):
-                tag = items[idx]["tag"]
-        elif raw.isdigit():
-            n = int(raw)
-            if 1 <= n <= len(items):
-                tag = items[n - 1]["tag"]
-            else:
-                self._sys(f"[{ERR}]编号超出范围（1-{len(items)}）[/]", ERR, "sys-err")
-                return
-        else:
-            tag = raw
+    def _pick_resume_tag(self, tag) -> None:
+        if isinstance(tag, dict):
+            tag = tag.get("tag")
+        tag = str(tag or "").strip()
         if not tag:
             return
         self.backend.resume(tag)
         self._sys(f"[{DIM}]· 续跑 runs/{escape(tag)} …[/]")
-        self._finish_resume_picker()
 
     def _cmd_step(self, arg: str) -> None:
         cur = "不限" if self._step_limit is None else str(self._step_limit)
@@ -801,7 +662,7 @@ class AgentUI(App):
         self._sys(f"[{DIM}]· 多 solver 并行：{'关' if n < 2 else f'{n} 个'}[/]")
 
     # ---------- /model 菜单 ----------
-    def _model_menu_items(self) -> list[tuple[str, bool]]:
+    def _model_entries(self) -> list[tuple[str, bool]]:
         env = envfile.read_configured()
         out: list[tuple[str, bool]] = []
         seen: dict[str, int] = {}
@@ -824,85 +685,28 @@ class AgentUI(App):
             out.append((self._model, True))
         return out
 
-    def _start_model_menu(self) -> None:
-        items = self._model_menu_items()
+    def _model_row(self, i: int, item, hi: bool) -> str:
+        name, ready = item
+        mark = f"[{BLUE}]›[/]" if hi else " "
+        current = "●" if name == self._model else " "
+        ok = "✓" if ready else "—"
+        return f"{mark} {current} {i + 1}. {escape(name)}  {ok}"
+
+    def _open_model_chooser(self) -> None:
+        items = self._model_entries()
         if not items:
             self._sys("[dim]没有可选模型[/]")
             return
-        idx = 0
-        for i, (name, _ready) in enumerate(items):
+        m = Menu("model", items, self._model_row,
+                 on_pick=lambda it: self._apply_model(
+                     it[0] if isinstance(it, tuple) else it),
+                 raw_fallback=True)
+        for i, (name, _r) in enumerate(items):
             if self._model and name == self._model:
-                idx = i
+                m.idx = i
                 break
-        self._suggestions = []
-        self._suggest_idx = 0
-        self._skip_suggest_once = False
-        self._model_menu = {"items": items, "idx": idx}
-        self._render_model_menu()
+        self._open_menu(m)
         self._sys("[dim]已进入 /model —— ↑↓ 选 · Enter/数字 确认 · q/Esc 取消[/]")
-
-    def _render_model_menu(self) -> None:
-        if not self._model_menu:
-            return
-        items = self._model_menu.get("items") or []
-        if not items:
-            self._close_model_menu()
-            return
-        idx = self._model_menu["idx"] % len(items)
-        self._model_menu["idx"] = idx
-        start, vis = suggest_window(len(items), idx, SUGGEST_VISIBLE)
-        lines = []
-        if start > 0:
-            lines.append(f"[{DIM}]  ↑ 还有 {start} 条[/]")
-        for i in range(start, start + vis):
-            name, ready = items[i]
-            mark = f"[{BLUE}]›[/]" if i == idx else " "
-            current = "●" if name == self._model else " "
-            ok = "✓" if ready else "—"
-            lines.append(f"{mark} {current} {i + 1}. {escape(name)}  {ok}")
-        tail = len(items) - (start + vis)
-        if tail > 0:
-            lines.append(f"[{DIM}]  ↓ 还有 {tail} 条[/]")
-        lines.append("↑↓ 移动 · Enter/数字 选择 · q/Esc 取消")
-        w = self.query_one("#suggest", Static)
-        w.update("\n".join(lines))
-        w.display = True
-
-    def move_model(self, delta: int) -> None:
-        if not self._model_menu:
-            return
-        n = len(self._model_menu.get("items") or [])
-        if not n:
-            return
-        self._model_menu["idx"] = (self._model_menu["idx"] + delta) % n
-        self._render_model_menu()
-
-    def _close_model_menu(self) -> None:
-        self._model_menu = None
-        self._hide_suggest()
-
-    def _model_input(self, text: str) -> None:
-        if not self._model_menu:
-            return
-        raw = text.strip()
-        if raw.lower() in ("q", "quit", "cancel", "取消"):
-            self._close_model_menu()
-            return
-        items = self._model_menu.get("items") or []
-        if not items:
-            self._close_model_menu()
-            return
-        idx = self._model_menu.get("idx", 0)
-        if raw:
-            if raw.isdigit():
-                idx = int(raw) - 1
-                if not 0 <= idx < len(items):
-                    self._sys(f"[{ERR}]没有这个编号[/]", ERR, "sys-err")
-                    return
-            else:
-                self._apply_model(raw)
-                return
-        self._apply_model(items[idx][0])
 
     def _apply_model(self, name: str) -> None:
         name = str(name or "").strip()
@@ -914,82 +718,40 @@ class AgentUI(App):
             self._sys(f"[{ERR}]切换模型失败: {escape(str(exc))}[/]", ERR, "sys-err")
             return
         self._model = name
-        if self._model_menu is not None:
-            self._close_model_menu()
+        if self._menu is not None:
+            self._close_menu()
         self._sys(f"[{DIM}]· 模型 → {escape(name)}（下一步生效）[/]")
 
     def _cmd_model(self, arg: str) -> None:
         name = arg.strip()
         if not name:
-            self._start_model_menu()
+            self._open_model_chooser()
             return
         self._apply_model(name)
 
     # ---------- /settings 菜单 ----------
-    def _start_settings_menu(self) -> None:
-        self._suggestions = []
-        self._suggest_idx = 0
-        self._settings_menu = {"idx": 0}
-        self._render_settings_menu()
+    def _settings_row(self, i: int, key: str, hi: bool) -> str:
+        _, title, desc = SETTINGS_ITEMS[i]
+        on = self._settings.get(key, DEFAULTS.get(key, False))
+        mark = f"[{BLUE}]›[/]" if hi else " "
+        return (f"{mark} {i + 1}. {key}  [{'开' if on else '关'}]  "
+                f"{escape(title)} — {escape(desc)}")
+
+    def _open_settings_chooser(self) -> None:
+        self._open_menu(Menu("settings", [k for k, _, _ in SETTINGS_ITEMS],
+                             self._settings_row, on_pick=self._toggle_setting,
+                             close_on_pick=False,
+                             hint="↑↓ 移动 · Enter/数字 切换 · q/Esc 退出"))
         self._sys("[dim]已进入 /settings —— ↑↓ 选 · Enter/数字 切换 · q 退出[/]")
 
-    def _render_settings_menu(self) -> None:
-        if not self._settings_menu:
-            return
-        idx = self._settings_menu["idx"]
-        n = len(SETTINGS_ITEMS)
-        start, vis = suggest_window(n, idx, SUGGEST_VISIBLE)
-        lines = []
-        if start > 0:
-            lines.append(f"[{DIM}]  ↑ 还有 {start} 条[/]")
-        for i in range(start, start + vis):
-            key, title, desc = SETTINGS_ITEMS[i]
-            mark = f"[{BLUE}]›[/]" if i == idx else " "
-            on = self._settings.get(key, DEFAULTS.get(key, False))
-            state = "开" if on else "关"
-            lines.append(f"{mark} {i + 1}. {key}  [{state}]  {escape(title)} — {escape(desc)}")
-        tail = n - (start + vis)
-        if tail > 0:
-            lines.append(f"[{DIM}]  ↓ 还有 {tail} 条[/]")
-        lines.append("↑↓ 移动 · Enter/数字 切换 · q/Esc 退出")
-        w = self.query_one("#suggest", Static)
-        w.update("\n".join(lines))
-        w.display = True
-
-    def move_setting(self, delta: int) -> None:
-        if not self._settings_menu:
-            return
-        n = len(SETTINGS_ITEMS)
-        if not n:
-            return
-        self._settings_menu["idx"] = (self._settings_menu["idx"] + delta) % n
-        self._render_settings_menu()
-
-    def _close_settings_menu(self) -> None:
-        self._settings_menu = None
-        self._hide_suggest()
-
-    def _settings_input(self, text: str) -> None:
-        if not self._settings_menu:
-            return
-        low = text.strip().lower()
-        if low in ("q", "quit", "cancel", "取消"):
-            self._close_settings_menu()
-            return
-        idx = self._settings_menu["idx"]
-        if text.strip().isdigit():
-            idx = int(text.strip()) - 1
-            if not 0 <= idx < len(SETTINGS_ITEMS):
-                self._sys("没有这个编号", ERR)
-                return
-        key = SETTINGS_ITEMS[idx][0]
+    def _toggle_setting(self, key: str) -> None:
         self._settings[key] = not self._settings.get(key, DEFAULTS.get(key, False))
         save_settings(self._settings)
         self.backend.set_setting(key, self._settings[key])
-        self._render_settings_menu()
         self._sys(f"[{DIM}]· {key} = {'开' if self._settings[key] else '关'}[/]")
 
     # ---------- /login ----------
+    # /login 是多阶段向导（pick → key → c_url → c_key → c_model），不走 Menu。
     @staticmethod
     def _platform_by_id(pid: str) -> Optional[dict]:
         for p in LOGIN_PLATFORMS:
@@ -1194,8 +956,7 @@ class AgentUI(App):
     # ---------- 命令补全 ----------
     @on(HistoryInput.Changed)
     def _on_entry_changed(self, m: HistoryInput.Changed) -> None:
-        if (self._login is not None or self._resume_pick is not None
-                or self._settings_menu is not None or self._model_menu is not None):
+        if self._login is not None or self._menu is not None:
             return
         if self._skip_suggest_once:
             self._skip_suggest_once = False
@@ -1256,14 +1017,11 @@ class AgentUI(App):
 
     # ---------- 快捷键 ----------
     def action_esc(self) -> None:
-        if self._model_menu is not None:
-            self._close_model_menu()
-            return
-        if self._settings_menu is not None:
-            self._close_settings_menu()
-            return
-        if self._resume_pick is not None:
-            self._cancel_resume_picker()
+        if self._menu is not None:
+            m = self._menu
+            self._close_menu()
+            if m.on_cancel:
+                m.on_cancel()
             return
         if self._login is not None:
             self._cancel_login()

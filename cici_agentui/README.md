@@ -11,6 +11,8 @@ cici_agentui/
 ├── pyproject.toml / requirements.txt
 ├── agentui/
 │   ├── protocol.py        # 唯一契约：规范化事件 + JSONL 编解码（纯函数）
+│   ├── menus.py           # 通用选择菜单（/resume /model /settings 共用：窗口渲染/移动/输入协议）
+│   ├── update.py          # 更新检查 / git pull / 远端版本读取（无 UI）
 │   ├── envfile.py         # ctf/.env 文本读写（/login 用，保注释保顺序）
 │   ├── runs_list.py       # 列出 ctf/runs 可续跑记录（/resume 菜单，纯函数）
 │   ├── settings.py        # ~/.cici_tui_settings.json 读写（self_tools / tools，原子写）
@@ -21,7 +23,7 @@ cici_agentui/
 │   │   └── demo.py              # 回显演示适配器（仅测试/UI 演示）
 │   ├── widgets.py         # 可复用组件（HistoryInput 等）
 │   ├── theme.tcss         # 淡蓝 #7dd3fc × 淡紫 #c4b5fd 深色主题
-│   ├── app.py             # AgentUI：只做布局、渲染事件、调度命令
+│   ├── app.py             # AgentUI 壳：只做布局、渲染事件、调度命令（菜单/更新已拆到 menus.py / update.py）
 │   └── __main__.py        # CLI 入口
 └── tests/                 # protocol / adapters / pilot 冒烟
 ```
@@ -175,6 +177,6 @@ AgentUI(backend=MyBackend()).run()
 python -m pytest tests/ -q
 ```
 
-当前 89 条（protocol 16 + adapters 11 + pilot 冒烟 39 + update 8 + commands 10 + envfile 5）。
+当前 97 条（protocol 16 + adapters 11 + pilot 冒烟 39 + update 8 + commands 10 + envfile 5 + menus 8）。
 
 License: MIT，见仓库根 [LICENSE](../LICENSE)。

@@ -815,7 +815,7 @@ def test_model_command_direct():
     _run(run())
 
 
-def test_model_menu_lists_key_status_and_selects(monkeypatch, tmp_path):
+def test_model_chooser_lists_key_status_and_selects(monkeypatch, tmp_path):
     p = _tmp_env(monkeypatch, tmp_path)
     p.write_text("DEEPSEEK_API_KEY=sk-real-key-123456\n", encoding="utf-8")
     backend = ScriptedBackend()
@@ -834,7 +834,7 @@ def test_model_menu_lists_key_status_and_selects(monkeypatch, tmp_path):
             entry.value = "/model"
             await pilot.press("enter")
             await pilot.pause()
-            assert app._model_menu is not None and sug.display is True
+            assert app._menu is not None and app._menu.name == "model" and sug.display is True
             content = str(sug.content)
             assert "deepseek-flash" in content and "qwen4-max" in content
             ds_line = next(l for l in content.splitlines() if "deepseek-flash" in l)
@@ -848,7 +848,7 @@ def test_model_menu_lists_key_status_and_selects(monkeypatch, tmp_path):
             await pilot.pause()
             assert backend.models == ["deepseek-v4-pro"]
             assert app._model == "deepseek-v4-pro"
-            assert app._model_menu is None and sug.display is False
+            assert app._menu is None and sug.display is False
 
             # 数字选择
             entry.value = "/model"
@@ -866,12 +866,12 @@ def test_model_menu_lists_key_status_and_selects(monkeypatch, tmp_path):
             await pilot.pause()
             await pilot.press("escape")
             await pilot.pause()
-            assert app._model_menu is None and sug.display is False
+            assert app._menu is None and sug.display is False
 
     _run(run())
 
 
-def test_settings_menu_toggle_persist_and_quit(tmp_path, monkeypatch):
+def test_settings_chooser_toggle_persist_and_quit(tmp_path, monkeypatch):
     from agentui import settings
     p = tmp_path / "settings.json"
     monkeypatch.setattr(settings, "SETTINGS_PATH", p)
@@ -887,7 +887,7 @@ def test_settings_menu_toggle_persist_and_quit(tmp_path, monkeypatch):
             entry.value = "/settings"
             await pilot.press("enter")
             await pilot.pause()
-            assert app._settings_menu is not None
+            assert app._menu is not None and app._menu.name == "settings"
             assert sug.display is True
             content = str(sug.content)
             assert "self_tools" in content and "[关]" in content
@@ -903,7 +903,7 @@ def test_settings_menu_toggle_persist_and_quit(tmp_path, monkeypatch):
             entry.value = "q"
             await pilot.press("enter")
             await pilot.pause()
-            assert app._settings_menu is None
+            assert app._menu is None
             assert sug.display is False
 
     _run(run())
@@ -929,12 +929,12 @@ def test_settings_esc_invalid_number_and_tools_sync(tmp_path, monkeypatch):
             entry.value = "9"
             await pilot.press("enter")
             await pilot.pause()
-            assert app._settings_menu is not None
+            assert app._menu is not None and app._menu.name == "settings"
             texts = [str(s.content) for s in app.query(Static)]
             assert any("没有这个编号" in t for t in texts)
             await pilot.press("escape")
             await pilot.pause()
-            assert app._settings_menu is None
+            assert app._menu is None
             assert sug.display is False
 
             # tools 事件 → 落盘
@@ -1012,14 +1012,14 @@ def test_resume_command_sends_tag(tmp_path):
             await pilot.press("enter")
             await pilot.pause()
             assert backend.resumes == ["chat-x"]
-            assert app._resume_pick is None
+            assert app._menu is None
             texts = [str(s.content) for s in app.query(Static)]
             assert any("runs/ 里没有可续跑的记录" in t for t in texts)
 
     _run(run())
 
 
-def test_resume_picker_menu_and_number_select(tmp_path):
+def test_resume_chooser_menu_and_number_select(tmp_path):
     specs = [(f"chat-{i}", 1000 + i, {
         "model": "deepseek-flash", "challenge": "misc1", "reason": "success",
         "steps": i + 1, "cost": 0.01 * (i + 1),
@@ -1037,7 +1037,7 @@ def test_resume_picker_menu_and_number_select(tmp_path):
             entry.value = "/resume"
             await pilot.press("enter")
             await pilot.pause()
-            assert app._resume_pick is not None
+            assert app._menu is not None and app._menu.name == "resume"
             assert sug.display is True
             content = str(sug.content)
             assert "chat-8" in content
@@ -1049,13 +1049,13 @@ def test_resume_picker_menu_and_number_select(tmp_path):
             await pilot.press("enter")
             await pilot.pause()
             assert backend.resumes == ["chat-7"]
-            assert app._resume_pick is None
+            assert app._menu is None
             assert sug.display is False
 
     _run(run())
 
 
-def test_resume_picker_enter_highlight_and_q_cancel(tmp_path):
+def test_resume_chooser_enter_highlight_and_q_cancel(tmp_path):
     _make_runs(tmp_path, [
         ("chat-old", 1000, {"model": "deepseek-flash", "reason": "steps",
                             "steps": 5, "cost": 0.05}),
@@ -1073,14 +1073,14 @@ def test_resume_picker_enter_highlight_and_q_cancel(tmp_path):
             entry.value = "/resume"
             await pilot.press("enter")
             await pilot.pause()
-            assert app._resume_pick["idx"] == 0
+            assert app._menu.idx == 0
             await pilot.press("down")
             await pilot.pause()
-            assert app._resume_pick["idx"] == 1
+            assert app._menu.idx == 1
             await pilot.press("enter")           # 空输入 Enter → 选高亮项 chat-old
             await pilot.pause()
             assert backend.resumes == ["chat-old"]
-            assert app._resume_pick is None
+            assert app._menu is None
 
             entry.value = "/resume"
             await pilot.press("enter")
@@ -1088,7 +1088,7 @@ def test_resume_picker_enter_highlight_and_q_cancel(tmp_path):
             entry.value = "q"
             await pilot.press("enter")
             await pilot.pause()
-            assert app._resume_pick is None
+            assert app._menu is None
             assert backend.resumes == ["chat-old"]
             texts = [str(s.content) for s in app.query(Static)]
             assert any("已取消 /resume" in t for t in texts)
@@ -1096,7 +1096,7 @@ def test_resume_picker_enter_highlight_and_q_cancel(tmp_path):
     _run(run())
 
 
-def test_resume_picker_scroll_esc_and_direct_tag(tmp_path):
+def test_resume_chooser_scroll_esc_and_direct_tag(tmp_path):
     specs = [(f"chat-{i}", 1000 + i, {
         "model": "deepseek-flash", "reason": "answer", "steps": 1, "cost": 0.01,
     }) for i in range(9)]
@@ -1115,13 +1115,13 @@ def test_resume_picker_scroll_esc_and_direct_tag(tmp_path):
             await pilot.pause()
             await pilot.press("up")             # 0 → 8（绕到最旧 chat-0）
             await pilot.pause()
-            assert app._resume_pick["idx"] == 8
+            assert app._menu.idx == 8
             content = str(sug.content)
             assert "↑ 还有 3 条" in content
             assert any("›" in ln and "chat-0" in ln for ln in content.splitlines())
             await pilot.press("escape")
             await pilot.pause()
-            assert app._resume_pick is None
+            assert app._menu is None
             assert sug.display is False
             assert backend.resumes == []
 
@@ -1132,7 +1132,7 @@ def test_resume_picker_scroll_esc_and_direct_tag(tmp_path):
             await pilot.press("enter")
             await pilot.pause()
             assert backend.resumes == ["chat-direct"]
-            assert app._resume_pick is None
+            assert app._menu is None
 
     _run(run())
 
