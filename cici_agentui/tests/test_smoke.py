@@ -778,6 +778,64 @@ def test_step_command_shows_current_and_usage():
     _run(run())
 
 
+def test_team_badge_empty_by_default(tmp_path, monkeypatch):
+    from agentui import settings
+    monkeypatch.setattr(settings, "SETTINGS_PATH", tmp_path / "settings.json")
+    app = AgentUI(backend=ScriptedBackend())
+
+    async def run():
+        async with app.run_test(size=(100, 30)) as pilot:
+            await pilot.pause()
+            assert str(app.query_one("#team", Static).content) == ""
+
+    _run(run())
+
+
+def test_team_badge_toggles_with_setting(tmp_path, monkeypatch):
+    from agentui import settings
+    monkeypatch.setattr(settings, "SETTINGS_PATH", tmp_path / "settings.json")
+    backend = ScriptedBackend()
+    app = AgentUI(backend=backend)
+
+    async def run():
+        async with app.run_test(size=(100, 30)) as pilot:
+            await pilot.pause()
+            app._toggle_setting("team")
+            await pilot.pause()
+            assert "agent team" in str(app.query_one("#team", Static).content)
+            app._toggle_setting("team")
+            await pilot.pause()
+            assert str(app.query_one("#team", Static).content) == ""
+
+    _run(run())
+
+
+def test_team_badge_refreshes_on_ready(tmp_path, monkeypatch):
+    from agentui import settings
+    monkeypatch.setattr(settings, "SETTINGS_PATH", tmp_path / "settings.json")
+    backend = ScriptedBackend()
+    app = AgentUI(backend=backend)
+
+    async def run():
+        async with app.run_test(size=(100, 30)) as pilot:
+            await pilot.pause()
+            app._settings["team"] = True
+            await app._route({"kind": protocol.READY, "data": {
+                "label": "mock",
+                "settings": {"self_tools": False, "team": True}}})
+            await pilot.pause()
+            assert "agent team" in str(app.query_one("#team", Static).content)
+
+            app._settings["team"] = False
+            await app._route({"kind": protocol.READY, "data": {
+                "label": "mock",
+                "settings": {"self_tools": False, "team": False}}})
+            await pilot.pause()
+            assert str(app.query_one("#team", Static).content) == ""
+
+    _run(run())
+
+
 def test_team_disabled_by_default_blocks_commands(tmp_path, monkeypatch):
     from agentui import settings
     monkeypatch.setattr(settings, "SETTINGS_PATH", tmp_path / "settings.json")
@@ -820,7 +878,7 @@ def test_team_enabled_via_settings_menu(tmp_path, monkeypatch):
             await pilot.press("enter")
             await pilot.pause()
             content = str(sug.content)
-            assert "team" in content and "智能体团队" in content
+            assert "team" in content and "Agent Team" in content
             await pilot.press("down")       # self_tools -> team
             await pilot.pause()
             await pilot.press("enter")

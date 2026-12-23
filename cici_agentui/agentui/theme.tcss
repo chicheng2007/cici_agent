@@ -21,6 +21,7 @@ Screen {
 .upd { color: #7dd3fc; width: auto; padding: 0 1; }
 .status { color: #a78bfa; width: auto; padding: 0 1; }
 .timer { color: #7dd3fc; width: auto; padding: 0 1; }
+.teambadge { color: #c4b5fd; width: auto; padding: 0 1; }
 
 #transcript {
     height: 1fr;

@@ -54,7 +54,7 @@ LOGO_SMALL = "\n".join([
 # /settings 菜单项：(key, 标题, 说明)
 SETTINGS_ITEMS = [
     ("self_tools", "Agent 自己改工具", "打开后 agent 可调用 update_tools / save_skill 自己改工具与技能（默认关）"),
-    ("team", "智能体团队 /team", "打开后可用 /team 派队友（共享黑板 .cici-team/board.md，最多 4 个、默认 12 步；默认关）"),
+    ("team", "Agent Team（/team）", "打开后可用 /team 派队友（共享黑板 .cici-team/board.md，最多 4 个、默认 12 步；默认关）"),
 ]
 
 # /team 角色：(id, 中文标签)
@@ -70,7 +70,7 @@ COMMANDS = [
     ("resume", "<tag>", "续跑已有 run（runs/<tag>）"),
     ("step", "<N|off>", "临时设步数上限（本会话）"),
     ("multi", "<N|off>", "多 solver 并行（off = 关，默认关）"),
-    ("team", "[角色|status|off] [任务]", "起一个队友干子任务（需 /settings 开 team；无参：角色菜单）"),
+    ("team", "[角色|status|off] [任务]", "起一个队友干子任务（需 /settings 开 Agent Team；无参：角色菜单）"),
     ("model", "[名字]", "切换本会话的模型（无参：菜单；如 /model qwen4-max）"),
     ("mcp", "", "查看 MCP 服务器与工具（配置/挂载状态）"),
     ("settings", "", "设置（↑↓ 选 · Enter/数字 切换 · q 退出）"),
@@ -217,6 +217,7 @@ class AgentUI(App):
             yield Static(f"{LOGO_SMALL}\n[b]{self._title}[/b]", classes="brand")
             yield Static(f"v{__version__}", classes="ver")
             yield Static("", id="engine", classes="engine")
+            yield Static("", id="team", classes="teambadge")
             yield Static("", id="upd", classes="upd")
             yield Static("connecting…", id="status", classes="status")
             yield Static("", id="timer", classes="timer")
@@ -243,6 +244,7 @@ class AgentUI(App):
             self.backend.start(self._post_evt)
         except Exception as exc:  # 启动失败也要给用户看到
             self._sys(f"后端启动失败: {exc}", ERR)
+        self._refresh_team_badge()
         self._entry().focus()
         threading.Thread(target=self._check_update, daemon=True).start()
 
@@ -296,6 +298,7 @@ class AgentUI(App):
                         self.backend.set_setting(k, v)
                     except Exception:
                         pass
+            self._refresh_team_badge()
         elif kind == protocol.TOOLS:
             names = [str(x) for x in (data.get("tools") or [])]
             self._tools = names
@@ -562,6 +565,14 @@ class AgentUI(App):
     def _mark_update(self, show: bool = True) -> None:
         try:
             self.query_one("#upd", Static).update(f"[{BLUE}]⬆[/]" if show else "")
+        except Exception:
+            pass
+
+    def _refresh_team_badge(self) -> None:
+        """顶栏右上角：/settings 里 team 打开时显示 agent team，关掉清空。"""
+        try:
+            self.query_one("#team", Static).update(
+                f"[{PURPLE}]agent team[/]" if self._settings.get("team") else "")
         except Exception:
             pass
 
@@ -864,6 +875,8 @@ class AgentUI(App):
         save_settings(self._settings)
         self.backend.set_setting(key, self._settings[key])
         self._sys(f"[{DIM}]· {key} = {'开' if self._settings[key] else '关'}[/]")
+        if key == "team":
+            self._refresh_team_badge()
 
     # ---------- /login ----------
     # /login 是多阶段向导（pick → key → c_url → c_key → c_model），不走 Menu。

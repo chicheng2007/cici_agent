@@ -14,7 +14,7 @@
 | `core/Cici-core-v2.0.0/` | **Cici-core v2.0.0（自主维护，对齐 Pi 风格）**（thinking 回传 / `bash`·`read`·`write`·`edit` / 输出 50KB·2000 行 / 分段 prompt；原版 v1.7.1 不动；开发者向 · 一行安装默认不含（`--with-core` 或 `git sparse-checkout add core`）） | **v2.0.0** |
 | `ctf/` | **CTF 版 Cici**：完整解题 agent —— `cici/`（内核 + 工具 + 驱动/装配 + 供应商 + CLI）+ 14 道题（11 misc + web1 + 2 crypto）+ 技能（内置 `ctf/skills/` + 用户/agent 自写 `~/.cici/skills/`，同名优先）+ MCP 接线；`--multi N` 多 solver 并行（默认关）、`update_tools` / `save_skill`（`/settings` 的 `self_tools` 打开后才挂）、bridge `/model` 运行中换模型、bridge/chat 自动上下文压缩、内核拆 `context.py` / `guards.py`、bridge 拆包 `cli/bridge/`、文档全量勘误、bridge/chat 接 MCP（`--mcp-config` YAML/JSON）、TUI `/mcp` 查询 MCP 状态、TUI `/team` 智能体团队（命令式，默认关；/settings 开 team） | **v0.48.0** |
 | `forensics-kit/` | **取证版 Cici 用的工程包**（美亚杯 / 数证杯电子取证赛道）：MCP 工具层（6 profile / 31 工具）+ 四角色提示词 + 答案格式校验器（安装默认不含） | — |
-| `cici_agentui/` | **通用终端聊天前端**（Textual，淡蓝×淡紫）：协议 v1 / Backend 接口 / 适配器（demo、通用 JSONL、cici bridge）/ app / menus / update / widgets；命令 `/settings` `/resume` `/multi` `/team` `/model` `/mcp` `/login` `/update` `/reload`；忙线中可插话（下一步生效）；设置存 `~/.cici_tui_settings.json`（self_tools / team）；输入支持多行（Enter 发送 / Ctrl+J·Shift+Enter 换行 / 行尾 `\` 续行）；顶栏右上角实时显示思考/输出计时；图标在 `assets/` | v0.22.0 |
+| `cici_agentui/` | **通用终端聊天前端**（Textual，淡蓝×淡紫）：协议 v1 / Backend 接口 / 适配器（demo、通用 JSONL、cici bridge）/ app / menus / update / widgets；命令 `/settings` `/resume` `/multi` `/team` `/model` `/mcp` `/login` `/update` `/reload`；忙线中可插话（下一步生效）；设置存 `~/.cici_tui_settings.json`（self_tools / team）；输入支持多行（Enter 发送 / Ctrl+J·Shift+Enter 换行 / 行尾 `\` 续行）；顶栏右上角实时显示思考/输出计时 + `/settings` 开 team 时显示 `agent team` 标记；图标在 `assets/` | v0.22.1 |
 | `scripts/` | **一键准备 / 启动 TUI / 单行安装器**：`setup.ps1` / `setup.sh` / `start-tui.ps1` / `install.ps1` / `install.sh`；桌面快捷方式 `Cici TUI.lnk` 带 cici 图标，`start-tui.ps1` 自动切进 Windows Terminal（失败降级，`-NoWt` 关） | — |
 | `tests/` | **ctf 的测试工具**：546 unittest + 373 pytest + fuzz + 出题/验收脚本 + bench 基线（安装默认不含） | — |
 | `docs/` | **工程文档**：CTF 版 Cici 的 KERNEL / TOOLS / CLI / CHANGELOG / 观察 / 报告 / 审核（安装默认不含） | — |
@@ -67,7 +67,7 @@ bash scripts/setup.sh                 # 默认不跑测试；有 tests/ 时加 -
 - `/team [角色|status|off] [任务]`：派队友（默认关，先 `/settings` 开 `team`；无参弹 6 角色菜单 → 输入任务；`/team <角色> <任务>` 直接派；`status` 看队友状态；`off` 软停所有在跑队友）；队友独立 kernel、共享 workspace 与黑板 `.cici-team/board.md`，上限 4、默认 12 步，产物 `runs/<tag>-team.json`；
 - `/resume [tag]`：无参弹会话选择菜单（`ctf/runs/` 下所有 run，`↑↓`/数字/Enter，`q` 取消）；
 - `/multi <N|off>`：多 solver 并行下注（默认关；每 solver 一个方向卡 + 独立工作区/别名，先出 flag 即软停其余）；
-- `/settings`：开关项（`self_tools`：打开后 agent 可调 `update_tools` / `save_skill` 自己改工具与技能；`team`：打开后可用 `/team` 派队友；两项默认关；设置存 `~/.cici_tui_settings.json`，不随 git 更新丢失）；
+- `/settings`：开关项（`self_tools`：打开后 agent 可调 `update_tools` / `save_skill` 自己改工具与技能；`team`（Agent Team）：打开后可用 `/team` 派队友，且顶栏右上角显示 `agent team` 标记；两项默认关；设置存 `~/.cici_tui_settings.json`，不随 git 更新丢失）；
 - `/update`：手动自升级（`git pull --ff-only`；更新后输入 `/reload` 原地生效，不用 `/quit` 再开，需要 git）；
 - 启动时后台检查新版本：落后 → `⬆` 提示 + 顶栏 `⬆` 标记；检查失败（无 git / 不是 git 仓库 / 网络超时）→ 一行 `⚠` 提示；非 git 用远端版本号兜底；`AGENTUI_NO_UPDATE_CHECK=1` 关闭。
 
@@ -98,8 +98,8 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1
    - Windows PowerShell：`powershell -ExecutionPolicy Bypass -File scripts\setup.ps1`
    - 要跑测试加 `--test` / `-Test`（sparse 安装默认不带 `tests/`，`--test` 会提示跳过；要跑先 `git sparse-checkout add tests`）
    - 通过判据（退出码 0；sparse 安装跳过测试属正常）：
-     - Linux / WSL：unittest `546 OK`、legacy `373 passed`、agentui `117 passed`
-     - Windows：unittest 允许若干 skipped（PTY 类只在 POSIX 跑）、legacy `373 passed`、agentui `117 passed`
+     - Linux / WSL：unittest `546 OK`、legacy `373 passed`、agentui `120 passed`
+     - Windows：unittest 允许若干 skipped（PTY 类只在 POSIX 跑）、legacy `373 passed`、agentui `120 passed`
    - 之后一律用 `.venv` 里的 python：`.venv/bin/python`（WSL）/ `.venv\Scripts\python.exe`（Windows）
 
 2. **填 API key**（必须向用户要，不要自己编）

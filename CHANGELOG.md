@@ -163,10 +163,11 @@
 | `0.2.0` | 2026-12-08 | 内核评审（Cici内核评审意见与可行方案.md）落地。骨架未动，只修正确性、返回顺序、 |
 | `0.1.0` | 2026-12-08 | - 内核 cici/core/kernel.py：单线程多轮循环，run(Task) / resume(path) / request_stop() 三个入口。 |
 
-## AgentUI（TUI 线，当前 v0.22.0）
+## AgentUI（TUI 线，当前 v0.22.1）
 
 | 版本 | 日期 | 更新说明 |
 |---|---|---|
+| `0.22.1` | 2026-12-24 | 顶栏右上角 `agent team` 标记：`/settings` 打开 `team` 时显示（`#team` + `.teambadge`），`on_mount` / `_toggle_setting("team")` / READY 同步后刷新；文案统一为「Agent Team」；测试 117 → 120。 |
 | `0.22.0` | 2026-12-24 | `/settings` 新增 `team` 开关（默认关，持久化）：未开启时 `/team` 只提示不发请求、无参不弹角色菜单；任务输入阶段被关提示已取消；`settings.DEFAULTS` 加 `team: false`；测试 114 → 117。 |
 | `0.21.0` | 2026-12-24 | `/team` 智能体团队命令：无参弹 6 角色菜单 → 输入任务；`/team <角色> <任务>` 直接派；`/team status` / `/team off`；`protocol.encode_team`、`Backend.team_spawn/team_status/team_off`、`SubprocessJsonlBackend` 透传；测试 108 → 114。 |
 | `0.20.0` | 2026-12-24 | `/mcp` 命令查看 MCP 状态：发 `{"type":"mcp"}` 给后端，bridge 回一条 status 显示（配置 / server / 工具 / 是否挂出 / 错误）；`protocol.encode_mcp()`、`Backend.query_mcp()`（默认 no-op）、`SubprocessJsonlBackend.query_mcp()`；测试 105 → 108。 |
@@ -213,7 +214,7 @@
 | `core/Cici-core-v2.0.0/` | Cici-core v2.0.0（自主维护，对齐 Pi 风格；原版 v1.7.1 不动） |
 | `ctf/` | CTF 版 Cici（当前 v0.48.0） |
 | `forensics-kit/` | 取证版工程包（MCP 工具层 + 提示词 + 校验器） |
-| `cici_agentui/` | 通用终端聊天前端（Textual，当前 v0.22.0） |
+| `cici_agentui/` | 通用终端聊天前端（Textual，当前 v0.22.1） |
 | `scripts/` | 一键准备 / 启动 TUI（`setup.ps1` / `start-tui.ps1` / `setup.sh`） |
 | `tests/` | ctf 测试（546 unittest + 373 pytest）+ fuzz + 出题脚本 |
 | `docs/` | 工程文档（KERNEL / TOOLS / CLI / CHANGELOG / GAPS / 观察 / 报告） |
