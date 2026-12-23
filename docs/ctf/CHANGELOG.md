@@ -2,6 +2,20 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本约定见 `VERSIONING.md`。
 
+## [0.49.0] - 2026-12-23
+
+**feat(team)：`/team` 群聊模式（主 agent 给子 agent 分派任务）—— `team.py` 事件结构化（assistant/tool 带 `speaker: recon#0`，进度/收工走 status）；bridge `team` 新增 `action: on|off|cancel`（保留手动 spawn/status）；`team_mode` 打开时主 agent 工具集挂 `team_spawn` / `team_status`（仅在 settings.team 也开时），off/取消/关开关自动摘掉；`team_spawn` 同步跑队友、结论作为工具结果回主 agent；队友工具集过滤 team 自身（无递归）。AgentUI v0.23.0：`/team` = 开关群聊，`on/off/status/cancel/<角色> <任务>`，删除无参角色菜单/任务输入阶段；群聊 `◆ recon#0` 发言渲染。**
+ctf unittest 546 → 554（+8），agentui 120 → 125（+5），pytest 373、Cici-core v2.0.0 277（+11 subtests）不变。
+
+### 新能力
+
+- `ctf/cici/drivers/team.py`：`on_event` 改收事件 dict（`_emit_evt` / `speaker(i, role)` / `_forward`）；`tool` 事件带 speaker，收工发 `assistant`（speaker + 文本）与 `status`（`team[recon#0] 收工：…`）；非法角色 / 空任务 / 上限 / 关闭 / error 分支只发 status；返回值摘要不变
+- `ctf/cici/cli/bridge/tools.py`：新增 `SPEC_TEAM_SPAWN` / `SPEC_TEAM_STATUS`；`ToolRuntime.specs_for` 在 `team_mode` 且 `settings.team` 时追加两工具；`dispatch("team_spawn")` → `tm.spawn(role, task, steps)`，`dispatch("team_status")` → `tm.status()`；无 team 返回「团队未就绪」
+- `ctf/cici/cli/bridge/session.py`：state 加 `team_mode: False`；prepare 后 `state["team"]=self.team`，TeamManager `on_event=_emit`，get_tools 过滤 `team_spawn/team_status`（队友不能再分派）；`on_team` 重写（on/off/cancel/status/spawn）；`_refresh_team_tools()` 切换后按最新 `team_mode` 重算 kernel 工具（notify=False）；`on_setting("team", False)` 同时退出 team_mode 并刷新；`/resume`/`on_model` 同步保持
+- `cici_agentui` v0.23.0：`Backend.team_mode(on)` / `team_cancel()` + `SubprocessJsonlBackend` 写对应 action；`/team` 无参/on/off 切换群聊模式、`/team status`、`/team cancel`、`/team <角色> <任务>` 手动直派；删除无参菜单与任务输入阶段；READY 重置 `_team_mode=False`；ASSISTANT/TOOL 带 `speaker` 时用 `◆ speaker` 渲染（`_append_member` / tool-msg 前缀），普通 assistant 仍走流式 `_stream`；theme 加 `.member-name` / `.member-msg`
+- 测试：ctf 546 → 554（test_team 2 条结构化事件/错误只 status；test_bridge 2 条 team 工具挂载与 dispatch；test_bridge_session 4 条 on/off/cancel/on_setting）；agentui 120 → 125（encode_team actions、adapter team_mode/cancel、smoke toggle/on-off/status-cancel/speaker assistant+stream/speaker tool/READY 重置/未知角色用法）
+- 文档：CLI.md bridge team 协议（on/off/cancel/speaker）；TOOLS.md 团队节改群聊模式 + team_spawn/team_status；cici_agentui README /team 四形态与协议 speaker；根 README/CHANGELOG、tests/README、ctf/README、KERNEL/GAPS 计数与版本同步
+
 ## [0.48.0] - 2026-12-23
 
 **feat(team)：`/team` 加开关（默认关）—— settings 新增 `team: false`；bridge `_handle_setting` 认 `team`（不重挂工具，直接回 `team = 开/关` status）；`Session.on_team` 在未开启时只回 status 提示；ready.settings 自动带 `team: false`。AgentUI v0.22.0：`DEFAULTS` 加 `team: false`、`/settings` 多一项 `team`、`/team` 未开启拦截、任务输入阶段被关提示已取消。**

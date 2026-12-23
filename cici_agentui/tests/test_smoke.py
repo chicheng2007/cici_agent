@@ -69,6 +69,8 @@ class ScriptedBackend(Backend):
         self.team_spawns: list[tuple[str, str]] = []
         self.team_status_calls = 0
         self.team_off_calls = 0
+        self.team_modes: list[bool] = []
+        self.team_cancel_calls = 0
         self.shutdowns = 0
 
     def start(self, on_event) -> None:
@@ -117,6 +119,12 @@ class ScriptedBackend(Backend):
 
     def team_off(self) -> None:
         self.team_off_calls += 1
+
+    def team_mode(self, on: bool) -> None:
+        self.team_modes.append(on)
+
+    def team_cancel(self) -> None:
+        self.team_cancel_calls += 1
 
     def shutdown(self) -> None:
         self.shutdowns += 1
@@ -836,6 +844,67 @@ def test_team_badge_refreshes_on_ready(tmp_path, monkeypatch):
     _run(run())
 
 
+def test_team_speaker_tool_line(tmp_path, monkeypatch):
+    from agentui import settings
+    monkeypatch.setattr(settings, "SETTINGS_PATH", tmp_path / "settings.json")
+    app = AgentUI(backend=ScriptedBackend())
+
+    async def run():
+        async with app.run_test(size=(100, 30)) as pilot:
+            await pilot.pause()
+            await app._route({"kind": protocol.TOOL, "data": {
+                "name": "exec", "brief": "ls", "speaker": "recon#0"}})
+            await pilot.pause()
+            texts = [str(s.content) for s in app.query(Static)]
+            assert any("recon#0" in t and "exec" in t and "ls" in t for t in texts)
+
+    _run(run())
+
+
+def test_team_ready_resets_team_mode(tmp_path, monkeypatch):
+    from agentui import settings
+    monkeypatch.setattr(settings, "SETTINGS_PATH", tmp_path / "settings.json")
+    app = AgentUI(backend=ScriptedBackend())
+    app._settings["team"] = True
+    app._team_mode = True
+
+    async def run():
+        async with app.run_test(size=(100, 30)) as pilot:
+            await pilot.pause()
+            await app._route({"kind": protocol.READY, "data": {
+                "label": "mock",
+                "settings": {"self_tools": False, "team": True}}})
+            await pilot.pause()
+            assert app._team_mode is False
+
+    _run(run())
+
+
+def test_team_unknown_role_and_missing_task(tmp_path, monkeypatch):
+    from agentui import settings
+    monkeypatch.setattr(settings, "SETTINGS_PATH", tmp_path / "settings.json")
+    backend = ScriptedBackend()
+    app = AgentUI(backend=backend)
+    app._settings["team"] = True
+
+    async def run():
+        async with app.run_test(size=(100, 30)) as pilot:
+            await pilot.pause()
+            entry = app.query_one("#entry", ChatInput)
+            entry.value = "/team nope x"
+            await pilot.press("enter")
+            await pilot.pause()
+            entry.value = "/team recon"
+            await pilot.press("enter")
+            await pilot.pause()
+            assert backend.team_spawns == []
+            texts = [str(s.content) for s in app.query(Static)]
+            assert any("未知角色" in t for t in texts)
+            assert any("用法：/team <角色> <任务>" in t for t in texts)
+
+    _run(run())
+
+
 def test_team_disabled_by_default_blocks_commands(tmp_path, monkeypatch):
     from agentui import settings
     monkeypatch.setattr(settings, "SETTINGS_PATH", tmp_path / "settings.json")
@@ -898,7 +967,7 @@ def test_team_enabled_via_settings_menu(tmp_path, monkeypatch):
     _run(run())
 
 
-def test_team_task_stage_cancelled_when_team_turned_off(tmp_path, monkeypatch):
+def test_team_toggle_on_off(tmp_path, monkeypatch):
     from agentui import settings
     monkeypatch.setattr(settings, "SETTINGS_PATH", tmp_path / "settings.json")
     backend = ScriptedBackend()
@@ -909,24 +978,22 @@ def test_team_task_stage_cancelled_when_team_turned_off(tmp_path, monkeypatch):
         async with app.run_test(size=(100, 30)) as pilot:
             await pilot.pause()
             entry = app.query_one("#entry", ChatInput)
-            sug = app.query_one("#suggest", Static)
             entry.value = "/team"
             await pilot.press("enter")
             await pilot.pause()
-            entry.value = "1"               # recon
-            await pilot.press("enter")
-            await pilot.pause()
-            assert app._team_await_role == "recon"
-            app._settings["team"] = False   # 任务输入期间被关掉
-            entry.value = "做X"
-            await pilot.press("enter")
-            await pilot.pause()
-            assert backend.team_spawns == []
-            assert app._team_await_role is None
+            assert backend.team_modes == [True]
+            assert app._team_mode is True
             texts = [str(s.content) for s in app.query(Static)]
-            assert any("智能体团队已关闭，已取消" in t for t in texts)
+            assert any("已进入团队群聊模式" in t for t in texts)
+
+            entry.value = "/team"
+            await pilot.press("enter")
+            await pilot.pause()
+            assert backend.team_modes == [True, False]
+            assert app._team_mode is False
 
     _run(run())
+
 
 
 def test_team_command_spawns_directly():
@@ -948,7 +1015,9 @@ def test_team_command_spawns_directly():
     _run(run())
 
 
-def test_team_status_and_off():
+def test_team_status_and_cancel(tmp_path, monkeypatch):
+    from agentui import settings
+    monkeypatch.setattr(settings, "SETTINGS_PATH", tmp_path / "settings.json")
     backend = ScriptedBackend()
     app = AgentUI(backend=backend)
     app._settings["team"] = True
@@ -961,10 +1030,10 @@ def test_team_status_and_off():
             await pilot.press("enter")
             await pilot.pause()
             assert backend.team_status_calls == 1
-            entry.value = "/team off"
+            entry.value = "/team cancel"
             await pilot.press("enter")
             await pilot.pause()
-            assert backend.team_off_calls == 1
+            assert backend.team_cancel_calls == 1
             texts = [str(s.content) for s in app.query(Static)]
             assert any("查询团队" in t for t in texts)
             assert any("停止队友" in t for t in texts)
@@ -972,8 +1041,10 @@ def test_team_status_and_off():
     _run(run())
 
 
-def test_team_menu_pick_then_task_input():
-    from agentui.app import TEAM_ROLES
+
+def test_team_on_off_explicit(tmp_path, monkeypatch):
+    from agentui import settings
+    monkeypatch.setattr(settings, "SETTINGS_PATH", tmp_path / "settings.json")
     backend = ScriptedBackend()
     app = AgentUI(backend=backend)
     app._settings["team"] = True
@@ -982,50 +1053,45 @@ def test_team_menu_pick_then_task_input():
         async with app.run_test(size=(100, 30)) as pilot:
             await pilot.pause()
             entry = app.query_one("#entry", ChatInput)
-            sug = app.query_one("#suggest", Static)
-            entry.value = "/team"
+            entry.value = "/team on"
             await pilot.press("enter")
             await pilot.pause()
-            content = str(sug.content)
-            for role, _label in TEAM_ROLES:
-                assert role in content
-            entry.value = "3"       # reverse
+            assert backend.team_modes == [True]
+            assert app._team_mode is True
+            entry.value = "/team off"
             await pilot.press("enter")
             await pilot.pause()
-            assert app._team_await_role == "reverse"
-            texts = [str(s.content) for s in app.query(Static)]
-            assert any("输入 reverse 的任务" in t for t in texts)
-            entry.value = "做X"
-            await pilot.press("enter")
-            await pilot.pause()
-            assert backend.team_spawns == [("reverse", "做X")]
-            assert app._team_await_role is None
+            assert backend.team_modes == [True, False]
+            assert app._team_mode is False
 
     _run(run())
 
 
-def test_team_task_input_cancel_with_q():
-    backend = ScriptedBackend()
-    app = AgentUI(backend=backend)
-    app._settings["team"] = True
+
+def test_team_speaker_assistant_render(tmp_path, monkeypatch):
+    from agentui import settings
+    monkeypatch.setattr(settings, "SETTINGS_PATH", tmp_path / "settings.json")
+    app = AgentUI(backend=ScriptedBackend())
 
     async def run():
         async with app.run_test(size=(100, 30)) as pilot:
             await pilot.pause()
-            entry = app.query_one("#entry", ChatInput)
-            entry.value = "/team recon"
-            await pilot.press("enter")
+            await app._route({"kind": protocol.ASSISTANT, "data": {
+                "text": "队友结论", "speaker": "recon#0"}})
             await pilot.pause()
-            assert app._team_await_role == "recon"
-            entry.value = "q"
-            await pilot.press("enter")
-            await pilot.pause()
-            assert backend.team_spawns == []
-            assert app._team_await_role is None
             texts = [str(s.content) for s in app.query(Static)]
-            assert any("已取消 /team" in t for t in texts)
+            assert any("recon#0" in t for t in texts)
+            assert "队友结论" in _markdown_sources(app)
+            assert app._stream is None
+            assert app._stream_text == ""
+
+            await app._route({"kind": protocol.ASSISTANT, "data": {"text": "主流"}})
+            await pilot.pause()
+            assert app._stream is not None
+            assert app._stream_text == "主流"
 
     _run(run())
+
 
 
 def test_mcp_command_queries_backend_and_help_lists_it():

@@ -117,6 +117,12 @@ class SubprocessJsonlBackend(Backend):
     def team_off(self) -> None:
         self._write(protocol.encode_team(action="off"))
 
+    def team_mode(self, on: bool) -> None:
+        self._write(protocol.encode_team(action="on" if on else "off"))
+
+    def team_cancel(self) -> None:
+        self._write(protocol.encode_team(action="cancel"))
+
     def shutdown(self) -> None:
         proc = self._proc
         if proc is None or proc.poll() is not None:

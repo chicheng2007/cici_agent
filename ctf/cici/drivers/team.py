@@ -33,7 +33,7 @@ class TeamManager:
     def __init__(self, *, ws: Path | str, tag: str, model: str, provider: str,
                  llm_factory: Callable[[], Any],
                  get_tools: Callable[[], tuple[list[dict], Callable[[str, dict], str]]],
-                 on_event: Callable[[str], None] | None = None,
+                 on_event: Callable[[dict], None] | None = None,
                  recorder_dir: Path | None = None,
                  max_members: int = 4, default_steps: int = 12) -> None:
         self.ws = Path(ws)
@@ -52,36 +52,51 @@ class TeamManager:
         self._closed = False
 
     # ---- 内部
-    def _emit_line(self, line: str) -> None:
+    @staticmethod
+    def speaker(i: int, role: str) -> str:
+        return f"{role}#{i}"
+
+    def _emit_evt(self, kind: str, **data) -> None:
         if self.on_event is not None:
             try:
-                self.on_event(line)
+                self.on_event({"kind": kind, "data": data})
             except Exception:
                 pass
+
+    def _forward(self, i: int, role: str, e) -> None:
+        kind = getattr(e, "kind", "")
+        data = getattr(e, "data", None) or {}
+        if kind == "tool_start":
+            self._emit_evt("tool", name=data.get("name") or "?",
+                           brief=data.get("brief") or "",
+                           speaker=self.speaker(i, role))
 
     def spawn(self, role: str, task: str, steps: int | None = None) -> str:
         role = str(role or "").strip().lower()
         task = str(task or "").strip()
         if role not in TEAM_ROLES:
-            return f"team: 未知角色 {role or '(空)'}；可用：" + "/".join(TEAM_ROLES)
+            msg = f"team: 未知角色 {role or '(空)'}；可用：" + "/".join(TEAM_ROLES)
+            self._emit_evt("status", text=msg)
+            return msg
         if not task:
-            return "team: 任务不能为空（/team <角色> <任务>）"
+            msg = "team: 任务不能为空（/team <角色> <任务>）"
+            self._emit_evt("status", text=msg)
+            return msg
         with self._lock:
+            msg = ""
             if self._closed:
-                return "team: 团队已关闭"
-            if len(self.members) >= self.max_members:
-                return f"team: 已达上限 {self.max_members} 个队友（/team status 看结果）"
-            i = len(self.members)
-            entry = {"i": i, "role": role, "task": task[:200], "reason": "running",
-                     "steps": 0, "cost": 0.0, "answer": None}
-            self.members.append(entry)
+                msg = "team: 团队已关闭"
+            elif len(self.members) >= self.max_members:
+                msg = f"team: 已达上限 {self.max_members} 个队友（/team status 看结果）"
+            else:
+                i = len(self.members)
+                entry = {"i": i, "role": role, "task": task[:200], "reason": "running",
+                         "steps": 0, "cost": 0.0, "answer": None}
+                self.members.append(entry)
+        if msg:
+            self._emit_evt("status", text=msg)
+            return msg
         specs, dispatch = self.get_tools()
-
-        def _forward(e) -> None:
-            kind = getattr(e, "kind", "")
-            data = getattr(e, "data", None) or {}
-            if kind == "tool_start":
-                self._emit_line(f"team[{role}#{i}] ⚙ {data.get('name') or '?'}")
         sys_msg = (system_prompt(self.ws, tools=specs, model=self.model,
                                  provider=self.provider, wsl=False)
                    + "\n\n" + TEAM_ROLES[role])
@@ -96,7 +111,7 @@ class TeamManager:
             k, _h = assemble.build_kernel(
                 llm=self.llm_factory(), dispatch=dispatch, tools=specs,
                 system=sys_msg, recorder=rec, interactive=False,
-                on_event=_forward,
+                on_event=lambda e: self._forward(i, role, e),
                 opts=assemble.Assemble(model=self.model, ws=self.ws,
                                        facts_cwd=str(self.ws),
                                        after_dispatch=annotate_tool_result))
@@ -104,7 +119,9 @@ class TeamManager:
             err = f"{type(e).__name__}: {e}"
             with self._lock:
                 entry.update(reason="error", answer=err)
-            return f"【{role}#{i}】error: {err[:400]}"
+            msg = f"【{role}#{i}】error: {err[:400]}"
+            self._emit_evt("status", text=msg)
+            return msg
         with self._lock:
             self._kernels[i] = k
         price = providers.MODEL_PRICES.get(self.model, providers.FALLBACK_PRICE)
@@ -125,12 +142,19 @@ class TeamManager:
         if res is None:
             with self._lock:
                 entry.update(reason="error", answer=err)
-            return f"【{role}#{i}】error: {err[:400]}"
+            msg = f"【{role}#{i}】error: {err[:400]}"
+            self._emit_evt("status", text=msg)
+            return msg
         text = str(res.answer or res.error or "").strip()
         with self._lock:
             entry.update(reason=res.reason, steps=res.steps,
                          cost=float(res.cost or 0.0), answer=text[:800])
         self._dump()
+        spk = self.speaker(i, role)
+        if text:
+            self._emit_evt("assistant", text=text[:4000], speaker=spk)
+        self._emit_evt("status",
+                       text=f"team[{spk}] 收工：{res.reason} · {res.steps}步 · ¥{res.cost:.4f}")
         return (f"【{role}#{i}】{res.reason} · {res.steps}步 · ¥{res.cost:.4f}\n"
                 f"{text[:1200]}")[:2000]
 
@@ -138,7 +162,7 @@ class TeamManager:
         with self._lock:
             rows = list(self.members)
         if not rows:
-            return ("还没有队友。用法：/team <角色> <任务>（或 /team 弹菜单）；角色："
+            return ("还没有队友。用法：/team <角色> <任务>（或 /team on 进群聊模式）；角色："
                     + "/".join(TEAM_ROLES) + f"；黑板 {BOARD_REL}")
         lines = [f"团队（{len(rows)}/{self.max_members}）· 黑板 {BOARD_REL}"]
         for r in rows:

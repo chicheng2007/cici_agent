@@ -50,6 +50,21 @@ SPEC_SAVE_SKILL = {"type": "function", "function": {
                                   "tags": {"type": "array", "items": {"type": "string"}},
                                   "body": {"type": "string"}}}}}
 
+SPEC_TEAM_SPAWN = {"type": "function", "function": {
+    "name": "team_spawn",
+    "description": "把一件具体子任务分派给一名队友，同步等它跑完，结论直接作为本次工具结果返回。"
+                   "角色：recon（侦察）/ crypto / reverse / web / pwn / verify（独立验证）。"
+                   "队友共享当前工作区与共享黑板 .cici-team/board.md；队友不能再分派。",
+    "parameters": {"type": "object", "required": ["role", "task"],
+                   "properties": {"role": {"type": "string"},
+                                  "task": {"type": "string"},
+                                  "steps": {"type": "integer"}}}}}
+
+SPEC_TEAM_STATUS = {"type": "function", "function": {
+    "name": "team_status",
+    "description": "查看已分派过的队友（角色 / 状态 / 步数 / 花费 / 摘要）。",
+    "parameters": {"type": "object", "properties": {}}}}
+
 
 def _clean_tools(sel) -> list[str]:
     if isinstance(sel, str):
@@ -92,6 +107,8 @@ class _ToolRuntime:
             specs = specs + [SPEC_UPDATE_TOOLS]
             if "skills" in clean:
                 specs = specs + [SPEC_SAVE_SKILL]
+        if self.state.get("team_mode") and self.state.get("settings", {}).get("team"):
+            specs = specs + [SPEC_TEAM_SPAWN, SPEC_TEAM_STATUS]
         return clean, specs
 
     def apply(self, sel, kernel, notify: bool = True) -> str:
@@ -110,6 +127,14 @@ class _ToolRuntime:
                 + f"（{len(specs)} 个）")
 
     def dispatch(self, name, args):
+        if name in ("team_spawn", "team_status"):
+            tm = self.state.get("team")
+            if tm is None:
+                return "team: 团队未就绪"
+            if name == "team_status":
+                return tm.status()
+            a = args or {}
+            return tm.spawn(a.get("role"), a.get("task"), a.get("steps"))
         if name == "save_skill":
             return self._save_skill(args)
         if name == "update_tools":

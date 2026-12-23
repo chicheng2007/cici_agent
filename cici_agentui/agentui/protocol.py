@@ -5,8 +5,8 @@
 
 输出方向（后端 → TUI，stdout，每行一个 JSON 对象）：
   ready      后端就绪          data: {"label": str, "workspace": str, "engine": str, "engine_version": str, "settings": {str: bool}, "tools": [str]}（均可选；engine/engine_version 任何后端可发，TUI 显示在顶栏）
-  assistant  助手文本分片      data: {"text": str}   —— 流式追加到当前回复
-  tool       工具调用          data: {"name": str, "brief": str}
+  assistant  助手文本分片      data: {"text": str, "speaker": str?}   —— speaker 为群聊队友（如 recon#0），无则主 agent 流式回复
+  tool       工具调用          data: {"name": str, "brief": str, "speaker": str?}
   status     状态/信息行       data: {"text": str}
   ask        后端询问用户      data: {"text": str}
   done       本回合结束        data: {"reason": str}
@@ -26,8 +26,9 @@
   {"type": "setting", "key": "self_tools", "on": true}  开关 TUI 设置（Agent 自己改工具）
   {"type": "tools", "list": ["py", "disasm"]}           替换当前工具集
   {"type": "team", "action": "spawn", "role": "recon", "task": "…"}  派队友（bridge 回 status：已派出 / 结果）
+  {"type": "team", "action": "on" | "off"}  进入 / 退出团队群聊模式（主 agent 可用 team_spawn 分派）
   {"type": "team", "action": "status"}  查询团队状态（bridge 回一条 status）
-  {"type": "team", "action": "off"}     软停所有在跑队友（bridge 回一条 status）
+  {"type": "team", "action": "cancel"}  软停所有在跑队友（团队模式保持）
   {"type": "shutdown"}              干净退出
 
 兼容性：事件类型键可用 kind / type / event 之一；负载放 data 里或与类型键平级。

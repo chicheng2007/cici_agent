@@ -156,6 +156,7 @@ class TestBridgeSession(unittest.TestCase):
     def test_on_team_status_off(self):
         s = bridge_mod.Session(_args())
         s.state["settings"]["team"] = True
+        s.state["team_mode"] = True
         s.team = mock.Mock()
         s.team.status.return_value = "TEAM-STATUS"
         s.team.cancel_all.return_value = 2
@@ -166,8 +167,67 @@ class TestBridgeSession(unittest.TestCase):
             self.assertEqual(obj["data"]["text"], "TEAM-STATUS")
             s.on_team({"action": "off"})
             obj = emit.call_args[0][0]
-            self.assertIn("已停止 2 个队友", obj["data"]["text"])
+            self.assertIn("已退出团队群聊模式", obj["data"]["text"])
+        self.assertIs(s.state["team_mode"], False)
         s.team.cancel_all.assert_called_once()
+
+    def test_on_team_on_enters_team_mode(self):
+        s = bridge_mod.Session(_args())
+        s.state["settings"]["team"] = True
+        s.state["kernel"] = mock.Mock()
+        s.tool_rt = mock.Mock()
+        s.team = mock.Mock()
+        with mock.patch.object(bridge_mod.session, "_emit") as emit:
+            s.on_team({"action": "on"})
+        self.assertIs(s.state["team_mode"], True)
+        self.assertIn("团队群聊模式", emit.call_args[0][0]["data"]["text"])
+        s.tool_rt.apply.assert_called_once_with(
+            s.state["tools"], s.state["kernel"], notify=False)
+
+    def test_on_team_off_exits_team_mode(self):
+        s = bridge_mod.Session(_args())
+        s.state["settings"]["team"] = True
+        s.state["team_mode"] = True
+        s.state["kernel"] = mock.Mock()
+        s.tool_rt = mock.Mock()
+        s.team = mock.Mock()
+        s.team.cancel_all.return_value = 2
+        with mock.patch.object(bridge_mod.session, "_emit") as emit:
+            s.on_team({"action": "off"})
+        self.assertIs(s.state["team_mode"], False)
+        s.team.cancel_all.assert_called_once()
+        self.assertIn("已退出团队群聊模式", emit.call_args[0][0]["data"]["text"])
+        s.tool_rt.apply.assert_called_once_with(
+            s.state["tools"], s.state["kernel"], notify=False)
+
+    def test_on_team_cancel_keeps_team_mode(self):
+        s = bridge_mod.Session(_args())
+        s.state["settings"]["team"] = True
+        s.state["team_mode"] = True
+        s.team = mock.Mock()
+        s.team.cancel_all.return_value = 3
+        with mock.patch.object(bridge_mod.session, "_emit") as emit:
+            s.on_team({"action": "cancel"})
+        self.assertIs(s.state["team_mode"], True)
+        s.team.cancel_all.assert_called_once()
+        text = emit.call_args[0][0]["data"]["text"]
+        self.assertIn("已停止 3 个队友", text)
+        self.assertIn("团队模式保持", text)
+
+    def test_on_setting_team_off_resets_team_mode(self):
+        s = bridge_mod.Session(_args())
+        s.state["settings"]["team"] = True
+        s.state["team_mode"] = True
+        s.state["kernel"] = mock.Mock()
+        s.tool_rt = mock.Mock()
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            s.on_setting("team", False)
+        self.assertIs(s.state["settings"]["team"], False)
+        self.assertIs(s.state["team_mode"], False)
+        s.tool_rt.apply.assert_called_once_with(
+            s.state["tools"], s.state["kernel"], notify=False)
+        self.assertIn("team = 关", out.getvalue())
 
     def test_on_team_spawn_runs_in_thread(self):
         s = bridge_mod.Session(_args())

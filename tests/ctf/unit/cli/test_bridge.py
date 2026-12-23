@@ -336,6 +336,38 @@ class TestToolRuntime(unittest.TestCase):
         self.assertEqual(rt.dispatch("mcp__echo__ping", {"x": 1}), "ok")
         self.assertEqual(calls, [("mcp__echo__ping", {"x": 1})])
 
+    def test_specs_for_team_tools_gating(self):
+        state = {"settings": {"self_tools": False, "team": True}, "team_mode": True,
+                 "tools": [], "kernel": None}
+        rt = bridge_mod._ToolRuntime([], lambda n, a: "", state)
+        names = {s["function"]["name"] for s in rt.specs_for(["py"])[1]}
+        self.assertIn("team_spawn", names)
+        self.assertIn("team_status", names)
+
+        state["team_mode"] = False
+        names = {s["function"]["name"] for s in rt.specs_for(["py"])[1]}
+        self.assertNotIn("team_spawn", names)
+        self.assertNotIn("team_status", names)
+
+        state["team_mode"] = True
+        state["settings"]["team"] = False
+        names = {s["function"]["name"] for s in rt.specs_for(["py"])[1]}
+        self.assertNotIn("team_spawn", names)
+
+    def test_dispatch_team_tools(self):
+        tm = mock.Mock()
+        tm.status.return_value = "TEAM-STATUS"
+        tm.spawn.return_value = "SPAWN-OUT"
+        state = {"settings": {"self_tools": False, "team": True}, "team_mode": True,
+                 "tools": [], "kernel": None, "team": tm}
+        rt = bridge_mod._ToolRuntime([], lambda n, a: "", state)
+        self.assertEqual(rt.dispatch("team_spawn", {"role": "recon", "task": "x"}),
+                         "SPAWN-OUT")
+        tm.spawn.assert_called_once_with("recon", "x", None)
+        self.assertEqual(rt.dispatch("team_status", {}), "TEAM-STATUS")
+        state["team"] = None
+        self.assertIn("团队未就绪", rt.dispatch("team_status", {}))
+
     def test_handle_setting_team_toggles_without_applying_tools(self):
         rt, state, _k, events = self._rt()
         applied = []

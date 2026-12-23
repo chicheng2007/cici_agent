@@ -55,6 +55,7 @@ class Session:
         self.state = {
             "multi": max(0, int(getattr(args, "multi", 0) or 0)),
             "cancel": threading.Event(), "kernel": None, "pending_resume": None,
+            "team_mode": False,
             "tools": [], "settings": {"self_tools": False, "team": False}, "model": self.model,
         }
         self.kernel = None
@@ -133,6 +134,7 @@ class Session:
         self.state.update({
             "multi": max(0, int(getattr(args, "multi", 0) or 0)),
             "kernel": None, "pending_resume": None,
+            "team_mode": False,
             "tools": [], "settings": {"self_tools": False, "team": False}, "model": model,
         })
         raw_tools = getattr(args, "tools", None)
@@ -145,10 +147,14 @@ class Session:
         self.team = TeamManager(
             ws=ws, tag=tag, model=model, provider=provider,
             llm_factory=self._make_llm,
-            get_tools=lambda: (self.tool_rt.specs_for(self.state["tools"])[1],
-                               self.tool_rt.dispatch),
-            on_event=lambda line: _emit({"kind": "status", "data": {"text": line}}),
+            get_tools=lambda: (
+                [sp for sp in self.tool_rt.specs_for(self.state["tools"])[1]
+                 if (sp.get("function") or {}).get("name")
+                 not in ("team_spawn", "team_status")],
+                self.tool_rt.dispatch),
+            on_event=_emit,
             recorder_dir=runner.ROOT / "runs")
+        self.state["team"] = self.team
         return True
 
     def _make_llm(self):
@@ -212,21 +218,39 @@ class Session:
             _emit({"kind": "status", "data": {
                 "text": "team: 未开启 —— 在 TUI 里 /settings 把 team 打开"}})
             return
-        if self.team is None:
-            _emit({"kind": "status", "data": {"text": "team: 未启用"}})
-            return
         act = str(obj.get("action") or "spawn").strip().lower()
-        if act == "status":
-            _emit({"kind": "status", "data": {"text": self.team.status()}})
+        if act in ("on", "off"):
+            on = act == "on"
+            self.state["team_mode"] = on
+            self._refresh_team_tools()
+            if not on and self.team is not None:
+                self.team.cancel_all()
+            _emit({"kind": "status", "data": {"text":
+                ("已进入团队群聊模式：主 agent 可用 team_spawn 分派队友（/team off 退出）" if on
+                 else "已退出团队群聊模式")}})
             return
-        if act == "off":
-            n = self.team.cancel_all()
-            _emit({"kind": "status", "data": {"text": f"已停止 {n} 个队友（团队仍可用）"}})
+        if act == "cancel":
+            n = self.team.cancel_all() if self.team is not None else 0
+            _emit({"kind": "status", "data": {"text": f"已停止 {n} 个队友（团队模式保持）"}})
+            return
+        if act == "status":
+            text = self.team.status() if self.team is not None else "team: 未启用"
+            _emit({"kind": "status", "data": {"text": text}})
             return
         role = str(obj.get("role") or "").strip()
         task = str(obj.get("task") or "").strip()
         threading.Thread(target=self._team_spawn_bg, args=(role, task),
                          daemon=True).start()
+
+    def _refresh_team_tools(self) -> None:
+        """团队模式切换后把 team_spawn/team_status 挂上或摘掉（不通知 TUI 工具集）。"""
+        k = self.state.get("kernel")
+        if k is None:
+            return
+        try:
+            self.tool_rt.apply(self.state["tools"], k, notify=False)
+        except Exception:
+            pass
 
     def _team_spawn_bg(self, role: str, task: str) -> None:
         _emit({"kind": "status", "data": {"text": f"team[{role}] 已派出：{task[:60]}"}})
@@ -308,6 +332,9 @@ class Session:
         apply_tools = (self.tool_rt.apply if self.tool_rt is not None
                        else (lambda *_a, **_k: ""))
         handle_setting(self.state, key, on, apply_tools, _emit)
+        if key == "team" and not on:
+            self.state["team_mode"] = False
+            self._refresh_team_tools()
 
     def on_tools(self, names: list[str]) -> None:
         k = self.state.get("kernel")

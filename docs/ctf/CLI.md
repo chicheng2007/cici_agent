@@ -1,6 +1,6 @@
 # Cici CLI
 
-> 版本：v0.48.0（ctf v0.48.0）
+> 版本：v0.49.0（ctf v0.49.0）
 > 入口：`python3 -m cici <子命令>`（`tests/ctf/scripts/run_task.py` / `tests/ctf/scripts/probe.py` 保留为兼容包装）
 
 ---
@@ -115,7 +115,7 @@ python3 -m cici bridge --workdir ./work --model deepseek-flash [--multi 3] [--to
   非法参数返回错误文本不崩）；若当前工具含 `skills` 还挂 `save_skill`（写技能到用户目录并立即生效）；
   仅单 agent 交互会话，multi 不接。
 - stdin `{"type":"setting","key":"team","on":true}`：开关智能体团队 `/team`（默认关；未知键忽略）；
-  未开启时 `team` spawn/status/off 只回一条 status 提示，不派队友；开启后 `/team` 才可用。
+  未开启时 `team` 请求只回一条 status 提示；开启后 `/team` 才可用。
 - 技能目录：内置 `ctf/skills/` + 用户/agent 自写 `~/.cici/skills/`（`CICI_USER_SKILLS` 可覆盖，home 下
   `git pull` 清不掉）；多目录合并加载、同名用户优先；`skill()` 每次调用前自动 reload。
 - stdin `{"type":"tools","list":["py","disasm"]}`：直接替换当前工具集（去重保序、未知名字丢弃、`exec` 永远在）；
@@ -125,10 +125,13 @@ python3 -m cici bridge --workdir ./work --model deepseek-flash [--multi 3] [--to
   `/resume` 优先用原 run 的 model，否则沿用当前 `state["model"]`；同时同步 `compactor.llm` 与 `context_tokens`。
 - stdin `{"type":"mcp"}`：查询 MCP 状态，回一条 `status`（配置路径 / server 与工具 / 当前工具集
   是否已挂 mcp / 错误 + 配置提示；`/resume` 换 hub 后自动跟随）。
-- stdin `{"type":"team","action":"spawn","role":"recon","task":"…"}`：派一个队友（后台线程跑，
-  回 `status`：已派出 / 结果摘要）；`{"type":"team","action":"status"}` 查状态；
-  `{"type":"team","action":"off"}` 软停所有在跑队友。队友独立 kernel、共享 workspace 与黑板
-  `ws/.cici-team/board.md`，上限 4、默认 12 步；成员表写 `runs/<tag>-team.json`。
+- stdin `{"type":"team","action":"on"|"off"}`：进入 / 退出团队群聊模式——`on` 后主 agent 工具集
+  自动挂上 `team_spawn` / `team_status`（需 `settings.team` 为真），`off` 摘掉并软停队友；
+  `{"type":"team","action":"cancel"}` 软停所有在跑队友（模式保持）；`{"type":"team","action":"status"}`
+  查成员状态；`{"type":"team","action":"spawn","role":"recon","task":"…"}` 手动直派队友（后台线程）。
+  队友 = 独立 kernel，共享 workspace 与黑板 `ws/.cici-team/board.md`，上限 4、默认 12 步；
+  成员表写 `runs/<tag>-team.json`；群聊 `assistant` / `tool` 事件 data 带可选 `speaker`（如 `recon#0`），
+  进度与收工仍走 `status`（不加新 kind）。
 - 自动上下文压缩：bridge / `cici chat` 的单 agent 交互会话挂 `drivers.compact.Compactor`（按模型上下文窗口触发，
   `CONTEXT_TOKENS`）；超窗口时把较早历史压成摘要，成功后注入宿主状态（`step / cwd / solved / failed_routes`）。
   bridge 把内核 `compacted` 事件转成 status：`上下文已压缩：before → after 条`（失败为 `压缩未生效`）。

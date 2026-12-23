@@ -107,6 +107,12 @@ def test_encode_team():
     assert json.loads(protocol.encode_team(action="off"))["action"] == "off"
 
 
+def test_encode_team_mode_actions():
+    for action in ("on", "off", "cancel"):
+        data = json.loads(protocol.encode_team(action=action))
+        assert data["type"] == "team" and data["action"] == action
+
+
 def test_encode_resume():
     assert json.loads(protocol.encode_resume("t1")) == {"type": "resume", "tag": "t1"}
     assert protocol.encode_resume("t1") == '{"type": "resume", "tag": "t1"}\n'

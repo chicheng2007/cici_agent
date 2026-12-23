@@ -55,6 +55,9 @@ Screen {
 }
 .asst-msg Markdown Link { color: #8ecdf5; }
 
+.member-name { color: #c4b5fd; padding: 0 0 0 2; }
+.member-msg  { margin: 0 0 1 2; }
+
 /* 工具调用行：灰蓝，弱化处理 */
 .tool-msg {
     color: #7f8db0;

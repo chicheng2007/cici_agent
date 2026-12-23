@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from cici.core import MockLLM, answer
+from cici.core import MockLLM, answer, call
 from cici.drivers.team import BOARD_REL, TEAM_ROLES, TeamManager
 
 
@@ -95,6 +95,47 @@ class TestTeamManager(unittest.TestCase):
         st = tm.status()
         self.assertIn("#0 recon", st)
         self.assertIn("answer", st)
+
+    def test_spawn_emits_structured_events(self):
+        events = []
+        specs = [{"type": "function", "function": {"name": "exec"}}]
+
+        def factory():
+            return MockLLM([call("exec", {"command": "ls"}), answer("结论X")])
+
+        tm = TeamManager(
+            ws=self.ws, tag="t", model="deepseek-flash", provider="deepseek",
+            llm_factory=factory,
+            get_tools=lambda: (specs, lambda n, a: "ok"),
+            on_event=events.append, recorder_dir=self.runs)
+
+        out = tm.spawn("recon", "看附件")
+        self.assertIn("【recon#0】", out)
+        kinds = [e["kind"] for e in events]
+        self.assertIn("tool", kinds)
+        self.assertIn("assistant", kinds)
+        self.assertIn("status", kinds)
+        tool_evt = next(e for e in events if e["kind"] == "tool")
+        self.assertEqual(tool_evt["data"]["speaker"], "recon#0")
+        self.assertEqual(tool_evt["data"]["name"], "exec")
+        assistant = next(e for e in events if e["kind"] == "assistant")
+        self.assertEqual(assistant["data"]["speaker"], "recon#0")
+        self.assertIn("结论X", assistant["data"]["text"])
+        status = next(e for e in events if e["kind"] == "status")
+        self.assertIn("收工", status["data"]["text"])
+        self.assertIn("team[recon#0]", status["data"]["text"])
+
+    def test_error_emits_only_status(self):
+        events = []
+        tm = _make(self.ws, self.runs, max_members=0)
+        tm.on_event = events.append
+        out = tm.spawn("recon", "看附件")
+        self.assertIn("已达上限 0", out)
+        self.assertEqual([e["kind"] for e in events], ["status"])
+        events.clear()
+        out2 = tm.spawn("nope", "x")
+        self.assertIn("未知角色", out2)
+        self.assertEqual([e["kind"] for e in events], ["status"])
 
     def test_cancel_all_then_spawn_and_stop_all_closes(self):
         class FakeK:

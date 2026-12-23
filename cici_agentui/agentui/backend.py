@@ -56,6 +56,12 @@ class Backend(ABC):
     def team_off(self) -> None:
         """软停所有在跑队友（默认 no-op）。"""
 
+    def team_mode(self, on: bool) -> None:
+        """进入/退出团队群聊模式（默认 no-op）。"""
+
+    def team_cancel(self) -> None:
+        """软停所有在跑队友（团队模式保持；默认 no-op）。"""
+
     @abstractmethod
     def shutdown(self) -> None:
         """干净关闭后端，不应长时间阻塞。"""

@@ -240,6 +240,18 @@ def test_team_commands_write_team_lines():
     assert lines[2]["type"] == "team" and lines[2]["action"] == "off"
 
 
+def test_team_mode_and_cancel_write_lines():
+    backend = SubprocessJsonlBackend([sys.executable, "-c", "pass"])
+    sin = io.StringIO()
+    backend._proc = SimpleNamespace(poll=lambda: None, stdin=sin)
+    backend.team_mode(True)
+    backend.team_mode(False)
+    backend.team_cancel()
+    lines = [json.loads(line) for line in sin.getvalue().splitlines()]
+    assert [x["action"] for x in lines] == ["on", "off", "cancel"]
+    assert all(x["type"] == "team" for x in lines)
+
+
 def test_default_cwd_points_to_ctf():
     from agentui.__main__ import _default_cwd
     cwd = _default_cwd()
