@@ -4,6 +4,7 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import threading
 import unittest
 from types import SimpleNamespace
 from unittest import mock
@@ -128,6 +129,49 @@ class TestBridgeSession(unittest.TestCase):
         row4 = json.loads(out4.getvalue().strip())
         self.assertEqual(row4["kind"], "done")
         self.assertEqual(row4["step"], 5)
+
+    def test_on_team_status_off(self):
+        s = bridge_mod.Session(_args())
+        s.team = mock.Mock()
+        s.team.status.return_value = "TEAM-STATUS"
+        s.team.cancel_all.return_value = 2
+        with mock.patch.object(bridge_mod.session, "_emit") as emit:
+            s.on_team({"action": "status"})
+            obj = emit.call_args[0][0]
+            self.assertEqual(obj["kind"], "status")
+            self.assertEqual(obj["data"]["text"], "TEAM-STATUS")
+            s.on_team({"action": "off"})
+            obj = emit.call_args[0][0]
+            self.assertIn("已停止 2 个队友", obj["data"]["text"])
+        s.team.cancel_all.assert_called_once()
+
+    def test_on_team_spawn_runs_in_thread(self):
+        s = bridge_mod.Session(_args())
+        s.team = mock.Mock()
+        s.team.spawn.return_value = "SPAWN-OUT"
+
+        class SyncThread:
+            def __init__(self, target=None, args=(), daemon=None, **kw):
+                self._target = target
+                self._args = args
+
+            def start(self):
+                self._target(*self._args)
+
+        with mock.patch.object(threading, "Thread", SyncThread), \
+             mock.patch.object(bridge_mod.session, "_emit") as emit:
+            s.on_team({"action": "spawn", "role": "recon", "task": "x"})
+        s.team.spawn.assert_called_once_with("recon", "x")
+        texts = [c[0][0]["data"]["text"] for c in emit.call_args_list]
+        self.assertTrue(any("已派出" in t for t in texts))
+        self.assertIn("SPAWN-OUT", texts)
+
+    def test_stop_single_cancels_team(self):
+        s = bridge_mod.Session(_args())
+        s.team = mock.Mock()
+        s.kernel = None
+        s.stop_single()
+        s.team.cancel_all.assert_called_once()
 
     def test_mcp_report_unconfigured(self):
         s = bridge_mod.Session(_args())

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import io
+import json
 import sys
 import threading
 import time
@@ -223,6 +224,20 @@ def test_query_mcp_writes_mcp_line():
         backend.query_mcp()
         assert sin.getvalue() == '{"type": "mcp"}\n'
         assert protocol.encode_mcp() == '{"type": "mcp"}\n'
+
+
+def test_team_commands_write_team_lines():
+    backend = SubprocessJsonlBackend([sys.executable, "-c", "pass"])
+    sin = io.StringIO()
+    backend._proc = SimpleNamespace(poll=lambda: None, stdin=sin)
+    backend.team_spawn("recon", "看看附件")
+    backend.team_status()
+    backend.team_off()
+    lines = [json.loads(line) for line in sin.getvalue().splitlines()]
+    assert lines[0] == {"type": "team", "action": "spawn",
+                        "role": "recon", "task": "看看附件"}
+    assert lines[1]["type"] == "team" and lines[1]["action"] == "status"
+    assert lines[2]["type"] == "team" and lines[2]["action"] == "off"
 
 
 def test_default_cwd_points_to_ctf():

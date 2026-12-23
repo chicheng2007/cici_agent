@@ -98,6 +98,15 @@ def test_encode_mcp():
     assert json.loads(protocol.encode_mcp()) == {"type": "mcp"}
 
 
+def test_encode_team():
+    assert protocol.encode_team("recon", "x") == (
+        '{"type": "team", "action": "spawn", "role": "recon", "task": "x"}\n')
+    assert json.loads(protocol.encode_team("recon", "x")) == {
+        "type": "team", "action": "spawn", "role": "recon", "task": "x"}
+    assert json.loads(protocol.encode_team(action="status"))["action"] == "status"
+    assert json.loads(protocol.encode_team(action="off"))["action"] == "off"
+
+
 def test_encode_resume():
     assert json.loads(protocol.encode_resume("t1")) == {"type": "resume", "tag": "t1"}
     assert protocol.encode_resume("t1") == '{"type": "resume", "tag": "t1"}\n'

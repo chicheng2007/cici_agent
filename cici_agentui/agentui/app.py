@@ -56,6 +56,10 @@ SETTINGS_ITEMS = [
     ("self_tools", "Agent 自己改工具", "打开后 agent 可调用 update_tools / save_skill 自己改工具与技能（默认关）"),
 ]
 
+# /team 角色：(id, 中文标签)
+TEAM_ROLES = [("recon", "侦察"), ("crypto", "密码"), ("reverse", "逆向"),
+              ("web", "Web"), ("pwn", "Pwn"), ("verify", "验证")]
+
 # (name, args, 说明)
 COMMANDS = [
     ("help", "", "显示本帮助"),
@@ -65,6 +69,7 @@ COMMANDS = [
     ("resume", "<tag>", "续跑已有 run（runs/<tag>）"),
     ("step", "<N|off>", "临时设步数上限（本会话）"),
     ("multi", "<N|off>", "多 solver 并行（off = 关，默认关）"),
+    ("team", "[角色|status|off] [任务]", "起一个队友干子任务（无参：角色菜单）"),
     ("model", "[名字]", "切换本会话的模型（无参：菜单；如 /model qwen4-max）"),
     ("mcp", "", "查看 MCP 服务器与工具（配置/挂载状态）"),
     ("settings", "", "设置（↑↓ 选 · Enter/数字 切换 · q 退出）"),
@@ -197,6 +202,7 @@ class AgentUI(App):
         self._suggest_idx = 0
         self._skip_suggest_once = False
         self._login: Optional[dict] = None
+        self._team_await_role: Optional[str] = None
         self._menu: Optional[Menu] = None
         self._settings = load_settings()
         self._tools: list[str] = []
@@ -452,6 +458,18 @@ class AgentUI(App):
             entry.value = ""
             self._login_input(text)
             return
+        if self._team_await_role is not None:
+            entry.value = ""
+            role, self._team_await_role = self._team_await_role, None
+            if text.lower() in ("q", "quit", "cancel", "取消"):
+                self._sys("[dim]已取消 /team[/]")
+                return
+            if not text:
+                self._team_await_role = role
+                return
+            self.backend.team_spawn(role, text)
+            self._sys(f"[{DIM}]· 已派出 {role}：{escape(text[:60])}[/]")
+            return
         if self._menu is not None:
             entry.value = ""
             self._menu_submit(text)
@@ -511,6 +529,8 @@ class AgentUI(App):
             self._cmd_step(arg.strip())
         elif name == "multi":
             self._cmd_multi(arg.strip())
+        elif name == "team":
+            self._cmd_team(arg.strip())
         elif name == "model":
             self._cmd_model(arg.strip())
         elif name == "mcp":
@@ -770,6 +790,43 @@ class AgentUI(App):
             self._open_model_chooser()
             return
         self._apply_model(name)
+
+    def _cmd_team(self, arg: str) -> None:
+        if not arg:
+            self._open_menu(Menu("team", [r for r, _ in TEAM_ROLES], self._team_row,
+                                 on_pick=self._team_role_picked,
+                                 hint="↑↓ 移动 · Enter/数字 选择 · q/Esc 取消"))
+            return
+        low = arg.lower()
+        if low == "status":
+            self.backend.team_status()
+            self._sys(f"[{DIM}]· 查询团队…[/]")
+            return
+        if low == "off":
+            self.backend.team_off()
+            self._sys(f"[{DIM}]· 停止队友…[/]")
+            return
+        role, _, task = arg.partition(" ")
+        role = role.lower()
+        if role not in dict(TEAM_ROLES):
+            self._sys(f"[{ERR}]未知角色 {escape(role)}；可用："
+                      + "/".join(r for r, _ in TEAM_ROLES) + "[/]", ERR, "sys-err")
+            return
+        if not task.strip():
+            self._team_await_role = role
+            self._sys(f"[{DIM}]输入 {role} 的任务（Enter 发送 / q 取消）[/]")
+            return
+        self.backend.team_spawn(role, task.strip())
+        self._sys(f"[{DIM}]· 已派出 {role}：{escape(task.strip()[:60])}[/]")
+
+    def _team_row(self, i: int, role: str, hi: bool) -> str:
+        label = dict(TEAM_ROLES).get(role, "")
+        mark = f"[{BLUE}]›[/]" if hi else " "
+        return f"{mark} {i + 1}. {role}  {escape(label)}"
+
+    def _team_role_picked(self, role: str) -> None:
+        self._team_await_role = role
+        self._sys(f"[{DIM}]输入 {role} 的任务（Enter 发送 / q 取消）[/]")
 
     def _cmd_mcp(self) -> None:
         self._sys(f"[{DIM}]· 查询 MCP …[/]")
@@ -1065,6 +1122,10 @@ class AgentUI(App):
 
     # ---------- 快捷键 ----------
     def action_esc(self) -> None:
+        if self._team_await_role is not None:
+            self._team_await_role = None
+            self._sys("[dim]已取消 /team[/]")
+            return
         if self._menu is not None:
             m = self._menu
             self._close_menu()

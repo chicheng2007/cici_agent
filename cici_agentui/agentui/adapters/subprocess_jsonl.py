@@ -108,6 +108,15 @@ class SubprocessJsonlBackend(Backend):
     def query_mcp(self) -> None:
         self._write(protocol.encode_mcp())
 
+    def team_spawn(self, role: str, task: str) -> None:
+        self._write(protocol.encode_team(role, task))
+
+    def team_status(self) -> None:
+        self._write(protocol.encode_team(action="status"))
+
+    def team_off(self) -> None:
+        self._write(protocol.encode_team(action="off"))
+
     def shutdown(self) -> None:
         proc = self._proc
         if proc is None or proc.poll() is not None:

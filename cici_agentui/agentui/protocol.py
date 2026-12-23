@@ -25,6 +25,9 @@
   {"type": "resume", "tag": "<tag>"} 续跑已有 run（tag 是 ctf/runs/ 下的目录名，不带路径）
   {"type": "setting", "key": "self_tools", "on": true}  开关 TUI 设置（Agent 自己改工具）
   {"type": "tools", "list": ["py", "disasm"]}           替换当前工具集
+  {"type": "team", "action": "spawn", "role": "recon", "task": "…"}  派队友（bridge 回 status：已派出 / 结果）
+  {"type": "team", "action": "status"}  查询团队状态（bridge 回一条 status）
+  {"type": "team", "action": "off"}     软停所有在跑队友（bridge 回一条 status）
   {"type": "shutdown"}              干净退出
 
 兼容性：事件类型键可用 kind / type / event 之一；负载放 data 里或与类型键平级。
@@ -135,6 +138,11 @@ def encode_setting(key: str, on: bool) -> str:
 def encode_tools(names: list[str]) -> str:
     return json.dumps({"type": "tools", "list": [str(x) for x in names]},
                       ensure_ascii=False) + "\n"
+
+
+def encode_team(role: str = "", task: str = "", action: str = "spawn") -> str:
+    return json.dumps({"type": "team", "action": action, "role": role,
+                       "task": task}, ensure_ascii=False) + "\n"
 
 
 def encode_shutdown() -> str:

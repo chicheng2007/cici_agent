@@ -15,6 +15,7 @@ from ... import __version__ as cici_version
 from ... import providers
 from ...core import Budget, OpenAILLM, Recorder, Task
 from ...drivers import annotate_tool_result, assemble, compact, make_check, system_prompt
+from ...drivers.team import TeamManager
 from ...mcp import McpHub, load_config
 from ...skills import SkillBook, load_skills
 from ...tools import build
@@ -60,6 +61,7 @@ class Session:
         self.rec = None
         self.skill_book = None
         self.mcp_hub = None
+        self.team = None
         self.tool_rt = None
         self.specs_all: list[dict] = []
         self.dispatch_all = None
@@ -140,7 +142,21 @@ class Session:
         self.initial_sel = initial_sel
         self.tool_rt = ToolRuntime(specs_all, dispatch_all, self.state, _emit,
                                    skill_book=skill_book, skill_dir=user_skills)
+        self.team = TeamManager(
+            ws=ws, tag=tag, model=model, provider=provider,
+            llm_factory=self._make_llm,
+            get_tools=lambda: (self.tool_rt.specs_for(self.state["tools"])[1],
+                               self.tool_rt.dispatch),
+            on_event=lambda line: _emit({"kind": "status", "data": {"text": line}}),
+            recorder_dir=runner.ROOT / "runs")
         return True
+
+    def _make_llm(self):
+        prov = providers.provider_of(self.model, self.env)
+        key = providers.key_for(prov, self.env) or self.key
+        return OpenAILLM(base_url=providers.base_url_for(prov, self.env), api_key=key,
+                         model=self.model, timeout=300,
+                         thinking=providers.thinking_supported(prov))
 
     # ---------- MCP
     def _mcp_config_path(self) -> Path:
@@ -191,6 +207,31 @@ class Session:
         """stdin {"type":"mcp"}：回一条 status（TUI 直接显示）。"""
         _emit({"kind": "status", "data": {"text": self.mcp_report()}})
 
+    def on_team(self, obj: dict) -> None:
+        if self.team is None:
+            _emit({"kind": "status", "data": {"text": "team: 未启用"}})
+            return
+        act = str(obj.get("action") or "spawn").strip().lower()
+        if act == "status":
+            _emit({"kind": "status", "data": {"text": self.team.status()}})
+            return
+        if act == "off":
+            n = self.team.cancel_all()
+            _emit({"kind": "status", "data": {"text": f"已停止 {n} 个队友（团队仍可用）"}})
+            return
+        role = str(obj.get("role") or "").strip()
+        task = str(obj.get("task") or "").strip()
+        threading.Thread(target=self._team_spawn_bg, args=(role, task),
+                         daemon=True).start()
+
+    def _team_spawn_bg(self, role: str, task: str) -> None:
+        _emit({"kind": "status", "data": {"text": f"team[{role}] 已派出：{task[:60]}"}})
+        try:
+            out = self.team.spawn(role, task)
+        except Exception as e:
+            out = f"team: {type(e).__name__}: {e}"
+        _emit({"kind": "status", "data": {"text": out}})
+
     # ---------- 事件 / 输入回调
     def forward_event(self, e) -> None:
         kind = getattr(e, "kind", "")
@@ -239,6 +280,8 @@ class Session:
                 k.request_stop()
             except Exception:
                 pass
+        if self.team is not None:
+            self.team.cancel_all()
 
     def on_cancel(self) -> None:
         self.state["cancel"].set()
@@ -292,6 +335,9 @@ class Session:
         k = self.state.get("kernel") or self.kernel
         if k is not None:
             assemble.swap_llm(k, self.state.get("hooks"), self.llm, name)
+        if self.team is not None:
+            self.team.model = name
+            self.team.provider = prov
         _emit({"kind": "status", "data": {"text": f"模型已切换：{name}（{prov}）"}})
 
     def take_inbox(self):
@@ -334,6 +380,10 @@ class Session:
         self.state["model"] = self.model
         self.provider = providers.provider_of(self.model, self.env)
         self.key = providers.key_for(self.provider, self.env) or self.key
+        if self.team is not None:
+            self.team.ws = self.ws
+            self.team.model = self.model
+            self.team.provider = self.provider
         self._start_mcp(self.ws)
         specs_all, dispatch_all = build(
             self.ws, r["transcript"].parent / "artifacts", tools=ALL_TOOLS,
@@ -508,7 +558,8 @@ class Session:
         threading.Thread(target=protocol._stdin_reader,
                          args=(self.inbox, self.on_cancel, self.on_budget,
                                self.on_multi, self.on_resume, self.on_setting,
-                               self.on_tools, self.on_model, self.on_mcp),
+                               self.on_tools, self.on_model, self.on_mcp,
+                               self.on_team),
                          daemon=True).start()
         self.before = workspace._snapshot(self.ws)
         self.instruction = (self.args.task or "").strip()
@@ -536,6 +587,8 @@ class Session:
                     self.kernel.close()
                 except Exception:
                     pass
+            if self.team is not None:
+                self.team.stop_all()
             self._stop_mcp()
 
 

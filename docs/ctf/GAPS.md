@@ -1,6 +1,6 @@
 # CTF agent 缺口清单
 
-> 记录：2026-12-20（2026-12-23 复核至 v0.46.0）· 对照 `ctf/`（v0.46.0）现状盘点；测试 533 unittest + 373 pytest
+> 记录：2026-12-20（2026-12-23 复核至 v0.47.0）· 对照 `ctf/`（v0.47.0）现状盘点；测试 543 unittest + 373 pytest
 > 现有：多步循环（预算 / 预算耗尽收尾 / 停滞 / 脱困 / 压缩 / 交互）+ 多 solver 并行（run/bridge --multi、TUI /multi）+ 工具（`exec`、`read_file`、`write_file`、`list_dir`、`session` PTY 会话工具、`py` 常驻解释器、`elf_evidence` ELF 静态证据采集、`disasm` 反汇编、`http` HTTP 工具、MCP 工具、`get_hint`、`skill`）+ 14 道题（11 misc + web1 + 2 crypto，flag 判据自动判）+ writeup / compare / bench / resume / probe。
 
 ## 缺口（按重要度）

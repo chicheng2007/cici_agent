@@ -47,6 +47,15 @@ class Backend(ABC):
     def query_mcp(self) -> None:
         """查询后端 MCP 状态（结果经 status 事件回来；默认 no-op，支持的后端覆盖）。"""
 
+    def team_spawn(self, role: str, task: str) -> None:
+        """派一个队友（默认 no-op，支持的后端覆盖）。"""
+
+    def team_status(self) -> None:
+        """查询团队状态（默认 no-op）。"""
+
+    def team_off(self) -> None:
+        """软停所有在跑队友（默认 no-op）。"""
+
     @abstractmethod
     def shutdown(self) -> None:
         """干净关闭后端，不应长时间阻塞。"""

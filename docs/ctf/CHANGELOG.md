@@ -2,6 +2,20 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本约定见 `VERSIONING.md`。
 
+## [0.47.0] - 2026-12-23
+
+**feat(team)：TUI `/team` 智能体团队（命令式，不做模型工具）—— 新增 `drivers/team.py` `TeamManager`（6 角色 recon/crypto/reverse/web/pwn/verify；队友独立 kernel，共享 workspace + 黑板 `ws/.cici-team/board.md`；上限 4、默认 12 步；产物 `runs/<tag>-team.json` + `runs/<tag>-t{i}/transcript.jsonl`）；bridge stdin 新增 `{"type":"team","action":"spawn|status|off",...}`（复用 status 回显）；AgentUI v0.21.0 新增 `/team` 命令（角色菜单 / 直接派 / status / off）、`encode_team`、`team_spawn/team_status/team_off`。**
+ctf unittest 533 → 543（+10），agentui 108 → 114（+6），pytest 373、Cici-core v2.0.0 277（+11 subtests）不变。
+
+### 新能力
+
+- `ctf/cici/drivers/team.py`：`TEAM_ROLES`（6 个角色卡）、`BOARD_REL = ".cici-team/board.md"`、`TeamManager`（`spawn` / `status` / `cancel_all` / `stop_all` / `_dump`；成员表 + 在跑 kernel 句柄；按当前会话工具集 `get_tools()` 运行，不挂 team 自身）
+- `ctf/cici/cli/bridge/protocol.py`：stdin docstring 加 team 三行；`_stdin_reader(..., on_mcp=None, on_team=None)` 第 10 个可选回调（老 8/9 参数调用兼容）
+- `ctf/cici/cli/bridge/session.py`：`Session` 持有 `team`（prepare 时创建，`recorder_dir=runner.ROOT/"runs"`）；新增 `_make_llm` / `on_team` / `_team_spawn_bg`；`spawn` 后台线程跑队友，结果与进度走 `status`；`/resume` 跟随 ws/model/provider；`on_model` 同步 team model/provider；`stop_single`/cancel 时 `cancel_all`；`run()` finally `stop_all()`；stdin 线程传第 10 个 `on_team`
+- `cici_agentui` v0.21.0：`protocol.encode_team(role, task, action)`；`Backend.team_spawn/team_status/team_off`（默认 no-op）；`SubprocessJsonlBackend` 写对应 JSONL；`COMMANDS` 加 `team`；`/team` 无参弹 6 角色菜单（复用 `Menu`）→ 选中后进入任务输入阶段；`/team <角色> <任务>` 直接派；`/team status` / `/team off` 直发；任务阶段 `q` / Esc 取消
+- 测试：ctf 533 → 543（新增 `test_team.py` 6 条 + `test_bridge.py` stdin team 1 条 + `test_bridge_session.py` Session on_team/status/off/spawn/stop_single 3 条）；agentui 108 → 114（protocol `encode_team`、adapters team 三指令、smoke `/team` 四形态 + `test_commands` 14 命令）
+- 文档：CLI.md bridge stdin 加 team；TOOLS.md 加「智能体团队（/team，TUI）」小节；cici_agentui README 命令/协议；根 README/CHANGELOG、tests/README、ctf/README、KERNEL/GAPS 计数与版本同步
+
 ## [0.46.0] - 2026-12-23
 
 **feat(mcp)：TUI `/mcp` 查询 MCP 状态 —— bridge stdin 新增 `{"type":"mcp"}` → 回一条 status（配置路径 / server 与工具 / 是否已挂出 / 错误 + 配置提示）；`_stdin_reader` 加第 9 个可选回调 `on_mcp`（原 8 个位置参数调用不变）；AgentUI v0.20.0 新增 `/mcp` 命令、`protocol.encode_mcp()`、`Backend.query_mcp()` 与子进程适配器透传。**

@@ -66,6 +66,9 @@ class ScriptedBackend(Backend):
         self.tools_calls: list[list[str]] = []
         self.models: list[str] = []
         self.mcp_queries = 0
+        self.team_spawns: list[tuple[str, str]] = []
+        self.team_status_calls = 0
+        self.team_off_calls = 0
         self.shutdowns = 0
 
     def start(self, on_event) -> None:
@@ -105,6 +108,15 @@ class ScriptedBackend(Backend):
 
     def query_mcp(self) -> None:
         self.mcp_queries += 1
+
+    def team_spawn(self, role: str, task: str) -> None:
+        self.team_spawns.append((role, task))
+
+    def team_status(self) -> None:
+        self.team_status_calls += 1
+
+    def team_off(self) -> None:
+        self.team_off_calls += 1
 
     def shutdown(self) -> None:
         self.shutdowns += 1
@@ -762,6 +774,101 @@ def test_step_command_shows_current_and_usage():
             assert backend.budgets == []
             texts = [str(s.content) for s in app.query(Static)]
             assert any("用法：/step <N|off>" in t for t in texts)
+
+    _run(run())
+
+
+def test_team_command_spawns_directly():
+    backend = ScriptedBackend()
+    app = AgentUI(backend=backend)
+
+    async def run():
+        async with app.run_test(size=(100, 30)) as pilot:
+            await pilot.pause()
+            entry = app.query_one("#entry", ChatInput)
+            entry.value = "/team recon 看看附件"
+            await pilot.press("enter")
+            await pilot.pause()
+            assert backend.team_spawns == [("recon", "看看附件")]
+            texts = [str(s.content) for s in app.query(Static)]
+            assert any("已派出 recon" in t for t in texts)
+
+    _run(run())
+
+
+def test_team_status_and_off():
+    backend = ScriptedBackend()
+    app = AgentUI(backend=backend)
+
+    async def run():
+        async with app.run_test(size=(100, 30)) as pilot:
+            await pilot.pause()
+            entry = app.query_one("#entry", ChatInput)
+            entry.value = "/team status"
+            await pilot.press("enter")
+            await pilot.pause()
+            assert backend.team_status_calls == 1
+            entry.value = "/team off"
+            await pilot.press("enter")
+            await pilot.pause()
+            assert backend.team_off_calls == 1
+            texts = [str(s.content) for s in app.query(Static)]
+            assert any("查询团队" in t for t in texts)
+            assert any("停止队友" in t for t in texts)
+
+    _run(run())
+
+
+def test_team_menu_pick_then_task_input():
+    from agentui.app import TEAM_ROLES
+    backend = ScriptedBackend()
+    app = AgentUI(backend=backend)
+
+    async def run():
+        async with app.run_test(size=(100, 30)) as pilot:
+            await pilot.pause()
+            entry = app.query_one("#entry", ChatInput)
+            sug = app.query_one("#suggest", Static)
+            entry.value = "/team"
+            await pilot.press("enter")
+            await pilot.pause()
+            content = str(sug.content)
+            for role, _label in TEAM_ROLES:
+                assert role in content
+            entry.value = "3"       # reverse
+            await pilot.press("enter")
+            await pilot.pause()
+            assert app._team_await_role == "reverse"
+            texts = [str(s.content) for s in app.query(Static)]
+            assert any("输入 reverse 的任务" in t for t in texts)
+            entry.value = "做X"
+            await pilot.press("enter")
+            await pilot.pause()
+            assert backend.team_spawns == [("reverse", "做X")]
+            assert app._team_await_role is None
+
+    _run(run())
+
+
+def test_team_task_input_cancel_with_q():
+    backend = ScriptedBackend()
+    app = AgentUI(backend=backend)
+
+    async def run():
+        async with app.run_test(size=(100, 30)) as pilot:
+            await pilot.pause()
+            entry = app.query_one("#entry", ChatInput)
+            entry.value = "/team recon"
+            await pilot.press("enter")
+            await pilot.pause()
+            assert app._team_await_role == "recon"
+            entry.value = "q"
+            await pilot.press("enter")
+            await pilot.pause()
+            assert backend.team_spawns == []
+            assert app._team_await_role is None
+            texts = [str(s.content) for s in app.query(Static)]
+            assert any("已取消 /team" in t for t in texts)
 
     _run(run())
 

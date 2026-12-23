@@ -15,6 +15,8 @@
     stdin  <- {"type":"model","name":"qwen4-max"} → 运行中切换当前会话模型（缺 key 时 status 报错不改；
                                           同 provider 只改 llm.model；换 provider 重建 llm 并更新 kernel.llm）
     stdin  <- {"type":"mcp"} → 查询 MCP 状态（回一条 status：配置文件 / server / 工具 / 是否已挂出 / 错误）
+    stdin  <- {"type":"team","action":"spawn","role":"recon","task":"…"}   → 派队友（回 status：已派出 / 结果）
+    stdin  <- {"type":"team","action":"status"} | {"type":"team","action":"off"}
     stdin  <- {"type":"resume","tag":"chat-…"} → 切到 runs/<tag> 续跑（tag 是 runs/ 下目录名，不带路径）；
                                           被切走的会话不 emit finished，改发 loaded status。
                                           /resume <tag> = 用那条历史接着跑（kernel.resume 会立刻调
@@ -74,7 +76,7 @@ def _emit(obj: dict) -> None:
 
 def _stdin_reader(inbox: "queue.Queue[str | None]", on_cancel=None, on_budget=None,
                   on_multi=None, on_resume=None, on_setting=None, on_tools=None,
-                  on_model=None, on_mcp=None) -> None:
+                  on_model=None, on_mcp=None, on_team=None) -> None:
     """把 stdin 的 JSON 行翻译成 inbox 消息。"""
     for line in sys.stdin:
         line = line.strip()
@@ -116,6 +118,10 @@ def _stdin_reader(inbox: "queue.Queue[str | None]", on_cancel=None, on_budget=No
         if kind == "mcp":
             if on_mcp is not None:
                 on_mcp()
+            continue
+        if kind == "team":
+            if on_team is not None:
+                on_team(obj)
             continue
         if kind == "setting":
             if on_setting is not None:
