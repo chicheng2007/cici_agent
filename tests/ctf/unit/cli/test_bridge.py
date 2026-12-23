@@ -354,6 +354,20 @@ class TestToolRuntime(unittest.TestCase):
         names = {s["function"]["name"] for s in rt.specs_for(["py"])[1]}
         self.assertNotIn("team_spawn", names)
 
+        # computer_use 门控 window（从 specs_all 取；没挂 window spec 时安静跳过）
+        state2 = {"settings": {"self_tools": False, "team": False,
+                               "computer_use": False}, "tools": [], "kernel": None}
+        rt2 = bridge_mod._ToolRuntime([_spec("window"), _spec("py")],
+                                      lambda n, a: "", state2)
+        names = {s["function"]["name"] for s in rt2.specs_for(["py"])[1]}
+        self.assertNotIn("window", names)
+        state2["settings"]["computer_use"] = True
+        names = {s["function"]["name"] for s in rt2.specs_for(["py"])[1]}
+        self.assertIn("window", names)
+        rt_none = bridge_mod._ToolRuntime([_spec("py")], lambda n, a: "", state2)
+        names = {s["function"]["name"] for s in rt_none.specs_for(["py"])[1]}
+        self.assertNotIn("window", names)
+
     def test_dispatch_team_tools(self):
         tm = mock.Mock()
         tm.status.return_value = "TEAM-STATUS"
@@ -380,6 +394,15 @@ class TestToolRuntime(unittest.TestCase):
             state, "team", False, lambda *a: applied.append(a), events.append))
         self.assertIs(state["settings"]["team"], False)
         self.assertEqual(events[-1]["data"]["text"], "team = 关")
+        # computer_use 同样只写 settings + 回显，不在这里重挂工具
+        self.assertTrue(bridge_mod._handle_setting(
+            state, "computer_use", True, lambda *a: applied.append(a), events.append))
+        self.assertIs(state["settings"]["computer_use"], True)
+        self.assertEqual(applied, [])
+        self.assertEqual(events[-1]["data"]["text"], "computer_use = 开")
+        self.assertTrue(bridge_mod._handle_setting(
+            state, "computer_use", False, lambda *a: applied.append(a), events.append))
+        self.assertEqual(events[-1]["data"]["text"], "computer_use = 关")
         self.assertFalse(bridge_mod._handle_setting(
             state, "nope", True, lambda *a: applied.append(a), events.append))
 
@@ -645,7 +668,8 @@ class TestBridgeWorkspace(unittest.TestCase):
         self.assertEqual(ready["workspace"], str(ws))
         self.assertEqual(ready.get("engine"), "cici")
         self.assertEqual(ready.get("engine_version"), cici_version)
-        self.assertEqual(ready.get("settings"), {"self_tools": False, "team": False})
+        self.assertEqual(ready.get("settings"), {"self_tools": False, "team": False,
+                                                 "computer_use": False})
         self.assertEqual(ready.get("tools"), ["py", "elf_evidence", "skills"])
         self.assertEqual((ws / "note.txt").read_text(encoding="utf-8"), "hello")
         self.assertEqual(built_ws[0], ws)

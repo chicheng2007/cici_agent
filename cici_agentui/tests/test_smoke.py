@@ -830,14 +830,14 @@ def test_team_badge_refreshes_on_ready(tmp_path, monkeypatch):
             app._settings["team"] = True
             await app._route({"kind": protocol.READY, "data": {
                 "label": "mock",
-                "settings": {"self_tools": False, "team": True}}})
+                "settings": {"self_tools": False, "team": True, "computer_use": False}}})
             await pilot.pause()
             assert "agent team" in str(app.query_one("#team", Static).content)
 
             app._settings["team"] = False
             await app._route({"kind": protocol.READY, "data": {
                 "label": "mock",
-                "settings": {"self_tools": False, "team": False}}})
+                "settings": {"self_tools": False, "team": False, "computer_use": False}}})
             await pilot.pause()
             assert str(app.query_one("#team", Static).content) == ""
 
@@ -873,7 +873,7 @@ def test_team_ready_resets_team_mode(tmp_path, monkeypatch):
             await pilot.pause()
             await app._route({"kind": protocol.READY, "data": {
                 "label": "mock",
-                "settings": {"self_tools": False, "team": True}}})
+                "settings": {"self_tools": False, "team": True, "computer_use": False}}})
             await pilot.pause()
             assert app._team_mode is False
 
@@ -1316,7 +1316,7 @@ def test_settings_esc_invalid_number_and_tools_sync(tmp_path, monkeypatch):
             # READY 与本地不一致 → 把本地设置/工具同步给 bridge
             backend._emit({"kind": protocol.READY, "data": {
                 "label": "mock", "tools": ["py", "elf_evidence", "skills"],
-                "settings": {"self_tools": False, "team": False}}})
+                "settings": {"self_tools": False, "team": False, "computer_use": False}}})
             await pilot.pause()
             assert backend.tools_calls == [["py", "disasm"]]
             assert ("self_tools", True) in backend.settings_calls
@@ -1326,7 +1326,7 @@ def test_settings_esc_invalid_number_and_tools_sync(tmp_path, monkeypatch):
             backend.settings_calls.clear()
             backend._emit({"kind": protocol.READY, "data": {
                 "label": "mock", "tools": ["py", "disasm"],
-                "settings": {"self_tools": True, "team": False}}})
+                "settings": {"self_tools": True, "team": False, "computer_use": False}}})
             await pilot.pause()
             assert backend.tools_calls == []
             assert backend.settings_calls == []
@@ -1348,7 +1348,7 @@ def test_ready_syncs_saved_tools_without_prior_tools_event(tmp_path, monkeypatch
             await pilot.pause()
             backend._emit({"kind": protocol.READY, "data": {
                 "label": "mock", "tools": ["py", "elf_evidence", "skills"],
-                "settings": {"self_tools": False, "team": False}}})
+                "settings": {"self_tools": False, "team": False, "computer_use": False}}})
             await pilot.pause()
             assert backend.tools_calls == [["py", "disasm"]]
             assert ("self_tools", True) in backend.settings_calls
@@ -1626,3 +1626,14 @@ def test_done_line_shows_elapsed_and_cost():
             assert not app._busy
 
     _run(run())
+
+
+def test_settings_row_renders_computer_use(tmp_path, monkeypatch):
+    from agentui import settings
+    monkeypatch.setattr(settings, "SETTINGS_PATH", tmp_path / "settings.json")
+    app = AgentUI(backend=ScriptedBackend())
+    assert app._settings["computer_use"] is False
+    row = app._settings_row(2, "computer_use", True)
+    assert "computer_use" in row
+    assert "Computer Use" in row
+    assert "[关]" in row

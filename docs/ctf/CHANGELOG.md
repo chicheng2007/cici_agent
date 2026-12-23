@@ -2,6 +2,24 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本约定见 `VERSIONING.md`。
 
+## [0.50.0] - 2026-12-23
+
+**feat(computer-use)：强化版 Computer Use（`window` 工具，仅 Windows / 仅 TUI·bridge / `/settings` 默认关）—— 新增常驻 PowerShell UIA 后端（`tools/win_host.py` 懒启动·串行 id 请求·超时杀进程重启·崩溃自动重启一次·空转回收 + `tools/win_uia_host.ps1` JSON 行协议、纯 ASCII、无 BOM），`tools/window_tool.py` 提供 `window` 单工具 9 动作（list/focus/tree/invoke/click/type/key/clipboard/screenshot）；UIA 树带预算（≤120 节点 / 深度 ≤8 / 2.5s）、无名布局面板跳过并平铺子树、同构兄弟 `@repeat(N)` 折叠、`q` 聚焦裁剪、模态对话框标记；invoke/click/type/key 成功后自动做轻量树前后 diff（delta 校验）；`/settings` 的 `computer_use` 通过 bridge `_handle_setting` + `ToolRuntime.specs_for` 门控（默认关）。AgentUI v0.24.0：`/settings` 第三项 Computer Use。**
+ctf unittest 554 → 566（+12：test_win_host 6 + test_window_tool 6；bridge 门控/开关断言并入既有用例），agentui 125 → 127（+2），pytest 373、Cici-core v2.0.0 277（+11 subtests）不变。
+
+### 新能力
+
+- `ctf/cici/tools/win_host.py`：`WinHost` 常驻后端 Python 端（`request(op, args)` 线程安全串行、id 递增、`ok=false` → `WinError`、超时杀进程并重启后报错、进程 EOF 自动重启一次重试、`close()` 关 stdin→terminate→kill、空转 `idle_close` 自动关闭、`atexit`）；`WinUnsupported`（非 Windows）；`find_window()` 按 hwnd / 标题子串匹配；全局 `get_host()` 单例（非 Windows 返回 None）
+- `ctf/cici/tools/win_uia_host.ps1`：纯 ASCII PowerShell 5.1 常驻宿主（`-Persistent`）；stdin/stdout UTF-8 JSON 行；起手 `{"type":"ready","protocol":1}`；op：list / focus / tree / invoke / setval / type / keys / clip / click / shot；UIA `CacheRequest` + `FindAll(Children)` 读控件树；节点字段 `{type,name,id,enabled,rect,patterns,password?,repeat?}`；子节点嵌套 `children`；`nativeDialog`；错误统一 `WCU_E_*`
+- `ctf/cici/tools/window_tool.py`：`SPEC`（`window`）+ `register(reg, ctx)`；`_dispatch` 永不抛异常，非 Windows 回「仅 Windows 支持」；树渲染 `#N Type "name" id=… [x,y WxH] patterns=… ×N @repeat(N)`、`nativeDialog: "…"`、截断提示；list 行格式；invoke/type 优先、click 按 name 用（轻量）树定位 rect 中心或直接 x,y、type 有 name 走 setval 失败/无 name 走剪贴板粘贴并恢复原剪贴板、key 组合键映射、clipboard 读写、screenshot 存 PNG；delta 以 `(type,name)`（含 repeat 权重）对比前后轻量树（max 60 / depth 5），输出「发生变化：新增 N（…）、消失 N（…）」或「界面树无变化（…）」；总输出按 UTF-8 截到 ≤6KB
+- `ctf/cici/tools/__init__.py`：`build(..., computer_use=False)`；为 True 时注册 `window`；`cleanup()` 关闭 `win_host`；`tool_meta("window")` 可用
+- `ctf/cici/cli/bridge/tools.py`：`_handle_setting` 认 `computer_use`（写 settings + status `computer_use = 开/关`，不直接重挂）；`specs_for` 在 `settings.computer_use` 为真时从 `specs_all` 取 `window` spec 追加；`dispatch` 照旧落 `dispatch_all`
+- `ctf/cici/cli/bridge/session.py`：state 两处 settings 加 `computer_use: False`；prepare / do_resume 的 `build(..., computer_use=True)`；`_refresh_team_tools` 改名 `_refresh_tools`；`on_setting` 对 `team` / `computer_use` 变更后重算 kernel 工具（notify=False）；`run` finally 调 `dispatch_all.cleanup()`
+- `cici_agentui` v0.24.0：`settings.DEFAULTS` 加 `"computer_use": False`；`SETTINGS_ITEMS` 第三项 `("computer_use", "Computer Use（窗口操控）", "打开后 agent 可用 window 工具：…（仅 Windows，会动鼠标键盘；默认关）")`；READY 同步 / `/settings` 切换沿用通用 setting 通道
+- 测试：ctf 554 → 566（`test_win_host.py` 6 条：假进程 ready/请求往返、噪声/乱序跳过、ok=false→WinError、超时杀+重启与进程死亡重试一次、非 Windows→WinUnsupported、close 后自动重启；`test_window_tool.py` 6 条：仅 Windows、list/tree 渲染（repeat/nativeDialog/截断）、invoke 有变/无变 delta、type setval 与粘贴回退恢复剪贴板、click 定位中心与直点、key/clipboard/screenshot/异常文本；bridge 既有用例补 computer_use 门控与 _handle_setting 断言）；agentui 125 → 127（DEFAULTS computer_use False、`/settings` 行渲染 Computer Use）
+- 文档：TOOLS.md 新增「Computer Use（window 工具）」节（动作表 / 常驻 PS 后端 / 树预算折叠 / delta / 仅 Windows / 默认关 / 权限警示 / 非视觉模型限制）+ 实现状态与计数；CLI.md setting 行补 computer_use；VERSIONING.md；cici_agentui README `/settings` 三项 + 协议 setting key；根 README/CHANGELOG、tests/README、ctf/README、KERNEL/GAPS 计数与版本同步
+- 手动真实冒烟（不入 CI）：PowerShell 宿主机直接喂 JSONL 可跑 `list` / `tree` / `invoke`（找不到控件返回候选）；`python3 -c "from cici.tools import win_host; h=win_host.get_host(); print(len(h.request('list')['windows']))"` 在 Windows 下确认常驻 PS 起得来、第二次请求 <0.3s
+
 ## [0.49.0] - 2026-12-23
 
 **feat(team)：`/team` 群聊模式（主 agent 给子 agent 分派任务）—— `team.py` 事件结构化（assistant/tool 带 `speaker: recon#0`，进度/收工走 status）；bridge `team` 新增 `action: on|off|cancel`（保留手动 spawn/status）；`team_mode` 打开时主 agent 工具集挂 `team_spawn` / `team_status`（仅在 settings.team 也开时），off/取消/关开关自动摘掉；`team_spawn` 同步跑队友、结论作为工具结果回主 agent；队友工具集过滤 team 自身（无递归）。AgentUI v0.23.0：`/team` = 开关群聊，`on/off/status/cancel/<角色> <任务>`，删除无参角色菜单/任务输入阶段；群聊 `◆ recon#0` 发言渲染。**

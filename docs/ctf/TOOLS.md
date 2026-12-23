@@ -1,6 +1,6 @@
 # Cici 工具层设计
 
-> 对应 ctf v0.49.0（2026-12-23），**已实现**（`cici/tools/`；工具层单测 `tests/ctf/unit/tools/`）
+> 对应 ctf v0.50.0（2026-12-23），**已实现**（`cici/tools/`；工具层单测 `tests/ctf/unit/tools/`）
 > 关联：`KERNEL.md`（内核契约）、`PLAN.md`（产品方案）
 > 目标：四个工具足够 CTF，输出格式保证国模能读懂且不会撑爆上下文。
 
@@ -70,6 +70,76 @@ body（非空、≤ 32KB），写 frontmatter（name/when/tags）+ 正文到用�
   收工与进度走 `status`；
 - 上限 4 个队友、默认 12 步；产物：`runs/<tag>-team.json`（成员/状态/步数/花费/摘要）与
   `runs/<tag>-t{i}/transcript.jsonl`。
+
+### Computer Use（`window` 工具）
+
+- **仅 Windows、仅在 TUI / bridge、默认关**：TUI `/settings` 打开 `computer_use`
+  （`{"type":"setting","key":"computer_use","on":true}`）；未开启时 `window` spec 虽在 `specs_all`
+  里但 `ToolRuntime.specs_for` 不挂出，模型看不到该工具。run / batch / chat 不接。
+- **权限警示**：`window` 会真实移动鼠标、发送键盘输入、读写剪贴板、截屏，并操作当前桌面上的任意窗口；
+  它是宿主用户权限的桌面操控，不是沙箱。只在可信环境打开，用前先 `list` / `tree` 确认目标窗口。
+- **非视觉模型限制**：`tree` 返回 UIA 控件树的文本摘要（不是像素）；`screenshot` 只把 PNG 存盘并返回
+  路径与尺寸，模型若不能看图需依赖 `tree` / delta / 窗口标题判断结果；被遮挡窗口的截图不保证内容
+  （返回 `occludedPossible`）。
+
+#### 动作表
+
+| action | 作用 | 关键参数 | 返回 |
+|---|---|---|---|
+| `list` | 列可见且有标题的顶层窗口（≤40） | — | 每行 `#N hwnd=… "标题" cls=… pid=… [x,y WxH]` |
+| `focus` | 切前台（ShowWindow restore + SetForegroundWindow） | `hwnd` 或 `title`（子串） | `前台：<标题>` |
+| `tree` | 读 UIA 控件树（带预算/折叠/过滤，见下） | `hwnd`/`title`、`q`（子串）、`max`（默认 120）、`depth`（默认 8） | 缩进文本；有模态框时顶部 `nativeDialog: "…"` |
+| `invoke` | 找控件并按 Invoke → Toggle → SelectionItem → ExpandCollapse 依次触发 | `hwnd` + `name`/`contains`/`type`/`nth` | `已触发 <how>：…` + delta |
+| `click` | 有控件参数时先 tree 定位 rect 点中心；只有 `x,y` 直接点 | 控件参数或 `x`,`y`、`button`（left/right） | `已点击…` + delta |
+| `type` | 有控件参数先 `setval`（ValuePattern.SetValue 后读回校验）；失败或无控件走剪贴板粘贴并恢复原剪贴板 | `text` + 可选控件参数/`hwnd` | `已输入（setval/paste）…` + delta |
+| `key` | 发送按键串（`ctrl+c` / `enter` / `alt+f4` / `tab` / `esc` / `f1`…；空格分隔多段） | `keys` | `已发送按键：…` + delta（有 hwnd 时） |
+| `clipboard` | 读/写剪贴板 | 带 `text` 写，不带读 | `剪贴板：…` / `已写入剪贴板（N 字）` |
+| `screenshot` | 截全屏或指定 hwnd 矩形存 PNG | `path`（缺省存 artifacts）、可选 `hwnd` | `截图已保存：<path>（WxH；窗口被遮挡时不保证内容）` |
+
+所有输出按 UTF-8 字节截到 ≤6KB；失败返回 `window: <错误文本>`，不抛异常。
+
+#### 常驻 PowerShell 后端（无冷启动）
+
+- Python 端 `cici/tools/win_host.py`：`WinHost` 懒启动
+  `powershell -NoLogo -NoProfile -Sta -ExecutionPolicy Bypass -File win_uia_host.ps1 -Persistent`
+  （`CREATE_NO_WINDOW`，stdin/stdout 管道，stderr 丢弃）；起手读一条 `{"type":"ready","protocol":1}`（超时 20s）。
+- 协议：每行一个 JSON。请求 `{"id":N,"op":"…","args":{…}}`；响应 `{"id":N,"ok":true,"result":{…}}`
+  或 `{"id":N,"ok":false,"error":"WCU_E_…: 消息"}`。读线程把 stdout 行放入队列，请求方按 id 对准，
+  无关/乱序/旧响应跳过或暂存。
+- 串行：一把锁保证一次只有一个在途请求，`id` 单调递增。`ok:false` → `WinError`；超时 → 杀掉进程并重启后
+  报错；进程 EOF/写失败 → 自动重启一次再重试同一请求；空闲 `idle_close` 秒（默认 300）自动关闭；
+  `close()` 关 stdin → terminate → kill 兜底，`atexit` 兜底；`tools.build().cleanup()` 也会关闭。
+- 脚本 `cici/tools/win_uia_host.ps1`：纯 ASCII、无 BOM（PS 5.1 可直接读）；UIA `CacheRequest` +
+  `FindAll(Children)` 批量取控件属性（Name / ControlType / AutomationId / IsEnabled / BoundingRectangle /
+  IsPassword + Invoke/Toggle/SelectionItem/ExpandCollapse/Value/ScrollItem 六种 Pattern）；
+  `setval` 写后读回 `verified`（password 控件不读值）；`type` 剪贴板粘贴；`shot` 用 `CopyFromScreen`
+  截屏幕矩形；所有 op 包 try/catch，错误码 `WCU_E_OP/ARG/NOWIN/NOTFOUND/NOPATTERN/ACTION/SETVAL/KEYS/EX/JSON/TIMEOUT/DEAD/READY/SPAWN`。
+
+#### UIA 树预算、折叠与过滤
+
+- 预算：节点 ≤ `max`（默认 **120**）、深度 ≤ `depth`（默认 **8**）、时间预算 **2500ms**（Stopwatch）；
+  截断时结果带 `truncated` + `reason`（`nodes`/`depth`/`time`），文本末尾注明「已达 120 节点 / 2.5s 预算」。
+- 跳过无名布局面板（`name == ""` 且 ControlType ∈ Pane/Group/Custom/Document）：不输出该节点，
+  但把它的子树平铺到当前层。
+- 同构兄弟折叠：连续 ≥3 个兄弟「同 ControlType + 同 name + 同 patterns + 同 rect 尺寸 ±2px」→ 合并成
+  1 条并记 `repeat=N`，渲染为 `×N @repeat(N)`。
+- `q` 聚焦：大小写不敏感子串匹配 name/id/type，只保留命中节点、其祖先链与命中子树里的命中项；
+  其余剪掉（根始终保留）。
+- 模态对话框：顶层窗口类名为 `#32770` / `KFileDialog` / `Qt5QWindowIcon`（前缀）时结果带
+  `nativeDialog: <title>`，渲染在顶部一行。
+- 节点字段：`{type, name, id, enabled, rect:[x,y,w,h], patterns:[…], password?:true, repeat?:N, children:[…]}`；
+  文本渲染 `#N Type "name" id=… [x,y WxH] patterns=…`（空字段省略，name 里的换行压成空格、双引号转单引号）。
+
+#### 动作后 delta 校验
+
+`invoke` / `click` / `type` / `key` 成功后自动做前后对比：动作前取轻量树（`max=60, depth=5`），动作后
+再取一次，按 `(type, name)`（repeat 记权重）计数差：
+- 有差异 → 附一行 `发生变化：新增 N（Type "name", …）、消失 N（…）`；
+- 无差异 → 附一行 `界面树无变化（动作可能未生效：切到前台再试 / 换 invoke）`。
+
+这告诉模型动作是否真的生效，避免在没反应时反复点同一处。`click` 用控件参数定位时复用前树找 rect；
+找不到再取一次完整树（可带 `q`）定位，仍找不到返回候选/错误文本。`type` 粘贴回退时 Python 端会
+先 `clip` 读旧值、再 `type`、最后 `clip` 写回旧值（PS 的 `type` 自身也保存/恢复剪贴板）。
 
 ### 2.1 Schema
 
@@ -409,9 +479,13 @@ kernel = Kernel(llm=llm, dispatch=dispatch, tools=specs, ...)
 | `cici/tools/evidence.py` | `elf_evidence`：薄封装，入参走 `files.resolve`，超 48KB 落盘 artifact 只回摘要（v0.12.0） |
 | `cici/tools/disasm.py` | `disasm`：后端降级反汇编，ELF e_machine 识别，64KB 切片 + limit（v0.23.0） |
 | `cici/tools/pwnkit_ev/` | vendored pwnkit evidence 层：`elfread.py` ELF 解析 + `probe.py` 探测编排，纯标准库、只读不执行（v0.12.0） |
+| `cici/tools/win_host.py` | 常驻 PowerShell UIA 后端 Python 端：懒启动 / 串行 id 请求 / 超时重启 / 崩溃重试一次 / 空转回收 / `find_window`（v0.50.0） |
+| `cici/tools/win_uia_host.ps1` | 纯 ASCII PowerShell 5.1 UIA 宿主：JSON 行协议 + list/focus/tree/invoke/setval/type/keys/clip/click/shot；树预算/折叠/q 过滤/模态标记（v0.50.0） |
+| `cici/tools/window_tool.py` | `window` 工具：9 动作、树/列表渲染、invoke/click/type/key 后 delta 校验、剪贴板恢复、6KB 截断（v0.50.0，仅 Windows，`/settings` computer_use 门控） |
 
-测试：全量在 `tests/ctf/`（unittest 554 + pytest 373 = 927 passed；agentui 125 另算；PTY 仅 POSIX）；
-工具层单测在 `tests/ctf/unit/tools/`，不经内核、直接调 dispatch。
+测试：全量在 `tests/ctf/`（unittest 566 + pytest 373 = 939 passed；agentui 127 另算；PTY 仅 POSIX）；
+工具层单测在 `tests/ctf/unit/tools/`（含 `test_win_host.py` 假进程注入、`test_window_tool.py` 假 host），
+不经内核、直接调 dispatch。
 演示：`python3 tests/ctf/scripts/demo_tools.py`。
 
 ---

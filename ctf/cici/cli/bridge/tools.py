@@ -109,6 +109,11 @@ class _ToolRuntime:
                 specs = specs + [SPEC_SAVE_SKILL]
         if self.state.get("team_mode") and self.state.get("settings", {}).get("team"):
             specs = specs + [SPEC_TEAM_SPAWN, SPEC_TEAM_STATUS]
+        if self.state.get("settings", {}).get("computer_use"):
+            win_specs = [s for s in self.specs_all
+                         if (s.get("function") or {}).get("name") == "window"]
+            if win_specs:
+                specs = specs + win_specs[:1]
         return clean, specs
 
     def apply(self, sel, kernel, notify: bool = True) -> str:
@@ -202,12 +207,12 @@ class _ToolRuntime:
 
 
 def _handle_setting(state: dict, key: str, on: bool, apply_tools, emit=None) -> bool:
-    if key not in ("self_tools", "team"):
+    if key not in ("self_tools", "team", "computer_use"):
         return False                     # 未知键忽略（向前兼容）
     state.setdefault("settings", {})[key] = bool(on)
-    if key == "team":
+    if key in ("team", "computer_use"):
         if emit is not None:
-            emit({"kind": "status", "data": {"text": f"team = {'开' if on else '关'}"}})
+            emit({"kind": "status", "data": {"text": f"{key} = {'开' if on else '关'}"}})
         return True
     # ---- 以下原 self_tools 逻辑不变 ----
     k = state.get("kernel")

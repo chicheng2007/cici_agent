@@ -52,10 +52,11 @@
 | `0.2.0` | 2026-12-08 | 内核评审（Cici内核评审意见与可行方案.md）落地。骨架未动，只修正确性、返回顺序、 |
 | `0.1.0` | 2026-12-08 | - 内核 cici/core/kernel.py：单线程多轮循环，run(Task) / resume(path) / request_stop() 三个入口。 |
 
-## CTF 版 Cici（agent 线，当前 v0.49.0）
+## CTF 版 Cici（agent 线，当前 v0.50.0）
 
 | 版本 | 日期 | 更新说明 |
 |---|---|---|
+| `0.50.0` | 2026-12-23 | Computer Use 强化版：`tools/win_host.py` 常驻 PowerShell UIA 后端（懒启动 / 串行 id 请求 / 超时重启 / 崩溃自愈 / 空转回收）+ `tools/win_uia_host.ps1`（JSON 行协议，纯 ASCII）+ `tools/window_tool.py`（`window` 工具：list/focus/tree/invoke/click/type/key/clipboard/screenshot；UIA 树预算 120 节点/深度 8/2.5s、layout 跳过与子树平铺、同构兄弟 `@repeat(N)` 折叠、q 聚焦裁剪、模态对话框标记；invoke/click/type/key 动作后轻量树 delta 校验）；`/settings` 的 `computer_use` 开关（bridge `_handle_setting` + `ToolRuntime.specs_for` 门控，默认关，仅 TUI/bridge，仅 Windows）；AgentUI v0.24.0 `/settings` 加 Computer Use 项；测试 566。 |
 | `0.49.0` | 2026-12-23 | `/team` 群聊模式：TeamManager 事件结构化（assistant/tool 带 speaker，进度/收工走 status）；bridge `team` action on/off/cancel/spawn/status；`team_mode` 打开时主 agent 挂 `team_spawn` / `team_status`（仅 settings.team 也开），队友工具集过滤 team 自身；AgentUI v0.23.0 `/team` 开关群聊 + `◆ 队友` 渲染；测试 554。 |
 | `0.48.0` | 2026-12-23 | `/team` 加开关（默认关）：settings 新增 team=false；bridge `_handle_setting` 认 team、`on_team` 未开启回提示、ready.settings 带 team；AgentUI v0.22.0 `/settings` team 项 + `/team` 未开启/任务阶段关闭拦截；测试 546。 |
 | `0.47.0` | 2026-12-23 | TUI `/team` 智能体团队（命令式）：`drivers/team.py` TeamManager（6 角色 / 共享 workspace + 黑板 `.cici-team/board.md` / 上限 4 / 默认 12 步 / `runs/<tag>-team.json`）；bridge stdin `team` spawn/status/off（复用 status）；测试 543。 |
@@ -164,10 +165,11 @@
 | `0.2.0` | 2026-12-08 | 内核评审（Cici内核评审意见与可行方案.md）落地。骨架未动，只修正确性、返回顺序、 |
 | `0.1.0` | 2026-12-08 | - 内核 cici/core/kernel.py：单线程多轮循环，run(Task) / resume(path) / request_stop() 三个入口。 |
 
-## AgentUI（TUI 线，当前 v0.23.0）
+## AgentUI（TUI 线，当前 v0.24.0）
 
 | 版本 | 日期 | 更新说明 |
 |---|---|---|
+| `0.24.0` | 2026-12-23 | `/settings` 加 `computer_use`「Computer Use（窗口操控）」（默认关）：`settings.DEFAULTS` 加 `computer_use: false`，菜单第三项；打开后 bridge 给 agent 挂 `window` 工具（仅 Windows，会动鼠标键盘）；测试 125 → 127。 |
 | `0.23.0` | 2026-12-24 | `/team` 改群聊模式：`/team`/`on`/`off`/`status`/`cancel`/`<角色> <任务>`；删除无参角色菜单与任务输入阶段；`team_mode` / `team_cancel` 后端接口；assistant/tool 带 speaker 时显示 `◆ recon#0` 且不污染主流式；READY 重置团队模式；测试 120 → 125。 |
 | `0.22.1` | 2026-12-24 | 顶栏右上角 `agent team` 标记：`/settings` 打开 `team` 时显示（`#team` + `.teambadge`），`on_mount` / `_toggle_setting("team")` / READY 同步后刷新；文案统一为「Agent Team」；测试 117 → 120。 |
 | `0.22.0` | 2026-12-24 | `/settings` 新增 `team` 开关（默认关，持久化）：未开启时 `/team` 只提示不发请求、无参不弹角色菜单；任务输入阶段被关提示已取消；`settings.DEFAULTS` 加 `team: false`；测试 114 → 117。 |
@@ -214,9 +216,9 @@
 |---|---|
 | `core/` | 内核源码 + 20 个历史版本 + 补丁 + 审核文档 |
 | `core/Cici-core-v2.0.0/` | Cici-core v2.0.0（自主维护，对齐 Pi 风格；原版 v1.7.1 不动） |
-| `ctf/` | CTF 版 Cici（当前 v0.49.0） |
+| `ctf/` | CTF 版 Cici（当前 v0.50.0） |
 | `forensics-kit/` | 取证版工程包（MCP 工具层 + 提示词 + 校验器） |
-| `cici_agentui/` | 通用终端聊天前端（Textual，当前 v0.23.0） |
+| `cici_agentui/` | 通用终端聊天前端（Textual，当前 v0.24.0） |
 | `scripts/` | 一键准备 / 启动 TUI（`setup.ps1` / `start-tui.ps1` / `setup.sh`） |
-| `tests/` | ctf 测试（554 unittest + 373 pytest）+ fuzz + 出题脚本 |
+| `tests/` | ctf 测试（566 unittest + 373 pytest）+ fuzz + 出题脚本 |
 | `docs/` | 工程文档（KERNEL / TOOLS / CLI / CHANGELOG / GAPS / 观察 / 报告） |

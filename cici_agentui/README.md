@@ -15,7 +15,7 @@ cici_agentui/
 │   ├── update.py          # 更新检查 / git pull / 远端版本读取（无 UI）
 │   ├── envfile.py         # ctf/.env 文本读写（/login 用，保注释保顺序）
 │   ├── runs_list.py       # 列出 ctf/runs 可续跑记录（/resume 菜单，纯函数）
-│   ├── settings.py        # ~/.cici_tui_settings.json 读写（self_tools / team / tools，原子写）
+│   ├── settings.py        # ~/.cici_tui_settings.json 读写（self_tools / team / computer_use / tools，原子写）
 │   ├── backend.py         # Backend 抽象接口（start/send/cancel/set_budget/shutdown）
 │   ├── adapters/          # 后端翻译层（核心不知道它们的存在）
 │   │   ├── subprocess_jsonl.py  # 通用子进程适配器：任何会说本协议的命令都能接
@@ -68,7 +68,9 @@ cici bridge 在 multi 模式下每条用户消息独立 fan-out、无跨轮记�
 `/settings` 打开设置菜单（`↑↓` 选、数字或 Enter 切换、`q`/Esc 退出）：第一项 `self_tools`
 「Agent 自己改工具」（默认关；打开后 cici bridge 给单 agent 会话挂 `update_tools` 和 `save_skill`，
 agent 可自改工具集，并在工具含 `skills` 时把新技能写到 `~/.cici/skills/` 立即生效、以后会话沿用）；
-第二项 `team`「Agent Team（/team）」（默认关；打开后 `/team` 才可用；任务输入阶段被关会提示已取消）。
+第二项 `team`「Agent Team（/team）」（默认关；打开后 `/team` 才可用；任务输入阶段被关会提示已取消）；
+第三项 `computer_use`「Computer Use（窗口操控）」（默认关；打开后 cici bridge 给 agent 挂 `window` 工具：
+列窗口 / 读控件树 / 触发控件 / 输入 / 按键 / 剪贴板；仅 Windows，会真实移动鼠标键盘）。
 设置与 agent 改过的工具集持久化在 `~/.cici_tui_settings.json`（用户主目录，不在仓库里，`/update`
 拉代码不会清）；下次 `/restart`、重开 TUI 自动沿用（multi 不接 self_tools/update_tools）。
 `/update` 在后台执行 `git pull --ff-only` 更新仓库，结果显示为一行系统消息；
@@ -169,7 +171,7 @@ agent 干活期间（忙线）也可以直接发消息 = **插话**：消息立�
   `/mcp` 发 `{"type":"mcp"}`（bridge v0.46.0 起认）：bridge 回一条 status（配置 / server / 工具 / 挂载状态 / 错误）；
   `/team` 发 `{"type":"team","action":...}`（bridge v0.47.0 / v0.49.0 起认）：on / off / cancel / spawn / status，
   群聊队友发言经 assistant/tool 的 speaker 字段显示为 `◆ recon#0`；
-  `/settings` 发 `{"type":"setting","key":"self_tools"|"team","on":...}`（bridge v0.40.0 / v0.48.0 起认）；READY 时
+  `/settings` 发 `{"type":"setting","key":"self_tools"|"team"|"computer_use","on":...}`（bridge v0.40.0 / v0.48.0 / v0.50.0 起认）；READY 时
   把本地保存的 settings/tools 同步给 bridge，收到 `tools` 事件落盘（bridge `--tools` 定初始工具集）。
   `--adapter cici` 未指定 `--cwd` 时默认指向仓库的 `ctf/`。
 
@@ -196,6 +198,6 @@ AgentUI(backend=MyBackend()).run()
 python -m pytest tests/ -q
 ```
 
-当前 125 条（protocol 19 + adapters 14 + pilot 冒烟 53 + update 8 + commands 10 + envfile 5 + menus 8 + multiline 5 + timer 3）。
+当前 127 条（protocol 19 + adapters 14 + pilot 冒烟 54 + update 8 + commands 11 + envfile 5 + menus 8 + multiline 5 + timer 3）。
 
 License: MIT，见仓库根 [LICENSE](../LICENSE)。

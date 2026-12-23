@@ -55,6 +55,7 @@ LOGO_SMALL = "\n".join([
 SETTINGS_ITEMS = [
     ("self_tools", "Agent 自己改工具", "打开后 agent 可调用 update_tools / save_skill 自己改工具与技能（默认关）"),
     ("team", "Agent Team（/team）", "打开后可用 /team 派队友（共享黑板 .cici-team/board.md，最多 4 个、默认 12 步；默认关）"),
+    ("computer_use", "Computer Use（窗口操控）", "打开后 agent 可用 window 工具：列窗口 / 读控件树 / 触发控件 / 输入 / 按键 / 剪贴板（仅 Windows，会动鼠标键盘；默认关）"),
 ]
 
 # /team 角色：(id, 中文标签)

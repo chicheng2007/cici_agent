@@ -148,6 +148,7 @@
 | `0.47.0` | TUI `/team` 智能体团队（命令式）：`drivers/team.py` TeamManager（6 角色 / 共享黑板 `.cici-team/board.md` / 上限 4 / 默认 12 步 / `runs/<tag>-team.json`）；bridge stdin `team` spawn/status/off；AgentUI v0.21.0 `/team` + `encode_team` + `team_spawn/status/off` |
 | `0.48.0` | `/team` 加开关（默认关）：settings.team 默认 false；bridge `_handle_setting` 认 team、`on_team` 未开启回提示、ready.settings 带 team；AgentUI v0.22.0 `/settings` team 项 + `/team` 拦截 |
 | `0.49.0` | `/team` 群聊模式：`team` action on/off/cancel/spawn/status；`team_mode` 挂/摘主 agent 的 `team_spawn` / `team_status` 工具；assistant/tool 事件加可选 speaker；TeamManager 事件结构化；AgentUI v0.23.0 `/team` 群聊模式 + `◆ 队友` 渲染 |
+| `0.50.0` | Computer Use 强化版：常驻 PowerShell UIA 后端（`win_host.py` + `win_uia_host.ps1`，JSON 行协议/串行/超时重启/崩溃自愈）；`window` 工具 9 动作；UIA 树预算/折叠/q 过滤/模态标记；动作后 delta 校验；`/settings` `computer_use` 默认关、仅 Windows、仅 TUI/bridge；AgentUI v0.24.0 `/settings` 第三项 |
 
 **未来工作不预分配版本号。** 下一版叫什么、是 MINOR 还是 PATCH，等做完、看它到底动了什么再定。
 预先写 `0.x.0` 会让文档出现一堆实际不存在的版本，对着它核对只会误导。

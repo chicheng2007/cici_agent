@@ -101,7 +101,8 @@ def test_load_settings_defaults_bad_and_unknown(tmp_path):
     p.write_text(json.dumps({"self_tools": True, "tools": ["py"], "future": 7}),
                  encoding="utf-8")
     assert settings.load_settings(p) == {
-        "self_tools": True, "team": False, "tools": ["py"], "future": 7}
+        "self_tools": True, "team": False, "computer_use": False,
+        "tools": ["py"], "future": 7}
 
 
 def test_save_settings_preserves_unknown_and_no_tmp(tmp_path):
@@ -133,3 +134,9 @@ def test_reexec_argv_defaults_to_sys_argv(monkeypatch):
     from agentui.__main__ import _reexec_argv
     monkeypatch.setattr(sys, "argv", ["agentui", "--demo", "--title", "t"])
     assert _reexec_argv() == [sys.executable, "-m", "agentui", "--demo", "--title", "t"]
+
+
+def test_computer_use_setting_default_off(tmp_path):
+    from agentui import settings
+    assert settings.DEFAULTS["computer_use"] is False
+    assert settings.load_settings(tmp_path / "none.json")["computer_use"] is False

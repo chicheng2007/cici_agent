@@ -56,7 +56,8 @@ class Session:
             "multi": max(0, int(getattr(args, "multi", 0) or 0)),
             "cancel": threading.Event(), "kernel": None, "pending_resume": None,
             "team_mode": False,
-            "tools": [], "settings": {"self_tools": False, "team": False}, "model": self.model,
+            "tools": [], "settings": {"self_tools": False, "team": False,
+                                      "computer_use": False}, "model": self.model,
         }
         self.kernel = None
         self.rec = None
@@ -120,7 +121,7 @@ class Session:
         specs_all, dispatch_all = build(
             ws, run_dir / "artifacts", tools=ALL_TOOLS,
             skills=skill_book if len(skill_book) else None,
-            mcp=self.mcp_hub)
+            mcp=self.mcp_hub, computer_use=True)
         self.specs_all = specs_all
         self.dispatch_all = dispatch_all
         self.llm = OpenAILLM(
@@ -135,7 +136,8 @@ class Session:
             "multi": max(0, int(getattr(args, "multi", 0) or 0)),
             "kernel": None, "pending_resume": None,
             "team_mode": False,
-            "tools": [], "settings": {"self_tools": False, "team": False}, "model": model,
+            "tools": [], "settings": {"self_tools": False, "team": False,
+                                      "computer_use": False}, "model": model,
         })
         raw_tools = getattr(args, "tools", None)
         if raw_tools is None:
@@ -222,7 +224,7 @@ class Session:
         if act in ("on", "off"):
             on = act == "on"
             self.state["team_mode"] = on
-            self._refresh_team_tools()
+            self._refresh_tools()
             if not on and self.team is not None:
                 self.team.cancel_all()
             _emit({"kind": "status", "data": {"text":
@@ -242,8 +244,8 @@ class Session:
         threading.Thread(target=self._team_spawn_bg, args=(role, task),
                          daemon=True).start()
 
-    def _refresh_team_tools(self) -> None:
-        """团队模式切换后把 team_spawn/team_status 挂上或摘掉（不通知 TUI 工具集）。"""
+    def _refresh_tools(self) -> None:
+        """settings（team / computer_use）或团队模式切换后重算 kernel 工具（不通知 TUI 工具集）。"""
         k = self.state.get("kernel")
         if k is None:
             return
@@ -332,9 +334,12 @@ class Session:
         apply_tools = (self.tool_rt.apply if self.tool_rt is not None
                        else (lambda *_a, **_k: ""))
         handle_setting(self.state, key, on, apply_tools, _emit)
-        if key == "team" and not on:
-            self.state["team_mode"] = False
-            self._refresh_team_tools()
+        if key == "team":
+            if not on:
+                self.state["team_mode"] = False
+            self._refresh_tools()
+        elif key == "computer_use":
+            self._refresh_tools()
 
     def on_tools(self, names: list[str]) -> None:
         k = self.state.get("kernel")
@@ -419,7 +424,7 @@ class Session:
         specs_all, dispatch_all = build(
             self.ws, r["transcript"].parent / "artifacts", tools=ALL_TOOLS,
             skills=self.skill_book if len(self.skill_book) else None,
-            mcp=self.mcp_hub)
+            mcp=self.mcp_hub, computer_use=True)
         self.specs_all = specs_all
         self.dispatch_all = dispatch_all
         self.tool_rt.specs_all = specs_all
@@ -620,6 +625,12 @@ class Session:
                     pass
             if self.team is not None:
                 self.team.stop_all()
+            cleanup = getattr(self.dispatch_all, "cleanup", None)
+            if cleanup is not None:
+                try:
+                    cleanup()
+                except Exception:
+                    pass
             self._stop_mcp()
 
 

@@ -38,7 +38,8 @@ class TestBridgeSession(unittest.TestCase):
         self.assertIsNone(s.state["kernel"])
         self.assertIsNone(s.state["pending_resume"])
         self.assertEqual(s.state["tools"], [])
-        self.assertEqual(s.state["settings"], {"self_tools": False, "team": False})
+        self.assertEqual(s.state["settings"], {"self_tools": False, "team": False,
+                                               "computer_use": False})
         self.assertEqual(s.state["model"], "deepseek-flash")
 
         s.kernel = mock.Mock()
@@ -132,7 +133,8 @@ class TestBridgeSession(unittest.TestCase):
 
     def test_default_settings_include_team_false(self):
         s = bridge_mod.Session(_args())
-        self.assertEqual(s.state["settings"], {"self_tools": False, "team": False})
+        self.assertEqual(s.state["settings"], {"self_tools": False, "team": False,
+                                               "computer_use": False})
 
     def test_on_team_requires_team_setting(self):
         s = bridge_mod.Session(_args())

@@ -1,6 +1,6 @@
 # Cici CLI
 
-> 版本：v0.49.0（ctf v0.49.0）
+> 版本：v0.50.0（ctf v0.50.0）
 > 入口：`python3 -m cici <子命令>`（`tests/ctf/scripts/run_task.py` / `tests/ctf/scripts/probe.py` 保留为兼容包装）
 
 ---
@@ -116,6 +116,10 @@ python3 -m cici bridge --workdir ./work --model deepseek-flash [--multi 3] [--to
   仅单 agent 交互会话，multi 不接。
 - stdin `{"type":"setting","key":"team","on":true}`：开关智能体团队 `/team`（默认关；未知键忽略）；
   未开启时 `team` 请求只回一条 status 提示；开启后 `/team` 才可用。
+- stdin `{"type":"setting","key":"computer_use","on":true}`：开关 Computer Use（`window` 工具，默认关；仅 Windows）；
+  写 `settings.computer_use` 并回 `computer_use = 开/关` status，随后按最新设置重算 kernel 工具集（挂/摘 `window` spec，
+  不重发 `tools` 事件）；bridge 的 `build(..., computer_use=True)` 让 `window` spec 常驻 `specs_all`，是否挂出由该开关门控；
+  仅单 agent/bridge 会话有效，run/batch/chat 不接。
 - 技能目录：内置 `ctf/skills/` + 用户/agent 自写 `~/.cici/skills/`（`CICI_USER_SKILLS` 可覆盖，home 下
   `git pull` 清不掉）；多目录合并加载、同名用户优先；`skill()` 每次调用前自动 reload。
 - stdin `{"type":"tools","list":["py","disasm"]}`：直接替换当前工具集（去重保序、未知名字丢弃、`exec` 永远在）；
@@ -137,7 +141,7 @@ python3 -m cici bridge --workdir ./work --model deepseek-flash [--multi 3] [--to
   bridge 把内核 `compacted` 事件转成 status：`上下文已压缩：before → after 条`（失败为 `压缩未生效`）。
 - `ready` 事件：
   `{"kind":"ready","run":"…","workspace":"…","model":"…","engine":"cici","engine_version":"<版本>",
-  "settings":{"self_tools":false},"tools":["py","elf_evidence","skills"],"transcript":"…"}`
+  "settings":{"self_tools":false,"team":false,"computer_use":false},"tools":["py","elf_evidence","skills"],"transcript":"…"}`
   （`engine` / `engine_version` 自 v0.39.0 起、`settings` / `tools` 自 v0.40.0 起为向后兼容扩展字段；
   初始工具集随 ready 下发）。
 

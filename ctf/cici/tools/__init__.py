@@ -12,7 +12,8 @@
 
     基础（永远挂）      exec
     按题型启用（可选）  files（挂 read_file / write_file / list_dir）/ py / elf_evidence /
-                        disasm / http / pty（session）/ skills（skill）/ hint（get_hint）/ mcp
+                        disasm / http / pty（session）/ skills（skill）/ hint（get_hint）/ mcp /
+                        window（Computer Use，仅 Windows，build(computer_use=True) + 上层 settings 门控）
                         —— 由 challenge.yaml 的 `tools:` 决定（build(tools=[...])），
                         没写就只挂 exec。工具越少，模型选错的概率越低；
                         想保留文件三件套就写 tools: [..., files]。
@@ -75,6 +76,7 @@ def build(
     hints: dict[str, str] | None = None,
     hint_budget: int = 2,
     mcp: object | None = None,
+    computer_use: bool = False,
 ) -> tuple[list[dict], Callable[[str, dict], str]]:
     """绑定工作区，返回 (specs, dispatch)。dispatch 永远返回字符串，不抛异常。
 
@@ -83,6 +85,8 @@ def build(
            才挂文件三件套；``py`` / ``elf_evidence`` / ``pty`` 看这个名字开，
            ``skills`` / ``hint`` / ``mcp`` 看对应对象传没传（传了才挂）。
            ``pty=True`` 是旧写法，等价于 tools 里带 ``pty``。
+    computer_use: 为 True 时挂 ``window`` 工具（仅 Windows；实际授权由上层
+           settings.computer_use 控制，bridge 只把 spec 放进 specs_all）。
     """
     ws = Path(workspace).resolve()
     art = Path(artifacts_dir).resolve() if artifacts_dir else ws / ".cici-artifacts"
@@ -154,6 +158,10 @@ def build(
         from . import mcp_tool
         mcp_tool.register(reg, ctx)
 
+    if computer_use:
+        from . import window_tool
+        window_tool.register(reg, ctx)
+
     # ---- 收尾钩子 ----
     def cleanup() -> None:
         mgr = ctx.extras.get("pty_manager")
@@ -165,6 +173,12 @@ def build(
         hub = ctx.extras.get("mcp")
         if hub is not None:
             hub.close_all()
+        h = ctx.extras.get("win_host")
+        if h is not None:
+            try:
+                h.close()
+            except Exception:
+                pass
 
     def dispatch(name: str, args: dict | None = None) -> str:
         return reg.dispatch(name, args)
@@ -214,6 +228,8 @@ def tool_meta(names: Iterable[str] | None = None) -> list[dict]:
                 from . import skills_tool as mod
             elif name == "get_hint":
                 from . import hint_tool as mod
+            elif name == "window":
+                from . import window_tool as mod
             elif name.startswith("mcp__"):
                 from . import mcp_tool as mod
             if mod is not None:
