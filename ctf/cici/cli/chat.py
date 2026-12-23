@@ -20,7 +20,7 @@ import time
 from pathlib import Path
 
 from ..core import Budget, Kernel, OpenAILLM, Recorder, Task
-from ..drivers import annotate_tool_result, make_check, system_prompt
+from ..drivers import annotate_tool_result, compact, make_check, system_prompt
 from ..skills import SkillBook, load_skills
 from ..tools import build
 from . import runner
@@ -47,6 +47,11 @@ def _event_printer(quiet: bool):
             print(f"  [{step}] 停滞（连续 {d.get('streak')} 步相似）")
         elif kind == "budget":
             print(f"  [{step}] 预算用尽：{d.get('limit')}")
+        elif kind == "compacted":
+            if d.get("ok"):
+                print(f"  [{step}] 上下文已压缩：{d.get('before')} → {d.get('after')} 条")
+            else:
+                print(f"  [{step}] 压缩未生效")
         elif kind == "fatal":
             print(f"  [{step}] 错误：{d.get('error')}")
     return emit
@@ -112,6 +117,12 @@ def chat_once(args) -> int:
                     reasoning_effort=getattr(args, "reasoning_effort", None))
     rec = Recorder(run_dir / "transcript.jsonl", model=model)
     inbox: queue.Queue[str | None] = queue.Queue()
+    compactor = compact.Compactor(
+        llm, context_tokens=runner.CONTEXT_TOKENS.get(model, 128_000))
+    kernel: Kernel | None = None
+
+    def _facts(step: int) -> dict:
+        return compact.state_facts_of(kernel, step, str(ws))
 
     kernel = Kernel(
         llm=llm, dispatch=dispatch, tools=specs,
@@ -119,12 +130,15 @@ def chat_once(args) -> int:
                              tools=specs, model=model, provider=provider,
                              wsl=(os.name == "nt")),
         after_dispatch=annotate_tool_result,
+        before_call=compactor,
+        state_facts=_facts,
         replay_reasoning=False,
         recorder=rec,
         on_event=_event_printer(args.quiet),
         inbox=inbox,
         interactive=True,
     )
+    compactor.on_usage = getattr(kernel, "report_external_usage", None)
 
     first = args.task or ""
     if not first.strip():

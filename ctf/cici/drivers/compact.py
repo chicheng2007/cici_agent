@@ -14,6 +14,16 @@ from ..core.llm import LLMError
 
 SUMMARY_MARKER = "【更早对话的摘要】"
 
+
+def state_facts_of(kernel, step: int, cwd: str) -> dict:
+    """压缩后注入给模型的宿主状态（runner / bridge / chat 共用）。"""
+    k = kernel
+    failed = getattr(k, "_fail_counts", {}) if k is not None else {}
+    return {"step": step, "cwd": cwd,
+            "solved": bool(getattr(k, "_solved", False)) if k is not None else False,
+            "failed_routes": [{"tool": n, "args": a[:80], "fails": cnt}
+                              for (n, a), cnt in list(failed.items())[:5]]}
+
 _SECTIONS = (
     "## 目标\n"
     "## 约束与偏好\n"

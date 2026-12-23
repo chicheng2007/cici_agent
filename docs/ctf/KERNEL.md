@@ -366,10 +366,21 @@ kernel.report_external_usage("compact", usage_dict)
 
 **并入之后立刻查 `cost`**：压缩一旦把预算顶超，当步就停，不再付一次模型调用。
 
+### 6.6 ctf 侧接入（runner / bridge / chat）
+
+- `drivers.compact.Compactor` 作为 `before_call`，按 `runner.CONTEXT_TOKENS.get(model, 128_000)` 算窗口；
+  压缩成功后 `state_facts` 用共用 `compact.state_facts_of(kernel, step, cwd)` 注入宿主状态
+  （`step / cwd / solved / failed_routes`）。
+- `runner` / `bridge` / `chat` 都挂 `compactor.on_usage = kernel.report_external_usage`。
+- `bridge` 的 `/model` 切换或重建 LLM 时同步 `compactor.llm` 与 `compactor.context_tokens`；
+  `_forward_event` 把 `compacted` 转成 `status`（`上下文已压缩：before → after 条` / `压缩未生效`）。
+- `/resume` 重建 kernel 时为新 `llm` 创建新 `Compactor` 并挂上。
+
 > 测试：`test_prune_plus_summary_append_ok`、`test_prune_then_edit_still_rejected`、
 > `test_added_unit_cannot_reuse_old_id`、`test_head_unit_never_pruned`、
 > `test_before_call_mutates_by_ref_ok`、`test_keep_last_units_position`、
-> `test_broken_pairing_rejected`、`test_good_compaction_accepted`
+> `test_broken_pairing_rejected`、`test_good_compaction_accepted`、
+> `test_state_facts_of_kernel_fields_and_cap`、`test_kernel_compactor_state_facts_and_compacted_status`
 
 ---
 

@@ -561,17 +561,7 @@ def _run_once_impl(spec: RunSpec, on_event=None, lc: _RunLifecycle | None = None
     kernel = None
 
     def _state_facts(step: int) -> dict:
-        k = kernel
-        failed = getattr(k, "_fail_counts", {}) if k is not None else {}
-        return {
-            "step": step,
-            "cwd": cwd_alias or str(ws),
-            "solved": bool(getattr(k, "_solved", False)) if k is not None else False,
-            "failed_routes": [
-                {"tool": n, "args": a[:80], "fails": cnt}
-                for (n, a), cnt in list(failed.items())[:5]
-            ],
-        }
+        return compact.state_facts_of(kernel, step, cwd_alias or str(ws))
 
     kernel = Kernel(
         llm=llm, dispatch=dispatch, tools=specs,

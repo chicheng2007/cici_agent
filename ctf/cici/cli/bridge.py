@@ -56,7 +56,7 @@ from pathlib import Path
 
 from .. import __version__ as cici_version
 from ..core import Budget, Kernel, OpenAILLM, Recorder, Task, load_state
-from ..drivers import annotate_tool_result, make_check, system_prompt
+from ..drivers import annotate_tool_result, compact, make_check, system_prompt
 from ..skills import MAX_BODY, SkillBook, load_skills
 from ..tools import build
 from . import multi, runner
@@ -426,29 +426,48 @@ def bridge(args) -> int:
     _apply_tools = tool_rt.apply
     _dispatch = tool_rt.dispatch
 
+    def _facts(step: int) -> dict:
+        return compact.state_facts_of(state.get("kernel"), step, str(ws))
+
     def _forward_event(e) -> None:
-        if state.get("pending_resume") and getattr(e, "kind", "") == "done":
+        kind = getattr(e, "kind", "")
+        step = getattr(e, "step", 0)
+        data = getattr(e, "data", None)
+        if state.get("pending_resume") and kind == "done":
             return                      # 被 /resume 切走：旧会话的 done 不往 TUI 发
-        _emit({"kind": e.kind, "step": e.step,
-               "data": getattr(e, "data", None)})
+        if kind == "compacted":
+            d = data or {}
+            if d.get("ok"):
+                text = f"上下文已压缩：{d.get('before')} → {d.get('after')} 条"
+            else:
+                text = "压缩未生效"
+            _emit({"kind": "status", "step": step, "data": {"text": text}})
+            return
+        _emit({"kind": kind, "step": step, "data": data})
 
     def _make_kernel(sel=None):
         if sel is None:
             sel = state["tools"]
         rec = Recorder(run_dir / "transcript.jsonl", model=model)
         _, prompt_specs = tool_rt.specs_for(sel)
+        compactor = compact.Compactor(
+            llm, context_tokens=runner.CONTEXT_TOKENS.get(model, 128_000))
         k = Kernel(
             llm=llm, dispatch=_dispatch, tools=[],
             system=system_prompt(ws, has_skills=bool(len(skill_book)),
                                  tools=prompt_specs, model=model, provider=provider,
                                  wsl=(os.name == "nt")),
             after_dispatch=annotate_tool_result,
+            before_call=compactor,
+            state_facts=_facts,
             replay_reasoning=False,
             recorder=rec,
             on_event=_forward_event,
             inbox=inbox,
             interactive=True,
         )
+        compactor.on_usage = getattr(k, "report_external_usage", None)
+        state["compactor"] = compactor
         return k, rec
 
     def _on_budget(d: dict) -> None:
@@ -515,6 +534,10 @@ def bridge(args) -> int:
         k = state.get("kernel") or kernel
         if k is not None:
             k.llm = llm
+        c = state.get("compactor")
+        if c is not None:
+            c.llm = llm
+            c.context_tokens = runner.CONTEXT_TOKENS.get(name, 128_000)
         _emit({"kind": "status", "data": {"text": f"模型已切换：{name}（{prov}）"}})
 
     def _take_inbox():
@@ -588,6 +611,8 @@ def bridge(args) -> int:
                 llm = OpenAILLM(base_url=runner.base_url_for(provider, env), api_key=key,
                                 model=model, timeout=300,
                                 thinking=runner.thinking_supported(provider))
+                compactor = compact.Compactor(
+                    llm, context_tokens=runner.CONTEXT_TOKENS.get(model, 128_000))
                 rec = Recorder(r["transcript"], model=model)
                 _, prompt_specs = tool_rt.specs_for(state["tools"])
                 kernel = Kernel(
@@ -596,10 +621,14 @@ def bridge(args) -> int:
                         ws, r["hint"], model=model, provider=provider,
                         wsl=(os.name == "nt"), tools=prompt_specs),
                     after_dispatch=annotate_tool_result,
+                    before_call=compactor,
+                    state_facts=_facts,
                     replay_reasoning=False,
                     recorder=rec, inbox=inbox,
                     interactive=True, on_event=_forward_event,
                 )
+                compactor.on_usage = getattr(kernel, "report_external_usage", None)
+                state["compactor"] = compactor
                 state["kernel"] = kernel
                 _apply_tools(state["tools"], kernel)
                 single_used = True

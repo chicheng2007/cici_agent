@@ -2,6 +2,23 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本约定见 `VERSIONING.md`。
 
+## [0.44.0] - 2026-12-23
+
+**bridge / chat 接入自动上下文压缩：抽出共用 `compact.state_facts_of(kernel, step, cwd)`（runner 复用）；bridge `_make_kernel` 与 `/resume` 重建 kernel 挂 `before_call=compact.Compactor(llm, context_tokens=CONTEXT_TOKENS.get(model, 128_000))`、`state_facts=_facts`、`compactor.on_usage=kernel.report_external_usage`；`cici chat` 同样接入；`/model` 切换同步 `compactor.llm` 与 `context_tokens`；`_forward_event` 把 `compacted` 转成 status（`上下文已压缩：before → after 条` / `压缩未生效`），TUI 无需改协议。**
+unittest 486 → 489（+3：`state_facts_of` + bridge compactor/state_facts/compacted 状态 + `/model` compactor 同步），pytest 373、cici_agentui 89、Cici-core v2.0.0 277（+11 subtests）不变。
+
+### 新增 / 变更
+
+- `ctf/cici/drivers/compact.py`：新增 `state_facts_of(kernel, step, cwd)`（step / cwd / solved / failed_routes 前 5 条、args 截 80）；`runner.py` 的 `_state_facts` 改为调用它
+- `ctf/cici/cli/bridge.py`：
+  - `_make_kernel` 创建 `Compactor` 并挂 `before_call`、`state_facts=_facts`、`compactor.on_usage=kernel.report_external_usage`、`state["compactor"]`
+  - `/resume` 重建 kernel 时同样为新 `llm` 创建新 `Compactor` 并挂载
+  - `_on_model` 切换/重建 LLM 后同步 `compactor.llm` 与 `compactor.context_tokens`（kimi 256k / minimax 200k 等）
+  - `_forward_event` 把内核 `compacted` 事件转成 `{"kind":"status","data":{"text":"上下文已压缩：before → after 条"}}`（`ok=False` → `"压缩未生效"`），agentui 收到现成 status
+- `ctf/cici/cli/chat.py`：交互式长会话同样挂 `Compactor`、`state_facts=_facts`、`on_usage`；事件打印压缩状态
+- 测试：`test_compact.py` 新增 `state_facts_of`；`test_bridge.py` 新增 kernel compactor/state_facts/compacted status 与 `/model` compactor 同步（含 context_tokens）
+- `docs/ctf/CLI.md`：bridge 节补自动压缩 / compacted→status / `/model` 同步说明；`docs/ctf/KERNEL.md`：§6 补 ctf 侧接入说明
+
 ## [0.43.1] - 2026-12-23
 
 **补 pwnkit 的署名/许可声明（纯文档）：`docs/ctf/THIRD_PARTY_NOTICES.md` 新增「pwnkit —— 经作者授权收录」一节（来源 Cyy0722/ctf `pwnkit` 分支 `pwnkit/evidence/`、作者 Cyy0722、上游暂无 LICENSE、经作者授权按本仓库 MIT 分发、本仓库改动）；`ctf/cici/tools/pwnkit_ev/__init__.py` docstring 与根 README License 段同步；另补各子项目 README License 行与 cici_agentui 包元数据（agentui v0.17.1）。**

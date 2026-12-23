@@ -6,7 +6,7 @@ import unittest
 
 from cici.core.kernel import check_rewrite, verify_pairing
 from cici.core.llm import LLMError
-from cici.drivers.compact import SUMMARY_MARKER, Compactor
+from cici.drivers.compact import SUMMARY_MARKER, Compactor, state_facts_of
 
 
 class SummaryLLM:
@@ -48,6 +48,27 @@ def _compactor(llm, **kw):
     defaults = dict(context_tokens=1000, reserve=100, keep_recent=300)
     defaults.update(kw)
     return Compactor(llm, **defaults)
+
+
+class TestStateFactsOf(unittest.TestCase):
+    def test_state_facts_of_kernel_fields_and_cap(self):
+        class FakeK:
+            _solved = True
+            _fail_counts = {("exec", "x" * 100): 2, ("py", "short"): 1}
+
+        facts = state_facts_of(FakeK(), 7, "/ws/alias")
+        self.assertEqual(facts["step"], 7)
+        self.assertEqual(facts["cwd"], "/ws/alias")
+        self.assertTrue(facts["solved"])
+        routes = facts["failed_routes"]
+        self.assertEqual(len(routes), 2)
+        self.assertEqual(routes[0]["tool"], "exec")
+        self.assertEqual(len(routes[0]["args"]), 80)
+        self.assertEqual(routes[0]["fails"], 2)
+        self.assertEqual(routes[1], {"tool": "py", "args": "short", "fails": 1})
+
+        self.assertEqual(state_facts_of(None, 1, "/x"), {
+            "step": 1, "cwd": "/x", "solved": False, "failed_routes": []})
 
 
 class TestCompactor(unittest.TestCase):

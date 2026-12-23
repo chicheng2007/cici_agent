@@ -298,6 +298,12 @@ class _FakeKernel:
         self.kw = kw
         self.rec = kw.get("recorder")
         self.llm = kw.get("llm")
+        self.external_usage = []
+        self._fail_counts = {}
+        self._solved = False
+
+    def report_external_usage(self, source, usage):
+        self.external_usage.append((source, usage))
 
     def run(self, task):
         self.task = task
@@ -313,7 +319,7 @@ class _FakeKernel:
 
 
 class TestBridgeModelSwitch(unittest.TestCase):
-    def _run(self, stdin_text: str, env: dict):
+    def _run(self, stdin_text: str, env: dict, kernel_cls=_FakeKernel):
         main_mod = importlib.import_module("cici.cli.main")
         td = tempfile.TemporaryDirectory()
         self.addCleanup(td.cleanup)
@@ -333,7 +339,7 @@ class TestBridgeModelSwitch(unittest.TestCase):
             return x
 
         def make_kernel(**kw):
-            x = _FakeKernel(**kw)
+            x = kernel_cls(**kw)
             kernels.append(x)
             return x
 
@@ -362,6 +368,12 @@ class TestBridgeModelSwitch(unittest.TestCase):
         self.assertEqual(len(llms), 1)
         self.assertEqual(llms[0].model, "deepseek-v4-pro")
         self.assertTrue(kernels and kernels[0].llm is llms[0])
+        comp = kernels[0].kw.get("before_call")
+        self.assertIsInstance(comp, bridge_mod.compact.Compactor)
+        self.assertIs(comp.llm, llms[0])
+        self.assertIs(comp.llm, kernels[0].llm)
+        self.assertEqual(comp.context_tokens,
+                         bridge_mod.runner.CONTEXT_TOKENS.get("deepseek-v4-pro", 128_000))
         status = [e["data"]["text"] for e in events if e.get("kind") == "status"]
         self.assertIn("模型已切换：deepseek-v4-pro（deepseek）", status)
 
@@ -377,6 +389,9 @@ class TestBridgeModelSwitch(unittest.TestCase):
         self.assertEqual(new.base_url, bridge_mod.runner.BASES["bailian"])
         self.assertEqual(new.api_key, "qfake")
         self.assertTrue(kernels and kernels[0].llm is new)
+        comp = kernels[0].kw.get("before_call")
+        self.assertIsInstance(comp, bridge_mod.compact.Compactor)
+        self.assertIs(comp.llm, new)
         status = [e["data"]["text"] for e in events if e.get("kind") == "status"]
         self.assertIn("模型已切换：qwen4-max（bailian）", status)
 
@@ -392,6 +407,88 @@ class TestBridgeModelSwitch(unittest.TestCase):
         status = [e["data"]["text"] for e in events if e.get("kind") == "status"]
         self.assertIn("切换失败：bailian 没有 key（在 /login 里配）", status)
         self.assertFalse(any("模型已切换" in t for t in status))
+
+
+    def test_model_switch_updates_compactor_context_tokens(self):
+        rc, events, llms, kernels = self._run(
+            '{"type":"model","name":"MiniMax-M4"}\n'
+            '{"type":"user","text":"hi"}\n{"type":"exit"}\n',
+            {"DEEPSEEK_API_KEY": "fake", "MINIMAX_API_KEY": "mfake"})
+        self.assertEqual(rc, 0)
+        self.assertEqual(len(llms), 2)
+        comp = kernels[0].kw.get("before_call")
+        self.assertIsInstance(comp, bridge_mod.compact.Compactor)
+        self.assertIs(comp.llm, llms[1])
+        self.assertIs(comp.llm, kernels[0].llm)
+        self.assertEqual(comp.context_tokens, 200_000)
+        self.assertEqual(llms[1].base_url, bridge_mod.runner.BASES["minimax"])
+
+
+class _CompactingKernel(_FakeKernel):
+    def run(self, task):
+        self._fail_counts = {("exec", "x" * 100): 2}
+        self._solved = True
+        self.facts = self.kw["state_facts"](5)
+        cb = self.kw.get("on_event")
+        if cb is not None:
+            cb(SimpleNamespace(kind="compacted", step=5,
+                               data={"ok": True, "before": 12, "after": 4}))
+            cb(SimpleNamespace(kind="compacted", step=6,
+                               data={"ok": False, "error": "bad rewrite"}))
+        return super().run(task)
+
+
+class TestBridgeCompactor(unittest.TestCase):
+    def test_kernel_compactor_state_facts_and_compacted_status(self):
+        main_mod = importlib.import_module("cici.cli.main")
+        td = tempfile.TemporaryDirectory()
+        self.addCleanup(td.cleanup)
+        base = Path(td.name)
+        root = base / "root"
+        root.mkdir()
+        template = base / "template"
+        template.mkdir()
+        args = main_mod.build_parser().parse_args(
+            ["bridge", "--workdir", str(template), "--tag", "t-comp",
+             "--model", "deepseek-flash"])
+        kernels = []
+
+        def make_kernel(**kw):
+            x = _CompactingKernel(**kw)
+            kernels.append(x)
+            return x
+
+        out = io.StringIO()
+        with mock.patch.object(bridge_mod.runner, "ROOT", root), \
+             mock.patch.object(bridge_mod.runner, "load_env",
+                               lambda: {"DEEPSEEK_API_KEY": "fake"}), \
+             mock.patch.object(bridge_mod, "OpenAILLM", _FakeLLM), \
+             mock.patch.object(bridge_mod, "Kernel", make_kernel), \
+             mock.patch.object(bridge_mod, "load_skills", lambda *a: []), \
+             mock.patch.object(bridge_mod, "system_prompt", lambda *a, **k: "SYS"), \
+             mock.patch.object(bridge_mod, "build",
+                               lambda ws, artifacts=None, **kw: ([], lambda n, a: "")), \
+             mock.patch.object(sys, "stdin", io.StringIO(
+                 '{"type":"user","text":"hi"}\n{"type":"exit"}\n')), \
+             mock.patch.object(sys, "stdout", out):
+            with contextlib.redirect_stdout(out):
+                rc = bridge_mod.bridge(args)
+        self.assertEqual(rc, 0)
+        k = kernels[0]
+        comp = k.kw.get("before_call")
+        self.assertIsInstance(comp, bridge_mod.compact.Compactor)
+        self.assertTrue(callable(k.kw.get("state_facts")))
+        self.assertEqual(comp.on_usage, k.report_external_usage)
+        self.assertIs(getattr(comp.on_usage, "__self__", None), k)
+        self.assertEqual(k.facts["step"], 5)
+        self.assertTrue(k.facts["solved"])
+        self.assertEqual(k.facts["failed_routes"][0]["tool"], "exec")
+        self.assertEqual(len(k.facts["failed_routes"][0]["args"]), 80)
+        events = [json.loads(line) for line in out.getvalue().splitlines() if line.strip()]
+        self.assertFalse(any(e.get("kind") == "compacted" for e in events))
+        status = [e["data"]["text"] for e in events if e.get("kind") == "status"]
+        self.assertIn("上下文已压缩：12 → 4 条", status)
+        self.assertIn("压缩未生效", status)
 
 
 class TestBridgeWorkspace(unittest.TestCase):
