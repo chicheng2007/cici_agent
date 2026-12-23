@@ -15,6 +15,8 @@ from unittest import mock
 
 from cici import __version__ as cici_version
 from cici.cli import bridge as bridge_mod
+
+sess = bridge_mod.session
 from cici.cli.bridge import _load_resume, _stdin_reader
 from cici.core import Recorder
 from cici.skills import MAX_BODY, SkillBook, load_skills
@@ -346,11 +348,11 @@ class TestBridgeModelSwitch(unittest.TestCase):
         out = io.StringIO()
         with mock.patch.object(bridge_mod.runner, "ROOT", root), \
              mock.patch.object(bridge_mod.providers, "load_env", lambda: dict(env)), \
-             mock.patch.object(bridge_mod, "OpenAILLM", make_llm), \
+             mock.patch.object(sess, "OpenAILLM", make_llm), \
              mock.patch.object(bridge_mod.assemble, "Kernel", make_kernel), \
-             mock.patch.object(bridge_mod, "load_skills", lambda *a: []), \
-             mock.patch.object(bridge_mod, "system_prompt", lambda *a, **k: "SYS"), \
-             mock.patch.object(bridge_mod, "build",
+             mock.patch.object(sess, "load_skills", lambda *a: []), \
+             mock.patch.object(sess, "system_prompt", lambda *a, **k: "SYS"), \
+             mock.patch.object(sess, "build",
                                lambda ws, artifacts=None, **kw: ([], lambda n, a: "")), \
              mock.patch.object(sys, "stdin", io.StringIO(stdin_text)), \
              mock.patch.object(sys, "stdout", out):
@@ -462,11 +464,11 @@ class TestBridgeCompactor(unittest.TestCase):
         with mock.patch.object(bridge_mod.runner, "ROOT", root), \
              mock.patch.object(bridge_mod.providers, "load_env",
                                lambda: {"DEEPSEEK_API_KEY": "fake"}), \
-             mock.patch.object(bridge_mod, "OpenAILLM", _FakeLLM), \
+             mock.patch.object(sess, "OpenAILLM", _FakeLLM), \
              mock.patch.object(bridge_mod.assemble, "Kernel", make_kernel), \
-             mock.patch.object(bridge_mod, "load_skills", lambda *a: []), \
-             mock.patch.object(bridge_mod, "system_prompt", lambda *a, **k: "SYS"), \
-             mock.patch.object(bridge_mod, "build",
+             mock.patch.object(sess, "load_skills", lambda *a: []), \
+             mock.patch.object(sess, "system_prompt", lambda *a, **k: "SYS"), \
+             mock.patch.object(sess, "build",
                                lambda ws, artifacts=None, **kw: ([], lambda n, a: "")), \
              mock.patch.object(sys, "stdin", io.StringIO(
                  '{"type":"user","text":"hi"}\n{"type":"exit"}\n')), \
@@ -510,11 +512,11 @@ class TestBridgeWorkspace(unittest.TestCase):
         with mock.patch.object(bridge_mod.runner, "ROOT", root), \
              mock.patch.object(bridge_mod.providers, "load_env",
                                lambda: {"DEEPSEEK_API_KEY": "fake"}), \
-             mock.patch.object(bridge_mod, "OpenAILLM", _FakeLLM), \
+             mock.patch.object(sess, "OpenAILLM", _FakeLLM), \
              mock.patch.object(bridge_mod.assemble, "Kernel", _FakeKernel), \
-             mock.patch.object(bridge_mod, "load_skills", lambda *a: []), \
-             mock.patch.object(bridge_mod, "system_prompt", lambda *a, **k: "SYS"), \
-             mock.patch.object(bridge_mod, "build",
+             mock.patch.object(sess, "load_skills", lambda *a: []), \
+             mock.patch.object(sess, "system_prompt", lambda *a, **k: "SYS"), \
+             mock.patch.object(sess, "build",
                                lambda ws, artifacts=None, **kw: (
                                    built_ws.append(ws) or [], lambda n, a: "")), \
              mock.patch.object(sys, "stdin",

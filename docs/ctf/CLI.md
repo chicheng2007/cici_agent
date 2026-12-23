@@ -250,7 +250,12 @@ cici/
     ├── config.py   challenge.yaml 解析与校验（Challenge / BudgetCfg / validate）
     ├── runner.py   run_once()：tools + driver（调 assemble.build_kernel）；provider 兼容导出
     ├── multi.py    多 solver 并行编排（run = run_multi；先出即软停；runs/multi-<tag>.json）
-    ├── bridge.py   TUI/桌面端 JSONL over stdio 桥（支持 multi / cancel / budget / setting / tools / model）
+    ├── bridge/     TUI/桌面端 JSONL over stdio 桥（包）
+    │   ├── protocol.py   协议 docstring + UTF-8 reconfigure + _out_lock / _emit / _stdin_reader
+    │   ├── tools.py      ALL_TOOLS / _ToolRuntime / update_tools / save_skill / _handle_setting
+    │   ├── workspace.py  _snapshot / _deliverables / _load_resume
+    │   ├── session.py    Session（原 bridge() 20 个闭包 → 方法）+ bridge(args)
+    │   └── __init__.py   兼容门面 re-export 旧名
     ├── probe.py    供应商体检（usage 字段 / tool_calls / thinking / 跨模型）
     └── main.py     argparse 子命令
 cici/__main__.py   python3 -m cici

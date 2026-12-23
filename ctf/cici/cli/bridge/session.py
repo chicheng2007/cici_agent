@@ -1,0 +1,488 @@
+"""bridge 会话编排：Session 持有一场 bridge 会话的全部状态与处理函数。
+
+原来这些是 bridge(args) 里的 20 个嵌套闭包 + 外层共享变量（375 行一个函数）。
+"""
+from __future__ import annotations
+
+import os
+import queue
+import sys
+import threading
+import time
+from pathlib import Path
+
+from ... import __version__ as cici_version
+from ... import providers
+from ...core import Budget, OpenAILLM, Recorder, Task
+from ...drivers import annotate_tool_result, assemble, compact, make_check, system_prompt
+from ...skills import SkillBook, load_skills
+from ...tools import build
+from .. import multi, runner
+from . import protocol, workspace
+from .tools import ALL_TOOLS, ToolRuntime, clean_tools, handle_setting
+
+_ORIG_EMIT = protocol._emit
+
+
+def _emit(obj: dict) -> None:
+    # 兼容测试 patch bridge_mod._emit / session._emit / workspace._emit / protocol._emit
+    pkg = sys.modules.get(__package__)
+    pkg_fn = getattr(pkg, "_emit", None) if pkg is not None else None
+    if pkg_fn is not None and pkg_fn is not _ORIG_EMIT:
+        pkg_fn(obj)
+        return
+    protocol._emit(obj)
+
+
+class Session:
+    """一场 bridge 会话：prepare 准备环境，run 跑主循环，事件/输入回调都是方法。"""
+
+    def __init__(self, args) -> None:
+        self.args = args
+        self.src = None
+        self.ws = None
+        self.run_dir = None
+        self.tag = ""
+        self.env: dict = {}
+        self.model = str(getattr(args, "model", None) or "").strip()
+        self.provider = ""
+        self.key = ""
+        self.llm = None
+        self.inbox: queue.Queue[str | None] = queue.Queue()
+        self.budget = Budget()
+        self.state = {
+            "multi": max(0, int(getattr(args, "multi", 0) or 0)),
+            "cancel": threading.Event(), "kernel": None, "pending_resume": None,
+            "tools": [], "settings": {"self_tools": False}, "model": self.model,
+        }
+        self.kernel = None
+        self.rec = None
+        self.skill_book = None
+        self.tool_rt = None
+        self.specs_all: list[dict] = []
+        self.dispatch_all = None
+        self.initial_sel: list[str] = []
+        self.single_used = False
+        self.k_multi = 0
+        self.before: dict[str, float] = {}
+        self.instruction = ""
+
+    # ---------- 准备
+    def prepare(self) -> bool:
+        args = self.args
+        src = Path(args.workdir).resolve()                 # 用户给的模板目录
+        if not src.exists():
+            _emit({"kind": "fatal", "data": {"error": f"工作目录不存在：{src}"}})
+            return False
+        self.src = src
+
+        env = providers.load_env()
+        self.env = env
+        model = (args.model or env.get("CICI_MODEL") or "deepseek-flash").strip()
+        self.model = model
+        provider = providers.provider_of(model, env)
+        self.provider = provider
+        key = providers.key_for(provider, env)
+        self.key = key
+        if not key:
+            _emit({"kind": "fatal",
+                   "data": {"error": f"模型 {model} 走 {provider}，但缺 key（.env 里加 "
+                                     f"{provider.upper()}_API_KEY）"}})
+            return False
+
+        tag = args.tag or f"chat-{time.strftime('%Y%m%d-%H%M%S')}"
+        self.tag = tag
+        run_dir = runner.ROOT / "runs" / tag
+        self.run_dir = run_dir
+        run_dir.mkdir(parents=True, exist_ok=True)
+        if getattr(args, "in_place", False):
+            ws = src                                      # 旧行为：直接在 --workdir 里干活
+        else:
+            ws = run_dir / "workspace"                    # 默认：每次会话一份新工作区
+            try:
+                runner.prepare_workspace(src, ws)         # 拷一份（排除项沿用默认）
+            except Exception as e:
+                _emit({"kind": "fatal",
+                       "data": {"error": f"复制工作区失败：{type(e).__name__}: {e}"}})
+                return False
+        self.ws = ws
+
+        user_skills = runner.user_skills_dir()
+        skill_dirs = [runner.skills_dir(), user_skills]
+        skill_book = SkillBook(load_skills(skill_dirs), dirs=skill_dirs)
+        self.skill_book = skill_book
+        specs_all, dispatch_all = build(
+            ws, run_dir / "artifacts", tools=ALL_TOOLS,
+            skills=skill_book if len(skill_book) else None)
+        self.specs_all = specs_all
+        self.dispatch_all = dispatch_all
+        self.llm = OpenAILLM(
+            base_url=providers.base_url_for(provider, env), api_key=key,
+            model=model, timeout=300, thinking=providers.thinking_supported(provider),
+            reasoning_effort=getattr(args, "reasoning_effort", None))
+        self.budget = Budget(
+            steps=(args.steps if (args.steps or 0) > 0 else None),
+            cost=args.cost, seconds=args.seconds,
+            **providers.MODEL_PRICES.get(model, providers.FALLBACK_PRICE))
+        self.state.update({
+            "multi": max(0, int(getattr(args, "multi", 0) or 0)),
+            "kernel": None, "pending_resume": None,
+            "tools": [], "settings": {"self_tools": False}, "model": model,
+        })
+        raw_tools = getattr(args, "tools", None)
+        if raw_tools is None:
+            raw_tools = "py,elf_evidence,skills"
+        initial_sel = clean_tools(raw_tools)
+        self.initial_sel = initial_sel
+        self.tool_rt = ToolRuntime(specs_all, dispatch_all, self.state, _emit,
+                                   skill_book=skill_book, skill_dir=user_skills)
+        return True
+
+    # ---------- 事件 / 输入回调
+    def forward_event(self, e) -> None:
+        kind = getattr(e, "kind", "")
+        step = getattr(e, "step", 0)
+        data = getattr(e, "data", None)
+        if self.state.get("pending_resume") and kind == "done":
+            return                      # 被 /resume 切走：旧会话的 done 不往 TUI 发
+        if kind == "compacted":
+            d = data or {}
+            if d.get("ok"):
+                text = f"上下文已压缩：{d.get('before')} → {d.get('after')} 条"
+            else:
+                text = "压缩未生效"
+            _emit({"kind": "status", "step": step, "data": {"text": text}})
+            return
+        _emit({"kind": kind, "step": step, "data": data})
+
+    def make_kernel(self, sel=None):
+        if sel is None:
+            sel = self.state["tools"]
+        rec = Recorder(self.run_dir / "transcript.jsonl", model=self.model)
+        _, prompt_specs = self.tool_rt.specs_for(sel)
+        k, hooks = assemble.build_kernel(
+            llm=self.llm, dispatch=self.tool_rt.dispatch, tools=[],
+            system=system_prompt(self.ws, has_skills=bool(len(self.skill_book)),
+                                 tools=prompt_specs, model=self.model,
+                                 provider=self.provider, wsl=(os.name == "nt")),
+            recorder=rec, on_event=self.forward_event, inbox=self.inbox, interactive=True,
+            opts=assemble.Assemble(model=self.model, ws=self.ws, facts_cwd=str(self.ws),
+                                   after_dispatch=annotate_tool_result),
+        )
+        self.state["hooks"] = hooks
+        self.state["compactor"] = hooks["compactor"]
+        return k, rec
+
+    def on_budget(self, d: dict) -> None:
+        for k in ("steps", "cost", "seconds", "tokens"):
+            if k in d:
+                v = d[k]
+                setattr(self.budget, k, None if v in (None, 0) else v)
+
+    def stop_single(self) -> None:
+        k = self.state.get("kernel") or self.kernel
+        if k is not None:
+            try:
+                k.request_stop()
+            except Exception:
+                pass
+
+    def on_cancel(self) -> None:
+        self.state["cancel"].set()
+        self.stop_single()
+
+    def on_multi(self, n: int) -> None:
+        self.state["multi"] = max(0, int(n or 0))
+        if self.state["multi"] >= 2:
+            self.stop_single()          # 让当前单 agent 交互回合收尾，转到 multi 循环
+
+    def on_resume(self, tag: str) -> None:
+        tag = str(tag or "").strip()
+        if not tag:
+            return
+        self.state["pending_resume"] = tag
+        self.state["cancel"].set()      # multi 模式：先停当前 fan-out
+        self.stop_single()              # 单 agent：软停当前会话（_await_user 0.5s 内返回）
+
+    def on_setting(self, key: str, on: bool) -> None:
+        apply_tools = (self.tool_rt.apply if self.tool_rt is not None
+                       else (lambda *_a, **_k: ""))
+        handle_setting(self.state, key, on, apply_tools, _emit)
+
+    def on_tools(self, names: list[str]) -> None:
+        k = self.state.get("kernel")
+        if k is not None and self.tool_rt is not None:
+            msg = self.tool_rt.apply(names, k)
+            _emit({"kind": "status", "data": {"text": msg}})
+
+    def on_model(self, name: str) -> None:
+        name = str(name or "").strip()
+        if not name:
+            return
+        prov = providers.provider_of(name, self.env)
+        nkey = providers.key_for(prov, self.env)
+        if not nkey:
+            _emit({"kind": "status", "data": {
+                "text": f"切换失败：{prov} 没有 key（在 /login 里配）"}})
+            return
+        self.state["model"] = name
+        self.model = name
+        if self.llm is not None:
+            self.llm.model = name
+        if prov != self.provider or nkey != self.key:
+            self.llm = OpenAILLM(
+                base_url=providers.base_url_for(prov, self.env), api_key=nkey, model=name,
+                timeout=300, thinking=providers.thinking_supported(prov),
+                reasoning_effort=getattr(self.args, "reasoning_effort", None))
+            self.provider = prov
+            self.key = nkey
+        k = self.state.get("kernel") or self.kernel
+        if k is not None:
+            assemble.swap_llm(k, self.state.get("hooks"), self.llm, name)
+        _emit({"kind": "status", "data": {"text": f"模型已切换：{name}（{prov}）"}})
+
+    def take_inbox(self):
+        """等一条用户消息/None；期间收到 /resume 优先返回 ("resume", None)。"""
+        while True:
+            if self.state["pending_resume"]:
+                return "resume", None
+            try:
+                item = self.inbox.get(timeout=0.1)
+            except queue.Empty:
+                continue
+            if self.state["pending_resume"]:
+                if item is not None:
+                    self.inbox.put(item)     # 留给续跑后的会话
+                return "resume", None
+            return "item", item
+
+    # ---------- 三个 while 分支
+    def finished_interrupted(self) -> int:
+        _emit({"kind": "finished", "data": {
+            "reason": "interrupted", "steps": 0, "cost": 0.0,
+            "answer": None, "usage": {}, "run": self.tag,
+        }})
+        return 0
+
+    def do_resume(self, state_tag: str) -> int | None:
+        if self.kernel is not None:
+            try:
+                self.kernel.close()
+            except Exception:
+                pass
+            self.kernel = None
+            self.rec = None
+            self.state["kernel"] = None
+        r = workspace._load_resume(state_tag)
+        if r is None:
+            return None
+        self.ws = r["ws"]
+        self.model = r["model"] or self.state.get("model") or self.model
+        self.state["model"] = self.model
+        self.provider = providers.provider_of(self.model, self.env)
+        self.key = providers.key_for(self.provider, self.env) or self.key
+        specs_all, dispatch_all = build(
+            self.ws, r["transcript"].parent / "artifacts", tools=ALL_TOOLS,
+            skills=self.skill_book if len(self.skill_book) else None)
+        self.specs_all = specs_all
+        self.dispatch_all = dispatch_all
+        self.tool_rt.specs_all = specs_all
+        self.tool_rt.dispatch_all = dispatch_all
+        self.llm = OpenAILLM(base_url=providers.base_url_for(self.provider, self.env),
+                             api_key=self.key, model=self.model, timeout=300,
+                             thinking=providers.thinking_supported(self.provider))
+        self.rec = Recorder(r["transcript"], model=self.model)
+        _, prompt_specs = self.tool_rt.specs_for(self.state["tools"])
+        self.kernel, hooks = assemble.build_kernel(
+            llm=self.llm, dispatch=self.tool_rt.dispatch, tools=[],
+            system=r["system"] or system_prompt(
+                self.ws, r["hint"], model=self.model, provider=self.provider,
+                wsl=(os.name == "nt"), tools=prompt_specs),
+            recorder=self.rec, on_event=self.forward_event, inbox=self.inbox,
+            interactive=True,
+            opts=assemble.Assemble(model=self.state.get("model") or self.model, ws=self.ws,
+                                   facts_cwd=str(self.ws),
+                                   after_dispatch=annotate_tool_result),
+        )
+        self.state["hooks"] = hooks
+        self.state["compactor"] = hooks["compactor"]
+        self.state["kernel"] = self.kernel
+        self.tool_rt.apply(self.state["tools"], self.kernel)
+        self.single_used = True
+        self.before = workspace._snapshot(self.ws)
+        _emit({"kind": "status", "data": {
+            "text": f"已载入 runs/{state_tag}（{r['n_msgs']} 条历史），继续。"}})
+        try:
+            result = self.kernel.resume(
+                r["transcript"],
+                Task(instruction="", success=make_check(r["expect"] or None)))
+        except Exception as e:
+            _emit({"kind": "fatal", "data": {
+                "error": f"{type(e).__name__}: {e}"}})
+            return 1
+        finally:
+            self.state["kernel"] = None
+            self.kernel.close()
+            self.kernel = None
+            self.rec = None
+        self.instruction = ""
+        if self.state["pending_resume"]:
+            return None
+        if self.state["multi"] >= 2:
+            return None
+        _emit({"kind": "finished", "data": {
+            "reason": result.reason, "steps": result.steps,
+            "cost": result.cost, "answer": result.answer,
+            "usage": result.usage, "run": state_tag,
+            "files": workspace._deliverables(self.ws, self.before),
+        }})
+        return 0
+
+    def multi_round(self) -> int | None:
+        # multi：每条用户消息 = 一次独立 fan-out，无跨轮对话记忆
+        if self.kernel is not None and not self.single_used:
+            try:
+                self.kernel.close()
+            except Exception:
+                pass
+            self.kernel = None
+            self.rec = None
+            self.state["kernel"] = None
+        text = self.instruction or None
+        self.instruction = ""
+        if text is None:
+            kind, text = self.take_inbox()
+            if kind == "resume":
+                return None
+            if text is None:
+                return self.finished_interrupted()
+        if self.state["pending_resume"]:
+            if text:
+                self.inbox.put(text)
+            return None
+        if self.state["multi"] < 2:
+            self.instruction = text
+            return None
+        self.state["cancel"].clear()
+        base_tag = f"{self.tag}-m{self.k_multi}"
+        res = multi.run_multi(runner.RunSpec(
+            challenge_dir=self.ws, instruction=text, expect="", expect_sha256="",
+            flag="", model=self.model, tag=base_tag,
+            tools=["py", "elf_evidence", "skills"],
+            steps=(self.args.steps if (self.args.steps or 0) > 0 else None),
+            cost=self.args.cost, seconds=self.args.seconds,
+            reasoning_effort=getattr(self.args, "reasoning_effort", None),
+            temperature=getattr(self.args, "temperature", None),
+            budget_wrapup=True,
+        ), n=self.state["multi"], on_event=self.forward_event, stop_flag=self.state["cancel"])
+        self.k_multi += 1
+        if self.state["pending_resume"]:
+            return None
+        _emit({"kind": "assistant", "data": {
+            "text": str(res["winner_row"].get("answer") or "")}})
+        _emit({"kind": "status", "data": {"text": "multi: " + " | ".join(
+            f"s{s['i']} {s['reason']} {s['steps']}步 ¥{s['cost']:.4f}"
+            for s in res["solvers"])}})
+        _emit({"kind": "ask", "data": {"text": ""}})      # 等下一句
+        return None
+
+    def run_single(self) -> int | None:
+        # 单 agent 交互模式（multi 关闭时与原路径一致）
+        if self.kernel is None or self.single_used:
+            self.kernel, self.rec = self.make_kernel(self.state["tools"])
+            self.single_used = False
+            self.state["kernel"] = self.kernel
+            self.tool_rt.apply(self.state["tools"], self.kernel)
+        self.state["kernel"] = self.kernel  # 等首句期间 cancel / multi / resume 也能软停
+        if not self.instruction:
+            kind, first = self.take_inbox()
+            if kind == "resume":
+                return None
+            if first is None:
+                return self.finished_interrupted()
+            self.instruction = first
+        if self.state["pending_resume"]:
+            if self.instruction:
+                self.inbox.put(self.instruction)
+                self.instruction = ""
+            return None
+        if self.state["multi"] >= 2:
+            return None                 # 刚切到 multi：这句留给 multi 循环
+        self.single_used = True
+        try:
+            result = self.kernel.run(Task(
+                instruction=self.instruction,
+                workspace=self.ws,
+                success=make_check(self.args.check) if self.args.check else None,
+                budget=self.budget,
+            ))
+        except Exception as e:          # 桥不能把 traceback 甩给前端
+            _emit({"kind": "fatal", "data": {"error": f"{type(e).__name__}: {e}"}})
+            return 1
+        finally:
+            self.state["kernel"] = None
+            self.kernel.close()
+            self.kernel = None
+            self.rec = None
+        self.instruction = ""
+        if self.state["pending_resume"]:
+            return None                 # 被 /resume 打断：不 emit finished，直接切
+        if self.state["multi"] >= 2:
+            return None                 # 被 /multi 切走：不结束会话，进入多 solver
+        # 内核自己会 emit done；这里用 finished 带汇总，避免同名冲突
+        _emit({"kind": "finished", "data": {
+            "reason": result.reason, "steps": result.steps,
+            "cost": result.cost, "answer": result.answer,
+            "usage": result.usage, "run": self.tag,
+            "files": workspace._deliverables(self.ws, self.before),
+        }})
+        return 0
+
+    # ---------- 主循环
+    def run(self) -> int:
+        self.kernel, self.rec = self.make_kernel(self.initial_sel)
+        self.state["kernel"] = self.kernel
+        # 初始工具集随 ready 下发（不先发 tools 事件，避免把 TUI 本地保存的工具集冲掉）
+        self.tool_rt.apply(self.initial_sel, self.kernel, notify=False)
+        self.single_used = False
+        _emit({"kind": "ready", "run": self.tag, "workspace": str(self.ws),
+               "model": self.state["model"], "engine": "cici",
+               "engine_version": cici_version,
+               "settings": dict(self.state["settings"]), "tools": list(self.state["tools"]),
+               "transcript": str(self.run_dir / "transcript.jsonl")})
+        threading.Thread(target=protocol._stdin_reader,
+                         args=(self.inbox, self.on_cancel, self.on_budget,
+                               self.on_multi, self.on_resume, self.on_setting,
+                               self.on_tools, self.on_model),
+                         daemon=True).start()
+        self.before = workspace._snapshot(self.ws)
+        self.instruction = (self.args.task or "").strip()
+        self.k_multi = 0
+        try:
+            while True:
+                if self.state["pending_resume"]:
+                    tag = self.state["pending_resume"]
+                    self.state["pending_resume"] = None
+                    rc = self.do_resume(tag)
+                    if rc is not None:
+                        return rc
+                    continue
+                if self.state["multi"] >= 2:
+                    rc = self.multi_round()
+                    if rc is not None:
+                        return rc
+                    continue
+                rc = self.run_single()
+                if rc is not None:
+                    return rc
+        finally:
+            if self.kernel is not None:
+                try:
+                    self.kernel.close()
+                except Exception:
+                    pass
+
+
+def bridge(args) -> int:
+    s = Session(args)
+    return s.run() if s.prepare() else 1

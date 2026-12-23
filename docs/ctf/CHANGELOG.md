@@ -2,6 +2,21 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本约定见 `VERSIONING.md`。
 
+## [0.44.3] - 2026-12-23
+
+**内部重构（P2，不改对外契约）：`cli/bridge.py`（750 行）拆成 `cli/bridge/` 包 —— `protocol.py`（协议说明 + stdio `_emit` / `_stdin_reader` / reconfigure）、`tools.py`（`_ToolRuntime` / 工具开关 / `update_tools` / `save_skill` / `_handle_setting`）、`workspace.py`（`_snapshot` / `_deliverables` / `_load_resume`）、`session.py`（`Session` 类：原 20 个嵌套闭包 + nonlocal → 方法）+ `__init__.py` 兼容门面 re-export 旧名。JSONL 协议、事件、文案、`_stdin_reader` 8 个回调位置参数全部不变。**
+unittest 512 → 517（+5：`test_bridge_session.py`），pytest 373、cici_agentui 97、Cici-core v2.0.0 277（+11 subtests）不变。
+
+### 重构
+
+- 新增 `ctf/cici/cli/bridge/protocol.py`：原模块 docstring 协议表 + Windows UTF-8 reconfigure + `_out_lock` / `_emit` / `_stdin_reader`（回调顺序与语义逐字保留）
+- 新增 `ctf/cici/cli/bridge/tools.py`：`ALL_TOOLS` / `TOOL_NAMES` / `SPEC_UPDATE_TOOLS` / `SPEC_SAVE_SKILL` / `_clean_tools` / `_ToolRuntime` / `_handle_setting` 原样搬移（保留 `_` 旧名）
+- 新增 `ctf/cici/cli/bridge/workspace.py`：`_snapshot` / `_deliverables` / `_load_resume` 原样搬移
+- 新增 `ctf/cici/cli/bridge/session.py`：`Session`（`prepare` / `forward_event` / `make_kernel` / `on_*` / `stop_single` / `take_inbox` / `do_resume` / `multi_round` / `run_single` / `run` / `finished_interrupted`）+ `bridge(args)`；nonlocal 全部改为 `self.*`，`nonlocal` 0 命中
+- 新增兼容门面 `ctf/cici/cli/bridge/__init__.py`：re-export `bridge` / `Session` / `_emit` / `_stdin_reader` / `_load_resume` / `_ToolRuntime` / `_handle_setting` / `_clean_tools` / `_snapshot` / `_deliverables` 及 `runner` / `providers` / `assemble` / `compact` 模块对象；`_emit` 兼容 `bridge_mod._emit` / `session._emit` / `workspace._emit` / `protocol._emit` 的测试 patch
+- 测试：`test_bridge.py` 的 4 个 patch 目标改到 `bridge_mod.session`（`OpenAILLM` / `load_skills` / `system_prompt` / `build`）；新增 `test_bridge_session.py`（5 条：state/on_multi、on_cancel/on_resume、on_setting、forward_event、finished_interrupted）
+- 文档：CLI.md §4 模块结构、KERNEL.md 模块布局同步 bridge 包文件与职责
+
 ## [0.44.2] - 2026-12-23
 
 **内部重构（P1，不改对外契约）：拆 `core/kernel.py`（1348 → 1001 行）——新增 `core/context.py`（历史不变量 `heal_orphan_tool_calls` / `verify_pairing` / `units_of` / `check_rewrite` + 压缩应用 `apply_before_call` + 初始消息）与 `core/guards.py`（L1 `RepeatGuard` / L2 `StageReview` / L3 `Stagnation` + `call_sig` / `looks_failed` / `cmd_signature`）。公开 API、事件、JSONL 格式、`Kernel.__init__` 签名不变；测试/fuzz 直接调用的内部方法保留同名薄委托；`kernel._fail_counts` 仍是可读写属性。**

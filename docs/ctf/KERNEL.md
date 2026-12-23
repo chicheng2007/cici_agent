@@ -32,7 +32,7 @@ cici/
 │   └── llm.py / events.py / record.py
 ├── drivers/     ctf（判据 / prompt / writeup / 脱困）、compact（上下文压缩）、assemble（Kernel 唯一装配点）
 ├── tools/       工具层
-├── cli/         runner / bridge / chat / main / multi / bench / config / probe
+├── cli/         runner / bridge/（protocol / tools / workspace / session）/ chat / main / multi / bench / config / probe
 ├── providers.py 模型供应商 / 密钥 / 上下文窗口 / 价格知识（无 CLI 依赖）
 ├── skills.py    技能加载 / 热载
 └── mcp.py       MCP 接线

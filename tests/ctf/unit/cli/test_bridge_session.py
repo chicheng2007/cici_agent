@@ -1,0 +1,148 @@
+"""bridge Session 方法单测（不启动完整会话）。"""
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+import unittest
+from types import SimpleNamespace
+from unittest import mock
+
+from cici.cli import bridge as bridge_mod
+
+
+def _args(**kw):
+    base = {
+        "workdir": ".",
+        "model": "deepseek-flash",
+        "multi": 0,
+        "tag": None,
+        "task": "",
+        "steps": None,
+        "cost": None,
+        "seconds": None,
+        "check": None,
+        "tools": None,
+        "in_place": False,
+    }
+    base.update(kw)
+    return SimpleNamespace(**base)
+
+
+class TestBridgeSession(unittest.TestCase):
+    def test_state_initial_and_on_multi_stops_single(self):
+        s = bridge_mod.Session(_args(model="deepseek-flash"))
+        self.assertEqual(s.state["multi"], 0)
+        self.assertFalse(s.state["cancel"].is_set())
+        self.assertIsNone(s.state["kernel"])
+        self.assertIsNone(s.state["pending_resume"])
+        self.assertEqual(s.state["tools"], [])
+        self.assertEqual(s.state["settings"], {"self_tools": False})
+        self.assertEqual(s.state["model"], "deepseek-flash")
+
+        s.kernel = mock.Mock()
+        s.on_multi(3)
+        self.assertEqual(s.state["multi"], 3)
+        s.kernel.request_stop.assert_called_once()
+
+        s.kernel.reset_mock()
+        s.on_multi(1)
+        self.assertEqual(s.state["multi"], 1)
+        self.assertLess(s.state["multi"], 2)
+        s.kernel.request_stop.assert_not_called()
+
+    def test_on_cancel_and_on_resume(self):
+        s = bridge_mod.Session(_args())
+        s.kernel = mock.Mock()
+
+        s.on_cancel()
+        self.assertTrue(s.state["cancel"].is_set())
+        s.kernel.request_stop.assert_called_once()
+
+        s.state["cancel"].clear()
+        s.kernel.reset_mock()
+        s.on_resume("  t1  ")
+        self.assertEqual(s.state["pending_resume"], "t1")
+        self.assertTrue(s.state["cancel"].is_set())
+        s.kernel.request_stop.assert_called_once()
+
+        s.state["pending_resume"] = None
+        s.state["cancel"].clear()
+        s.kernel.reset_mock()
+        s.on_resume("   ")
+        self.assertIsNone(s.state["pending_resume"])
+        self.assertFalse(s.state["cancel"].is_set())
+        s.kernel.request_stop.assert_not_called()
+
+    def test_on_setting_updates_state_and_applies_tools(self):
+        s = bridge_mod.Session(_args())
+        s.state["kernel"] = mock.Mock()
+        s.tool_rt = SimpleNamespace(apply=mock.Mock(return_value="工具已切换：exec（1 个）"))
+
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            s.on_setting("self_tools", True)
+        self.assertIs(s.state["settings"]["self_tools"], True)
+        s.tool_rt.apply.assert_called_once_with(s.state["tools"], s.state["kernel"])
+        self.assertIn("self_tools = 开", out.getvalue())
+        self.assertIn("工具已切换", out.getvalue())
+
+        s.state["kernel"] = None
+        with contextlib.redirect_stdout(io.StringIO()):
+            s.on_setting("self_tools", False)
+        self.assertIs(s.state["settings"]["self_tools"], False)
+        self.assertEqual(s.tool_rt.apply.call_count, 1)
+
+    def test_forward_event_compacted_and_pending_resume_suppresses_done(self):
+        s = bridge_mod.Session(_args())
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            s.forward_event(SimpleNamespace(
+                kind="compacted", step=3,
+                data={"ok": True, "before": 9, "after": 3}))
+        row = json.loads(out.getvalue().strip())
+        self.assertEqual(row, {
+            "kind": "status", "step": 3,
+            "data": {"text": "上下文已压缩：9 → 3 条"},
+        })
+
+        out2 = io.StringIO()
+        with contextlib.redirect_stdout(out2):
+            s.forward_event(SimpleNamespace(
+                kind="compacted", step=4, data={"ok": False}))
+        row2 = json.loads(out2.getvalue().strip())
+        self.assertEqual(row2["data"]["text"], "压缩未生效")
+
+        s.state["pending_resume"] = "t1"
+        out3 = io.StringIO()
+        with contextlib.redirect_stdout(out3):
+            s.forward_event(SimpleNamespace(
+                kind="done", step=5, data={"reason": "answer"}))
+        self.assertEqual(out3.getvalue(), "")
+
+        s.state["pending_resume"] = None
+        out4 = io.StringIO()
+        with contextlib.redirect_stdout(out4):
+            s.forward_event(SimpleNamespace(
+                kind="done", step=5, data={"reason": "answer"}))
+        row4 = json.loads(out4.getvalue().strip())
+        self.assertEqual(row4["kind"], "done")
+        self.assertEqual(row4["step"], 5)
+
+    def test_finished_interrupted(self):
+        s = bridge_mod.Session(_args())
+        s.tag = "chat-x"
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = s.finished_interrupted()
+        self.assertEqual(rc, 0)
+        row = json.loads(out.getvalue().strip())
+        self.assertEqual(row, {
+            "kind": "finished",
+            "data": {"reason": "interrupted", "steps": 0, "cost": 0.0,
+                     "answer": None, "usage": {}, "run": "chat-x"},
+        })
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

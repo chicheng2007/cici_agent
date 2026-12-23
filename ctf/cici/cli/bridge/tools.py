@@ -1,0 +1,191 @@
+"""bridge 工具层：工具开关过滤 / update_tools / save_skill / setting。"""
+from __future__ import annotations
+
+import os
+import re
+import sys
+from pathlib import Path
+
+from .. import runner
+from ...skills import MAX_BODY
+from . import protocol
+_ORIG_EMIT = protocol._emit
+
+
+def _emit(obj: dict) -> None:
+    # 兼容测试 patch bridge_mod._emit / session._emit / workspace._emit / protocol._emit
+    pkg = sys.modules.get(__package__)
+    pkg_fn = getattr(pkg, "_emit", None) if pkg is not None else None
+    if pkg_fn is not None and pkg_fn is not _ORIG_EMIT:
+        pkg_fn(obj)
+        return
+    protocol._emit(obj)
+
+
+ALL_TOOLS = ["files", "py", "elf_evidence", "disasm", "http", "pty", "skills"]
+TOOL_NAMES = {
+    "files": {"read_file", "write_file", "list_dir"},
+    "pty": {"session"},
+    "skills": {"skill"},
+    "py": {"py"},
+    "elf_evidence": {"elf_evidence"},
+    "disasm": {"disasm"},
+    "http": {"http"},
+}
+SPEC_UPDATE_TOOLS = {"type": "function", "function": {
+    "name": "update_tools",
+    "description": "给自己增/减本会话可用的工具（能力）：传入新的工具开关列表，会替换当前列表。"
+                   "可选：" + ", ".join(ALL_TOOLS) + "；exec 永远在。",
+    "parameters": {"type": "object",
+                   "properties": {"tools": {"type": "array", "items": {"type": "string"}}},
+                   "required": ["tools"]}}}
+
+
+SPEC_SAVE_SKILL = {"type": "function", "function": {
+    "name": "save_skill",
+    "description": "给自己新增/覆盖一条技能（写入 ~/.cici/skills/<name>.md，立即生效并留给以后的会话）。",
+    "parameters": {"type": "object", "required": ["name", "body"],
+                   "properties": {"name": {"type": "string"},
+                                  "when": {"type": "string"},
+                                  "tags": {"type": "array", "items": {"type": "string"}},
+                                  "body": {"type": "string"}}}}}
+
+
+def _clean_tools(sel) -> list[str]:
+    if isinstance(sel, str):
+        sel = sel.split(",")
+    out: list[str] = []
+    try:
+        for x in (sel or []):
+            n = str(x).strip()
+            if n in ALL_TOOLS and n not in out:
+                out.append(n)
+    except TypeError:
+        return []
+    return out
+
+
+class _ToolRuntime:
+    """工具开关的唯一入口：按当前选择过滤全量 specs，维护 kernel.tools/tool_names 与 state。"""
+
+    def __init__(self, specs_all, dispatch_all, state: dict, emit=None,
+                 skill_book=None, skill_dir=None):
+        self.specs_all = specs_all or []
+        self.dispatch_all = dispatch_all
+        self.state = state
+        self.emit = emit or _emit
+        self.skill_book = skill_book
+        self.skill_dir = skill_dir
+
+    def specs_for(self, sel):
+        clean = _clean_tools(sel)
+        names = {"exec"}
+        for n in clean:
+            names |= TOOL_NAMES.get(n, set())
+        specs = [s for s in self.specs_all
+                 if (s.get("function") or {}).get("name") in names]
+        if self.state.get("settings", {}).get("self_tools"):
+            specs = specs + [SPEC_UPDATE_TOOLS]
+            if "skills" in clean:
+                specs = specs + [SPEC_SAVE_SKILL]
+        return clean, specs
+
+    def apply(self, sel, kernel, notify: bool = True) -> str:
+        clean, specs = self.specs_for(sel)
+        if kernel is not None:
+            tools_list = getattr(kernel, "tools", None)
+            if isinstance(tools_list, list):
+                tools_list[:] = specs
+            else:
+                kernel.tools = specs
+            kernel.tool_names = {(s.get("function") or {}).get("name") for s in specs}
+        self.state["tools"] = clean
+        if notify:
+            self.emit({"kind": "tools", "data": {"tools": clean}})
+        return ("工具已切换：exec" + (", " + ", ".join(clean) if clean else "")
+                + f"（{len(specs)} 个）")
+
+    def dispatch(self, name, args):
+        if name == "save_skill":
+            return self._save_skill(args)
+        if name == "update_tools":
+            want = (args or {}).get("tools")
+            if not isinstance(want, list) or not all(isinstance(x, str) for x in want):
+                return "update_tools: tools 必须是字符串数组（会替换当前工具列表）"
+            k = self.state.get("kernel")
+            if k is None:
+                return "update_tools: 当前会话未就绪"
+            msg = self.apply(want, k)
+            self.emit({"kind": "status", "data": {"text": msg}})
+            return msg
+        return self.dispatch_all(name, args)
+
+    def _save_skill(self, args) -> str:
+        args = args if isinstance(args, dict) else {}
+        name = str(args.get("name") or "").strip()
+        body = args.get("body")
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,40}", name):
+            return "save_skill: name 必须匹配 ^[A-Za-z0-9_-]{1,40}$（不能含路径分隔符）"
+        if not isinstance(body, str) or not body.strip():
+            return "save_skill: body 不能为空"
+        if len(body.encode("utf-8")) > MAX_BODY:
+            return f"save_skill: body 超过 {MAX_BODY // 1024}KB 上限"
+        when = args.get("when")
+        when = " ".join(str(when).splitlines()).strip() if when else ""
+        raw_tags = args.get("tags")
+        if isinstance(raw_tags, str):
+            raw_tags = re.split(r"[,，]", raw_tags)
+        tags: list[str] = []
+        if isinstance(raw_tags, (list, tuple)):
+            for t in raw_tags:
+                t2 = " ".join(str(t).splitlines()).strip()
+                if t2:
+                    tags.append(t2)
+        base = Path(self.skill_dir) if self.skill_dir else runner.user_skills_dir()
+        lines = ["---", f"name: {name}"]
+        if when:
+            lines.append(f"when: {when}")
+        if tags:
+            lines.append("tags: " + ", ".join(tags))
+        lines.append("---")
+        text = "\n".join(lines) + "\n" + body.strip() + "\n"
+        try:
+            base.mkdir(parents=True, exist_ok=True)
+            path = base / f"{name}.md"
+            tmp = base / f".{name}.md.tmp"
+            try:
+                tmp.write_text(text, encoding="utf-8")
+                os.replace(tmp, path)
+            finally:
+                try:
+                    if tmp.exists():
+                        tmp.unlink()
+                except OSError:
+                    pass
+        except OSError as e:
+            return f"save_skill: 写入失败：{type(e).__name__}: {e}"
+        if self.skill_book is not None:
+            try:
+                self.skill_book.reload()
+            except Exception:
+                pass
+        return f"已保存并生效：{path}（用 skill({name}) 可读）"
+
+
+def _handle_setting(state: dict, key: str, on: bool, apply_tools, emit=None) -> bool:
+    if key not in ("self_tools",):
+        return False                     # 未知键忽略（向前兼容）
+    state["settings"][key] = bool(on)
+    k = state.get("kernel")
+    if k is not None:
+        msg = apply_tools(state["tools"], k)
+        if emit is not None:
+            emit({"kind": "status", "data": {
+                "text": f"{key} = {'开' if on else '关'} · {msg}"}})
+    return True
+
+
+# 非下划线别名（新代码/测试可直接用；旧名照旧保留）
+ToolRuntime = _ToolRuntime
+clean_tools = _clean_tools
+handle_setting = _handle_setting
