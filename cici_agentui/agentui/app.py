@@ -211,6 +211,7 @@ class AgentUI(App):
             yield Static("", id="engine", classes="engine")
             yield Static("", id="upd", classes="upd")
             yield Static("connecting…", id="status", classes="status")
+            yield Static("", id="timer", classes="timer")
         with VerticalScroll(id="transcript"):
             pass
         yield Static("", id="suggest")
@@ -354,6 +355,7 @@ class AgentUI(App):
         self._t0 = time.monotonic()
         self._thinking = Static("✳ 思考中…", classes="thinking")
         self._scroll(self._thinking)
+        self._update_timer(f"[{BLUE}]{SPINNER[0]} 思考 0s[/]")
 
     async def _append_chunk(self, text: str) -> None:
         if not text:
@@ -379,6 +381,7 @@ class AgentUI(App):
         self._busy = False
         self._awaiting = False
         self._drop_thinking()
+        self._update_timer("")
         self._stream = None
         if was_busy:
             label = str(reason or "done")
@@ -398,14 +401,23 @@ class AgentUI(App):
             entry.disabled = False
         entry.focus()
 
+    def _update_timer(self, text: str) -> None:
+        """右上角计时：空串 = 清掉。"""
+        try:
+            self.query_one("#timer", Static).update(text)
+        except Exception:
+            pass
+
     def _spin(self) -> None:
-        if self._thinking is None or not self._busy:
+        if not self._busy:
+            self._update_timer("")
             return
-        self._spinner_i = (self._spinner_i + 1) % len(SPINNER)
         el = time.monotonic() - self._t0
-        self._thinking.update(
-            f"{SPINNER[self._spinner_i]} 思考中… {el:.0f}s"
-        )
+        phase = "思考" if self._thinking is not None else "输出"
+        self._update_timer(f"[{BLUE}]{SPINNER[self._spinner_i]} {phase} {el:.0f}s[/]")
+        if self._thinking is not None:
+            self._spinner_i = (self._spinner_i + 1) % len(SPINNER)
+            self._thinking.update(f"{SPINNER[self._spinner_i]} 思考中… {el:.0f}s")
 
     # ---------- 输入框助手 ----------
     def _entry(self) -> ChatInput:

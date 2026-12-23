@@ -393,7 +393,7 @@ kernel = Kernel(llm=llm, dispatch=dispatch, tools=specs, ...)
 | `cici/tools/disasm.py` | `disasm`：后端降级反汇编，ELF e_machine 识别，64KB 切片 + limit（v0.23.0） |
 | `cici/tools/pwnkit_ev/` | vendored pwnkit evidence 层：`elfread.py` ELF 解析 + `probe.py` 探测编排，纯标准库、只读不执行（v0.12.0） |
 
-测试：全量在 `tests/ctf/`（unittest 521 + pytest 373 = 894 passed；agentui 102 另算；PTY 仅 POSIX）；
+测试：全量在 `tests/ctf/`（unittest 521 + pytest 373 = 894 passed；agentui 105 另算；PTY 仅 POSIX）；
 工具层单测在 `tests/ctf/unit/tools/`，不经内核、直接调 dispatch。
 演示：`python3 tests/ctf/scripts/demo_tools.py`。
 
