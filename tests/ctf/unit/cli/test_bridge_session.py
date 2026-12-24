@@ -187,44 +187,105 @@ class TestBridgeSession(unittest.TestCase):
         s.tool_rt.apply.assert_called_once_with(
             s.state["tools"], s.state["kernel"], notify=False)
 
-    def test_on_team_on_injects_leader_hint_once(self):
-        import queue
+    def test_on_team_on_off_sets_system_suffix(self):
         s = bridge_mod.Session(_args())
         s.state["settings"]["team"] = True
-        inbox = queue.Queue()
-        s.state["kernel"] = SimpleNamespace(inbox=inbox, tools=[], tool_names=set())
+        inbox = mock.Mock()
+        k = SimpleNamespace(inbox=inbox, set_system_suffix=mock.Mock(),
+                            tools=[], tool_names=set())
+        s.state["kernel"] = k
         s.tool_rt = mock.Mock()
         s.team = mock.Mock()
         with mock.patch.object(bridge_mod.session, "_emit"):
             s.on_team({"action": "on"})
         self.assertIs(s.state["team_mode"], True)
-        hint = inbox.get_nowait()
-        self.assertIn("team_spawn", hint)
-        self.assertIn("verify", hint)
-        self.assertTrue(inbox.empty())
+        k.set_system_suffix.assert_called_once()
+        rules = k.set_system_suffix.call_args[0][0]
+        self.assertIn("team_spawn", rules)
+        self.assertIn("verify", rules)
+        self.assertIn("必须", rules)
+        inbox.put.assert_not_called()
+        k.set_system_suffix.reset_mock()
         with mock.patch.object(bridge_mod.session, "_emit"):
             s.on_team({"action": "off"})
         self.assertIs(s.state["team_mode"], False)
-        self.assertTrue(inbox.empty())              # off 不再注入
+        k.set_system_suffix.assert_called_once_with("")
+        inbox.put.assert_not_called()
 
-    def test_on_team_hint_gated_by_setting_and_kernel(self):
-        import queue
+    def test_on_team_suffix_gated_by_setting_and_kernel(self):
         s = bridge_mod.Session(_args())
-        inbox = queue.Queue()
-        s.state["kernel"] = SimpleNamespace(inbox=inbox, tools=[], tool_names=set())
+        k = SimpleNamespace(set_system_suffix=mock.Mock(), tools=[], tool_names=set())
+        s.state["kernel"] = k
         s.tool_rt = mock.Mock()
         s.team = mock.Mock()
         with mock.patch.object(bridge_mod.session, "_emit") as emit:
             s.on_team({"action": "on"})
         self.assertIs(s.state["team_mode"], False)  # settings.team 未开
-        self.assertTrue(inbox.empty())
+        k.set_system_suffix.assert_not_called()
         self.assertIn("未开启", emit.call_args[0][0]["data"]["text"])
-        # 开了但 kernel 没有 inbox：照常切模式，不报错
+        # 开了但 kernel 没有 set_system_suffix：照常切模式，不报错
         s.state["settings"]["team"] = True
-        s.state["kernel"] = SimpleNamespace(inbox=None, tools=[], tool_names=set())
+        s.state["kernel"] = SimpleNamespace(tools=[], tool_names=set())
         with mock.patch.object(bridge_mod.session, "_emit"):
             s.on_team({"action": "on"})
         self.assertIs(s.state["team_mode"], True)
+
+    def test_on_setting_team_sets_mode_suffix_and_status(self):
+        s = bridge_mod.Session(_args())
+        k = SimpleNamespace(inbox=mock.Mock(), set_system_suffix=mock.Mock(),
+                            tools=[], tool_names=set())
+        s.state["kernel"] = k
+        s.tool_rt = mock.Mock()
+        s.team = mock.Mock()
+        with mock.patch.object(bridge_mod.session, "_emit") as emit:
+            s.on_setting("team", True)
+        self.assertIs(s.state["settings"]["team"], True)
+        self.assertIs(s.state["team_mode"], True)
+        s.tool_rt.apply.assert_called_once_with(s.state["tools"], k, notify=False)
+        k.set_system_suffix.assert_called_once()
+        rules = k.set_system_suffix.call_args[0][0]
+        self.assertIn("team_spawn", rules)
+        self.assertIn("verify", rules)
+        texts = [c[0][0]["data"]["text"] for c in emit.call_args_list]
+        self.assertTrue(any("已进入团队模式" in t for t in texts), texts)
+        k.inbox.put.assert_not_called()
+
+        k.set_system_suffix.reset_mock()
+        s.tool_rt.apply.reset_mock()
+        with mock.patch.object(bridge_mod.session, "_emit") as emit2:
+            s.on_setting("team", False)
+        self.assertIs(s.state["settings"]["team"], False)
+        self.assertIs(s.state["team_mode"], False)
+        s.tool_rt.apply.assert_called_once_with(s.state["tools"], k, notify=False)
+        k.set_system_suffix.assert_called_once_with("")
+        texts2 = [c[0][0]["data"]["text"] for c in emit2.call_args_list]
+        self.assertTrue(any("team = 关" in t for t in texts2), texts2)
+
+    def test_make_kernel_applies_team_suffix_when_team_mode(self):
+        import tempfile
+        from pathlib import Path
+        td = tempfile.TemporaryDirectory()
+        self.addCleanup(td.cleanup)
+        s = bridge_mod.Session(_args())
+        s.run_dir = Path(td.name)
+        s.ws = Path(td.name)
+        s.skill_book = []
+        s.state["tools"] = ["py"]
+        s.state["team_mode"] = True
+        s.tool_rt = mock.Mock()
+        s.tool_rt.specs_for.return_value = (["py"], [])
+        fake_k = SimpleNamespace(tools=[], tool_names=set(), set_system_suffix=mock.Mock())
+        hooks = {"compactor": mock.Mock()}
+        sess = bridge_mod.session
+        with mock.patch.object(sess.assemble, "build_kernel", return_value=(fake_k, hooks)), \
+             mock.patch.object(sess, "system_prompt", return_value="SYS"), \
+             mock.patch.object(sess, "Recorder", mock.Mock()):
+            k, _rec = s.make_kernel(["py"])
+        self.assertIs(k, fake_k)
+        fake_k.set_system_suffix.assert_called_once()
+        rules = fake_k.set_system_suffix.call_args[0][0]
+        self.assertIn("team_spawn", rules)
+        self.assertIn("verify", rules)
 
     def test_on_team_off_exits_team_mode(self):
         s = bridge_mod.Session(_args())

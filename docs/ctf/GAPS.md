@@ -1,6 +1,6 @@
 # CTF agent 缺口清单
 
-> 记录：2026-12-20（2026-12-24 复核至 v0.51.0）· 对照 `ctf/`（v0.51.0）现状盘点；测试 569 unittest + 373 pytest
+> 记录：2026-12-20（2026-12-24 复核至 v0.52.0）· 对照 `ctf/`（v0.52.0）现状盘点；测试 576 unittest + 373 pytest
 > 现有：多步循环（预算 / 预算耗尽收尾 / 停滞 / 脱困 / 压缩 / 交互）+ 多 solver 并行（run/bridge --multi、TUI /multi）+ 工具（`exec`、`read_file`、`write_file`、`list_dir`、`session` PTY 会话工具、`py` 常驻解释器、`elf_evidence` ELF 静态证据采集、`disasm` 反汇编、`http` HTTP 工具、MCP 工具、`get_hint`、`skill`、`window`（Computer Use，仅 Windows、`/settings` 默认关））+ 14 道题（11 misc + web1 + 2 crypto，flag 判据自动判）+ writeup / compare / bench / resume / probe。
 
 ## 缺口（按重要度）
@@ -16,6 +16,7 @@
 
 ## 已补（近期落地，均有 commit / CHANGELOG 佐证）
 
+- **主 agent 真正自主分派（团队规则进 system prompt）** → v0.52.0（`Kernel.set_system_suffix` 运行中改写 `msgs[0]` 追加/撤销规则，只有模式切换时改一次；`TEAM_SYSTEM_RULES` 取代 inbox 提示进 system prompt（必须第一步 team_spawn、点名 N 个管 N 个、结论前必须 verify）；`/settings` 开 Agent Team 即进入团队模式（设置即模式）并挂工具/写规则；`/team on/off` 同样设 suffix；`make_kernel`/`do_resume` 补设规则；队友上限默认 8 + `CICI_TEAM_MAX`；AgentUI v0.24.4 设置/READY 同步 `_team_mode`）
 - **主 agent 自主分派队友** → v0.51.0（`team_spawn` 描述改为「你是队长，默认主动使用，不必等用户开口」；`TEAM_MODE_HINT` 在 `/team on` 时注入 kernel inbox 下发队长职责（主 agent 回「收到」）；`/team` 文案改「已进入团队模式：主 agent 会自己分派队友」/「已退出团队模式」；TUI `/team` 只留 on/off/status/cancel + 用法提示，手写 spawn 协议保留兼容；AgentUI v0.24.3）
 - **Computer Use（`window` 工具）** → v0.50.0（仅 Windows / 仅 TUI·bridge / `/settings` `computer_use` 默认关；常驻 PowerShell UIA 后端 `win_host.py` + `win_uia_host.ps1`（JSON 行协议 / 串行 id 请求 / 超时杀进程重启 / 崩溃重启一次 / 空转回收）；`window` 9 动作 list/focus/tree/invoke/click/type/key/clipboard/screenshot；UIA 树预算 120 节点 / 深度 8 / 2.5s、无名布局跳过平铺、同构兄弟 `@repeat(N)` 折叠、`q` 聚焦裁剪、模态对话框标记；invoke/click/type/key 后轻量树 delta 校验；AgentUI v0.24.0 `/settings` 第三项（v0.24.1 修适配器保留 speaker、v0.24.2 修 Windows `/reload`、v0.24.3 去手动派发））
 - **agent 自加技能** → v0.41.0（用户技能目录 `~/.cici/skills/`（`CICI_USER_SKILLS` 可覆盖）+ 内置 `ctf/skills/` 多目录合并、同名用户优先；`skill()` 调用前热载；`save_skill` 仅 `self_tools` 开且所选工具含 `skills`，原子写 frontmatter + 正文，立即生效；AgentUI v0.13.1 文案）

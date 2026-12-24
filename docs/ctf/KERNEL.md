@@ -1,8 +1,8 @@
 # Cici 内核文档
 
-> 版本：ctf v0.51.0（2026-12-24）
+> 版本：ctf v0.52.0（2026-12-24）
 > 对应代码：`cici/core/kernel.py`、`cici/core/context.py`、`cici/core/guards.py`、`cici/core/llm.py`、`cici/core/events.py`、`cici/core/record.py`
-> 测试：`tests/ctf/unit`（569 用例，其中 `unit/core` 153；`cd ctf && python3 -m unittest discover -s ../tests/ctf/unit`）
+> 测试：`tests/ctf/unit`（576 用例，其中 `unit/core` 157；`cd ctf && python3 -m unittest discover -s ../tests/ctf/unit`）
 
 **0.4.3 相对 0.4.2**：代码审核（`Cici内核v0.4.2代码审核.md`）的 F1–F4。三条都是上一轮 fix 只覆盖主路径：
 合成 id 跨进程撞名、`<tool_call>` / `Action:` 两条语法把 envelope 当参数、同一段多孤儿顺序颠倒。
@@ -261,6 +261,17 @@ while budget.steps is None or step < budget.steps:   # 每轮重读；运行时�
 `budget_wrapup=False` 可关；收尾调用抛 `LLMError` 不影响退出并 emit
 `budget(limit="wrapup_failed")`。
 
+**运行中系统规则（`set_system_suffix(extra)`，v0.52.0）**：系统提示词在会话开始时固定，
+但某些模式（如团队模式队长职责）需要在运行中切换。`kernel.set_system_suffix(extra)` 只记录
+`system_suffix`（`extra.strip()`，`""` = 撤销）；下一步调模型前 `_sync_system_suffix(msgs)`
+检测到变化时，把 `msgs[0]["content"]`（system）改写成
+`原 system + "\n\n" + suffix`（撤销则还原为原 system）。首次应用时记下 `_sys_base`，
+之后反复开/关/换规则都基于这份原名拼接，不会重复拼接；只在规则变化的步骤改写一次前缀，
+代价是前缀缓存失效一次（模式切换不频繁，可接受）。不动 `_initial_messages`，recorder
+不重记 `msgs[0]`；`resume` 从 transcript 读到的旧 system 会在新 kernel 应用 suffix 时再次拼上；
+`run()` 开头重置 `_sys_base` / `_sys_suffix_applied`。CTF bridge 用它承载
+`TEAM_SYSTEM_RULES`（`/settings` 开 Agent Team、`/team on` 设置，`/team off` / 关设置清空）。
+
 **顺序上的四个刻意**：
 
 1. **判据先于预算早退**：赢在超支那一步要记 `success`。
@@ -302,7 +313,9 @@ while budget.steps is None or step < budget.steps:   # 每轮重读；运行时�
 
 ### 5.2 历史只追加，前缀永不变
 
-`msgs` 只 append；唯一例外是 `before_call`，受 §6 内容身份校验约束。
+`msgs` 只 append；例外有二：`before_call` 压缩（受 §6 内容身份校验约束）与
+`set_system_suffix` 仅改写 `msgs[0]`（system）的受控前缀（v0.52.0；只在运行中规则变化时改一次，
+其余历史消息不动）。
 判据视图 `run_tail` 完全不受压缩影响。
 
 > 测试：`test_append_only`、`test_inplace_edit_rejected`、`test_noop_before_call_keeps_epoch`、`test_tail_survives_compaction`
@@ -560,7 +573,7 @@ kernel.resume(path, task=None, instruction=None, strict=None) -> Result
 
 ---
 
-## 12. 测试覆盖（153 用例）
+## 12. 测试覆盖（157 用例）
 
 `tests/ctf/unit/core/`（`cd ctf && python3 -m unittest discover -s ../tests/ctf/unit/core`）：
 
@@ -576,6 +589,7 @@ tests/ctf/unit/core/test_stage_stall.py             4 条：L2 阶段复核 + st
 tests/ctf/unit/core/test_budget_wrapup.py           4 条：预算耗尽收尾
 tests/ctf/unit/core/test_interactive_solved.py      3 条：交互式 solved 不退出
 tests/ctf/unit/core/test_state_facts.py             3 条：压缩后注入宿主状态
+tests/ctf/unit/core/test_system_suffix.py           4 条：set_system_suffix 运行中追加/撤销/resume（v0.52.0）
 ```
 
 其余内核相关测试分布在 `tests/ctf/unit/`（kernel 薄委托 / assembly / compact / bridge / chat 等）

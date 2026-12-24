@@ -1,6 +1,6 @@
 # Cici 工具层设计
 
-> 对应 ctf v0.51.0（2026-12-24），**已实现**（`cici/tools/`；工具层单测 `tests/ctf/unit/tools/`）
+> 对应 ctf v0.52.0（2026-12-24），**已实现**（`cici/tools/`；工具层单测 `tests/ctf/unit/tools/`）
 > 关联：`KERNEL.md`（内核契约）、`PLAN.md`（产品方案）
 > 目标：四个工具足够 CTF，输出格式保证国模能读懂且不会撑爆上下文。
 
@@ -58,15 +58,19 @@ body（非空、≤ 32KB），写 frontmatter（name/when/tags）+ 正文到用�
 
 团队是 TUI 的团队模式（不是默认常驻工具）；**主 agent 自己分派队友**，用户只需开关：
 
-- **默认关**：先在 TUI `/settings` 打开 `team`（Agent Team；发
-  `{"type":"setting","key":"team","on":true}`）；未开启时 `/team` 只提示不发请求；
-- `/team` 无参切换、`/team on` / `/team off` 进/退团队模式；`/team status` 看队友；
-  `/team cancel` 软停所有在跑队友但保持模式；TUI 不再接受角色/任务参数（旧写法只回用法提示），
-  bridge 的 `action:"spawn"` 保留向后兼容；
-- 进入模式时 bridge 一次性向主 agent kernel inbox 注入 `TEAM_MODE_HINT`（队长职责：主动用
-  `team_spawn(role, task[, steps])` 分派，不必等用户开口；任务开头可派 recon，独立子问题派
-  crypto/reverse/web/pwn，给出最终结论前派 verify 独立复核；`team_status` 查看队友；最终结论与汇总由主 agent 负责；
-  当前只需回复「收到」）。因为 system prompt 在会话开始时就固定了，中途切模式靠 inbox 把规则带进后续对话；
+- **默认关，设置即模式**：TUI `/settings` 打开 `team`（Agent Team；发
+  `{"type":"setting","key":"team","on":true}`）即刻进入团队模式（不需要再输 `/team`；bridge 回
+  「已进入团队模式：主 agent 可调用 team_spawn 自己分派队友（/team off 退出模式）」；关掉设置即退出并清空规则）；
+  未开启时 `/team` 只提示不发请求；
+- `/team` 无参切换、`/team on` / `/team off` 进/退团队模式（off 只退模式，不动 `settings.team`）；
+  `/team status` 看队友；`/team cancel` 软停所有在跑队友但保持模式；TUI 不再接受角色/任务参数
+  （旧写法只回用法提示），bridge 的 `action:"spawn"` 保留向后兼容；
+- **团队规则进 system prompt**：`TEAM_SYSTEM_RULES` 通过 `Kernel.set_system_suffix` 追加到主 agent 的
+  system 消息（不是 inbox 里的 user 消息）：你是队长，有 6 个队友（recon 侦察 / crypto / reverse / web / pwn /
+  verify 独立复核）；规则明确「必须遵守」——用户每给新任务第一步就 `team_spawn` 合适角色（用户点名要 N 个
+  agent 就起 N 个，可一步并行多个 `team_spawn`）、分派后自己继续推进不要空等、给出最终答案前必须
+  `team_spawn(verify, …)` 独立复核、最终由主 agent 汇总，且不要回答「没有开 agent 的能力」。
+  `make_kernel` / `/resume` 重建 kernel 时若 `team_mode` 为真会自动补设规则；退出模式清空后缀恢复原 system；
 - 团队模式下主 agent 多出两个工具：`team_spawn(role, task, steps?)`（描述明确写「你是队长，默认主动使用，
   不必等用户开口」；同步等队友跑完，结论作为工具结果回到主 agent 上下文）与 `team_status`
   （查看成员/状态/步数/花费/摘要）；队友工具集过滤掉 team 自身（不能再分派）；
@@ -74,8 +78,8 @@ body（非空、≤ 32KB），写 frontmatter（name/when/tags）+ 正文到用�
 - 每个队友 = 独立 kernel（自己的 transcript / 预算 / 上下文），共享 workspace + 黑板
   `ws/.cici-team/board.md`；队友在群聊里以 `◆ recon#0` 发言（`assistant` / `tool` 事件带可选 `speaker`），
   收工与进度走 `status`；
-- 上限 4 个队友、默认 12 步；产物：`runs/<tag>-team.json`（成员/状态/步数/花费/摘要）与
-  `runs/<tag>-t{i}/transcript.jsonl`。
+- 上限默认 8 个队友（`CICI_TEAM_MAX` 正整数可覆盖，显式 `max_members=0` 仍禁用）、默认 12 步；产物：
+  `runs/<tag>-team.json`（成员/状态/步数/花费/摘要）与 `runs/<tag>-t{i}/transcript.jsonl`。
 
 ### Computer Use（`window` 工具）
 
@@ -489,7 +493,7 @@ kernel = Kernel(llm=llm, dispatch=dispatch, tools=specs, ...)
 | `cici/tools/win_uia_host.ps1` | 纯 ASCII PowerShell 5.1 UIA 宿主：JSON 行协议 + list/focus/tree/invoke/setval/type/keys/clip/click/shot；树预算/折叠/q 过滤/模态标记（v0.50.0） |
 | `cici/tools/window_tool.py` | `window` 工具：9 动作、树/列表渲染、invoke/click/type/key 后 delta 校验、剪贴板恢复、6KB 截断（v0.50.0，仅 Windows，`/settings` computer_use 门控） |
 
-测试：全量在 `tests/ctf/`（unittest 569 + pytest 373 = 942 passed；agentui 135 另算；PTY 仅 POSIX）；
+测试：全量在 `tests/ctf/`（unittest 576 + pytest 373 = 949 passed；agentui 137 另算；PTY 仅 POSIX）；
 工具层单测在 `tests/ctf/unit/tools/`（含 `test_win_host.py` 假进程注入、`test_window_tool.py` 假 host），
 不经内核、直接调 dispatch。
 演示：`python3 tests/ctf/scripts/demo_tools.py`。

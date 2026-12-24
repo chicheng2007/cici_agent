@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+import os
 import threading
 import time
 from pathlib import Path
@@ -35,7 +36,8 @@ class TeamManager:
                  get_tools: Callable[[], tuple[list[dict], Callable[[str, dict], str]]],
                  on_event: Callable[[dict], None] | None = None,
                  recorder_dir: Path | None = None,
-                 max_members: int = 4, default_steps: int = 12) -> None:
+                 max_members: int | None = None,
+                 default_steps: int = 12) -> None:
         self.ws = Path(ws)
         self.tag = tag
         self.model = model
@@ -44,7 +46,12 @@ class TeamManager:
         self.get_tools = get_tools
         self.on_event = on_event
         self.recorder_dir = Path(recorder_dir) if recorder_dir else self.ws.parent
-        self.max_members = max(0, int(max_members))
+        try:
+            env_max = int(os.environ.get("CICI_TEAM_MAX") or 0)
+        except ValueError:
+            env_max = 0
+        base_max = 8 if max_members is None else int(max_members)
+        self.max_members = max(0, env_max or base_max)
         self.default_steps = max(1, int(default_steps))
         self.members: list[dict] = []
         self._kernels: dict[int, Any] = {}

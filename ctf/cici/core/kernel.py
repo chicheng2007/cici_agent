@@ -196,6 +196,10 @@ class Kernel:
         self.dispatch = dispatch
         self.tools = tools or []
         self.system = system or self.DEFAULT_SYSTEM
+        #: 运行中追加/撤销的系统规则（如团队模式职责）；下一步生效
+        self.system_suffix: str = ""
+        self._sys_suffix_applied: str | None = ""
+        self._sys_base: str | None = None
         self.recorder = recorder
         self.on_event = on_event
         self.max_retries = max_retries
@@ -306,6 +310,8 @@ class Kernel:
         self._solved = False
         self._solved_answer = None
         self._wrapped = False
+        self._sys_suffix_applied = ""
+        self._sys_base = None
         self._repeat.reset()
         self._stage.reset()
         self._answer_streak = 0
@@ -390,6 +396,7 @@ class Kernel:
             if self.escape_after and step > 1:
                 msgs = self._maybe_escape(task, msgs, step, cost, usage_total)
             self._emit("step_start", step)
+            self._sync_system_suffix(msgs)
             try:
                 msg = self._chat_with_retry(msgs, step)
             except LLMError as e:
@@ -729,6 +736,25 @@ class Kernel:
         return self.run(t)
 
     # ---------- 内部
+    def set_system_suffix(self, extra: str) -> None:
+        """运行中追加/撤销系统规则（团队模式职责等）；下一步生效。
+
+        实现：把 msgs[0]（system）内容改成 原名 + "\\n\\n" + extra（撤销 → 原名）。
+        只在模式切换时改写一次前缀（前缀缓存失效一次，可接受）。
+        """
+        self.system_suffix = str(extra or "").strip()
+
+    def _sync_system_suffix(self, msgs: list[dict]) -> None:
+        if self.system_suffix == self._sys_suffix_applied:
+            return
+        self._sys_suffix_applied = self.system_suffix
+        if msgs and isinstance(msgs[0], dict) and msgs[0].get("role") == "system":
+            if self._sys_base is None:
+                self._sys_base = str(msgs[0].get("content") or "")
+            msgs[0]["content"] = (
+                self._sys_base
+                + ("\n\n" + self.system_suffix if self.system_suffix else ""))
+
     def _initial_messages(self, task: Task) -> list[dict]:
         return context.initial_messages(self.system, task.instruction,
                                         resume_from=task.resume_from,
@@ -924,6 +950,7 @@ class Kernel:
             "已拿到的 flag/候选、已验证与已排除的路线、卡在哪、下一步建议。")}
         self._record("message", step, nudge)
         msgs = msgs + [nudge]
+        self._sync_system_suffix(msgs)
         try:
             msg = self._chat_with_retry(msgs, step, tools=[])
         except LLMError as e:

@@ -2,6 +2,21 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本约定见 `VERSIONING.md`。
 
+## [0.52.0] - 2026-12-24
+
+**feat(team)：主 agent 真正自主分派（system 级团队规则）+ `/settings` 开 Agent Team 即进入团队模式 + 队友上限放宽 —— `Kernel.set_system_suffix(extra)` 运行中改写 `msgs[0]`（原名 + `\\n\\n` + suffix，撤销还原；只在切换时改一次，前缀缓存失效一次）；bridge `TEAM_MODE_HINT` 换成 `TEAM_SYSTEM_RULES`（必须规则：新任务第一步就 `team_spawn` 合适角色；点名 N 个 agent 就起 N 个可并行；给结论前必须 verify 复核；别回答没有开 agent 的能力）；`on_team on/off` 与 `on_setting("team", …)` 都用 `set_system_suffix`；`make_kernel` / `do_resume` 在 `team_mode` 为真时补设规则（不再注入 inbox user 消息）；`/settings` 的 team 开关设置即模式（打开即进入团队模式并提示）；`TeamManager` 默认上限 4 → 8，`CICI_TEAM_MAX` 可覆盖（显式 `max_members=0` 仍表示禁用）。AgentUI v0.24.4：`_toggle_setting("team")` 与 READY 同步 `_team_mode = bool(settings.team)`（设置菜单打开即团队模式，`/team` 无参切换逻辑正确）。**
+ctf unittest 569 → 576（+7：test_system_suffix 4 + test_bridge_session 新增 on_setting team / make_kernel suffix 2 + drivers/test_team 默认上限与环境覆盖 1），agentui 135 → 137（+2），pytest 373、Cici-core v2.0.0 277（+11 subtests）不变。
+
+### 新能力
+
+- `ctf/cici/core/kernel.py`：`__init__` 加 `system_suffix` / `_sys_suffix_applied` / `_sys_base`；新方法 `set_system_suffix(extra)`；`_sync_system_suffix(msgs)` 在每步 `llm.chat` 前（与预算 wrapup 前）按变化把 `msgs[0]["content"]` 设为 `_sys_base + ("\\n\\n" + suffix if suffix else "")`；`run()` 开头重置 base/applied；不动 `_initial_messages`、recorder 不重记 system；resume 时对新 kernel 的 suffix 同样生效
+- `ctf/cici/cli/bridge/tools.py`：`TEAM_SYSTEM_RULES` 替换 `TEAM_MODE_HINT`（含「必须」「第一步就 team_spawn」「用户点名 N 个 agent 就起 N 个」「结论前必须 verify」「别回答没有开 agent 的能力」）；`SPEC_TEAM_SPAWN` 描述保持主动分派
+- `ctf/cici/cli/bridge/session.py`：`on_team` on/off 设 `set_system_suffix(TEAM_SYSTEM_RULES / "")`（删除 inbox.put）；`on_setting("team", on)` 设置即模式：`team_mode=bool(on)` + `_refresh_tools` + 设 suffix，on 时 emit「已进入团队模式：主 agent 可调用 team_spawn 自己分派队友（/team off 退出模式）」；`computer_use` 仍只刷新工具；`make_kernel` 与 `do_resume` 在 `team_mode` 真时补设 suffix
+- `ctf/cici/drivers/team.py`：`TeamManager` 默认 `max_members=8`（`None` → 8）；`CICI_TEAM_MAX` 正整数覆盖（非法/空回退），显式 `max_members=0` 保持禁用；会话构造不再硬编码上限
+- `cici_agentui` v0.24.4：READY 同步 settings 后 `_team_mode = bool(self._settings.get("team"))`；`_toggle_setting("team")` 同时设 `_team_mode` 并刷新 badge；settings 项说明改「打开即进入团队模式（= /team on）…最多 8 个」
+- 测试：ctf 569 → 576（新 `tests/ctf/unit/core/test_system_suffix.py` 4 条：初始不变 / set 后下一步生效且保留原 system / 连续切换与清空不重复拼接 / resume 历史 system 也应用；test_bridge_session 新增 `test_on_setting_team_sets_mode_suffix_and_status`、`test_make_kernel_applies_team_suffix_when_team_mode`，原 on_team 注入测试改为 suffix 断言且 inbox 不再 put；test_bridge 规则断言补「必须」「没有开 agent」；drivers/test_team 默认 8 与 CICI_TEAM_MAX=2/非法回退）；agentui 135 → 137（settings 切换同步 team_mode、settings 项文案含立即模式与 8 个上限；原 settings 开启后 `/team` 无参断言改为发 team_mode(False)，READY 测试补 settings.team=true → team_mode True）
+- 文档：KERNEL.md 加 `set_system_suffix` 契约（§4 运行中系统规则 + §5.2 前缀不变的受控例外）；TOOLS.md 团队节改规则进 system / `/settings` 即模式 / 上限 8 + CICI_TEAM_MAX；CLI.md setting team 语义与 team on 写入系统规则；cici_agentui README /settings 打开即团队模式；根 README/CHANGELOG、tests/README、ctf/README、GAPS 版本与计数同步（ctf 576 / agentui 137 / 0.52.0 / 0.24.4）
+
 ## [0.51.0] - 2026-12-24
 
 **feat(team)：主 agent 自主分派队友 —— `team_spawn` 描述改为「你是队长，默认主动使用本工具，不必等用户开口」（任务开头派 recon、独立子问题派 crypto/reverse/web/pwn、结论前派 verify 复核）；新增 `TEAM_MODE_HINT`，`/team on` 进团队模式时一次性注入主 agent kernel inbox，给主 agent 下发队长职责（主 agent 回一句「收到」后后续对话带着规则）；`/team` 状态文案改为「已进入团队模式：主 agent 会自己分派队友 / 已退出团队模式」；spawn/status 协议保留向后兼容，TUI 不再发手动 spawn。AgentUI v0.24.3：`/team` 只留 on/off/status/cancel（无参切换），其余参数给用法提示不再发 `team` spawn 请求；COMMANDS/settings 文案改为主 agent 自己分派；删除 `TEAM_ROLES` 与手动派发解析（backend/protocol 兼容保留）。**

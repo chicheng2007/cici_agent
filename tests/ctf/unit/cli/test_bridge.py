@@ -369,12 +369,14 @@ class TestToolRuntime(unittest.TestCase):
         self.assertNotIn("window", names)
 
     def test_team_prompt_is_proactive(self):
-        from cici.cli.bridge.tools import SPEC_TEAM_SPAWN, TEAM_MODE_HINT
+        from cici.cli.bridge.tools import SPEC_TEAM_SPAWN, TEAM_SYSTEM_RULES
         desc = SPEC_TEAM_SPAWN["function"]["description"]
         self.assertIn("主动", desc)
         self.assertIn("不必等用户", desc)
-        self.assertIn("team_spawn", TEAM_MODE_HINT)
-        self.assertIn("verify", TEAM_MODE_HINT)
+        self.assertIn("必须", TEAM_SYSTEM_RULES)
+        self.assertIn("team_spawn", TEAM_SYSTEM_RULES)
+        self.assertIn("verify", TEAM_SYSTEM_RULES)
+        self.assertIn("没有开 agent", TEAM_SYSTEM_RULES)
 
     def test_dispatch_team_tools(self):
         tm = mock.Mock()

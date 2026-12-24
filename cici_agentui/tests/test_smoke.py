@@ -865,7 +865,7 @@ def test_team_ready_resets_team_mode(tmp_path, monkeypatch):
     from agentui import settings
     monkeypatch.setattr(settings, "SETTINGS_PATH", tmp_path / "settings.json")
     app = AgentUI(backend=ScriptedBackend())
-    app._settings["team"] = True
+    app._settings["team"] = False
     app._team_mode = True
 
     async def run():
@@ -873,9 +873,16 @@ def test_team_ready_resets_team_mode(tmp_path, monkeypatch):
             await pilot.pause()
             await app._route({"kind": protocol.READY, "data": {
                 "label": "mock",
-                "settings": {"self_tools": False, "team": True, "computer_use": False}}})
+                "settings": {"self_tools": False, "team": False, "computer_use": False}}})
             await pilot.pause()
             assert app._team_mode is False
+            # settings.team 为真时 READY 后进入团队模式
+            app._settings["team"] = True
+            await app._route({"kind": protocol.READY, "data": {
+                "label": "mock",
+                "settings": {"self_tools": False, "team": True, "computer_use": False}}})
+            await pilot.pause()
+            assert app._team_mode is True
 
     _run(run())
 
@@ -953,6 +960,7 @@ def test_team_enabled_via_settings_menu(tmp_path, monkeypatch):
             await pilot.press("enter")
             await pilot.pause()
             assert app._settings["team"] is True
+            assert app._team_mode is True              # 设置即模式
             assert backend.settings_calls[-1] == ("team", True)
             entry.value = "q"
             await pilot.press("enter")
@@ -962,11 +970,41 @@ def test_team_enabled_via_settings_menu(tmp_path, monkeypatch):
             entry.value = "/team"
             await pilot.press("enter")
             await pilot.pause()
-            assert backend.team_modes == [True]
-            assert app._team_mode is True
+            assert backend.team_modes == [False]       # 无参 = 切换退出
+            assert app._team_mode is False
             assert backend.team_spawns == []
 
     _run(run())
+
+
+def test_team_settings_toggle_syncs_team_mode(tmp_path, monkeypatch):
+    from agentui import settings
+    monkeypatch.setattr(settings, "SETTINGS_PATH", tmp_path / "settings.json")
+    backend = ScriptedBackend()
+    app = AgentUI(backend=backend)
+
+    async def run():
+        async with app.run_test(size=(100, 30)) as pilot:
+            await pilot.pause()
+            app._toggle_setting("team")
+            await pilot.pause()
+            assert app._settings["team"] is True
+            assert app._team_mode is True
+            assert backend.settings_calls[-1] == ("team", True)
+            app._toggle_setting("team")
+            await pilot.pause()
+            assert app._settings["team"] is False
+            assert app._team_mode is False
+            assert backend.settings_calls[-1] == ("team", False)
+
+    _run(run())
+
+
+def test_team_settings_item_mentions_immediate_mode_and_limit():
+    from agentui.app import SETTINGS_ITEMS
+    item = next(it for it in SETTINGS_ITEMS if it[0] == "team")
+    assert "打开即进入团队模式" in item[2]
+    assert "8 个" in item[2]
 
 
 def test_team_toggle_on_off(tmp_path, monkeypatch):

@@ -53,11 +53,13 @@ python -m agentui --adapter cici \
 经 `{"type":"budget","steps":N}` 发给后端（cici bridge 下一步生效；`/restart` 后回到 CLI 参数）。
 `/multi <N|off>` 设多 solver 并行（`off`/`0` = 关，默认关；N>=2 经 `{"type":"multi","n":N}` 发给后端；
 cici bridge 在 multi 模式下每条用户消息独立 fan-out、无跨轮记忆，`/multi off` 回单 agent 交互保留连续对话）。
-`/team [on|off|status|cancel]` 团队模式（`{"type":"team",...}` 给后端；**默认关**，需先在 `/settings` 打开 Agent Team；未开启时只提示不发请求）：
-无参切换或 `/team on` 进入团队模式（主 agent 自己用 `team_spawn` 把子任务分派给队友，不必你指定角色）、`/team off` 退出；
+`/team [on|off|status|cancel]` 团队模式（`{"type":"team",...}` 给后端；**默认关**，在 `/settings` 打开 Agent Team
+即进入团队模式（= `/team on`）；未开启时只提示不发请求）：
+无参切换或 `/team on` 进入团队模式（主 agent 自己用 `team_spawn` 把子任务分派给队友，不必你指定角色；
+bridge 把团队规则追加进 system prompt）、`/team off` 退出模式（不动设置）；
 `/team status` 看队友状态；`/team cancel` 软停所有在跑队友（模式保持）；其他参数（含旧的 `/team recon …` 写法）
 只显示用法提示，不向后端发请求。队友在群聊里以 `◆ recon#0` 发言（assistant/tool 带 speaker），
-共享黑板 `.cici-team/board.md`，默认最多 4 个、12 步。
+共享黑板 `.cici-team/board.md`，默认最多 8 个（`CICI_TEAM_MAX` 可覆盖）、12 步。
 `/model [名字]` 运行中切换本会话模型（经 `{"type":"model","name":...}` 发给后端）：带名字直接切；
 无参弹出模型选择菜单（列出各平台模型，配了 key 标 `✓`、没配标 `—`、当前模型标 `●`，`↑↓`/数字/Enter 选择，`q`/Esc 取消）。
 `/mcp` 查看 MCP 状态（发 `{"type":"mcp"}` 给后端，cici bridge 回一条 status：配置路径 / server 与工具 /
@@ -69,7 +71,7 @@ cici bridge 在 multi 模式下每条用户消息独立 fan-out、无跨轮记�
 `/settings` 打开设置菜单（`↑↓` 选、数字或 Enter 切换、`q`/Esc 退出）：第一项 `self_tools`
 「Agent 自己改工具」（默认关；打开后 cici bridge 给单 agent 会话挂 `update_tools` 和 `save_skill`，
 agent 可自改工具集，并在工具含 `skills` 时把新技能写到 `~/.cici/skills/` 立即生效、以后会话沿用）；
-第二项 `team`「Agent Team（/team）」（默认关；打开后 `/team` 才可用，团队模式下主 agent 自己分派队友）；
+第二项 `team`「Agent Team（/team）」（默认关；**打开即进入团队模式（= /team on）**，bridge 立即挂 `team_spawn` 并写入团队系统规则，主 agent 自己分派队友；关掉即退出模式并清空规则）；
 第三项 `computer_use`「Computer Use（窗口操控）」（默认关；打开后 cici bridge 给 agent 挂 `window` 工具：
 列窗口 / 读控件树 / 触发控件 / 输入 / 按键 / 剪贴板；仅 Windows，会真实移动鼠标键盘）。
 设置与 agent 改过的工具集持久化在 `~/.cici_tui_settings.json`（用户主目录，不在仓库里，`/update`
@@ -200,6 +202,6 @@ AgentUI(backend=MyBackend()).run()
 python -m pytest tests/ -q
 ```
 
-当前 135 条（protocol 19 + adapters 18 + pilot 冒烟 56 + update 8 + commands 13 + envfile 5 + menus 8 + multiline 5 + timer 3）。
+当前 137 条（protocol 19 + adapters 18 + pilot 冒烟 58 + update 8 + commands 13 + envfile 5 + menus 8 + multiline 5 + timer 3）。
 
 License: MIT，见仓库根 [LICENSE](../LICENSE)。

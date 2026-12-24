@@ -21,7 +21,7 @@ from ...skills import SkillBook, load_skills
 from ...tools import build
 from .. import multi, runner
 from . import protocol, workspace
-from .tools import ALL_TOOLS, TEAM_MODE_HINT, ToolRuntime, clean_tools, handle_setting
+from .tools import ALL_TOOLS, TEAM_SYSTEM_RULES, ToolRuntime, clean_tools, handle_setting
 
 _ORIG_EMIT = protocol._emit
 
@@ -227,16 +227,12 @@ class Session:
             self._refresh_tools()
             if not on and self.team is not None:
                 self.team.cancel_all()
+            k = self.state.get("kernel")
+            if k is not None and hasattr(k, "set_system_suffix"):
+                k.set_system_suffix(TEAM_SYSTEM_RULES if on else "")
             _emit({"kind": "status", "data": {"text":
                 ("已进入团队模式：主 agent 会自己分派队友（/team off 退出）" if on
                  else "已退出团队模式")}})
-            if on:
-                k = self.state.get("kernel")
-                if k is not None and getattr(k, "inbox", None) is not None:
-                    try:
-                        k.inbox.put(TEAM_MODE_HINT)      # 内核下一步当 user 消息收（user_input 事件 TUI 不回显）
-                    except Exception:
-                        pass
             return
         if act == "cancel":
             n = self.team.cancel_all() if self.team is not None else 0
@@ -302,6 +298,8 @@ class Session:
         )
         self.state["hooks"] = hooks
         self.state["compactor"] = hooks["compactor"]
+        if self.state.get("team_mode") and hasattr(k, "set_system_suffix"):
+            k.set_system_suffix(TEAM_SYSTEM_RULES)
         return k, rec
 
     def on_budget(self, d: dict) -> None:
@@ -342,9 +340,14 @@ class Session:
                        else (lambda *_a, **_k: ""))
         handle_setting(self.state, key, on, apply_tools, _emit)
         if key == "team":
-            if not on:
-                self.state["team_mode"] = False
+            self.state["team_mode"] = bool(on)          # 设置即模式
             self._refresh_tools()
+            k = self.state.get("kernel")
+            if k is not None and hasattr(k, "set_system_suffix"):
+                k.set_system_suffix(TEAM_SYSTEM_RULES if on else "")
+            if on:
+                _emit({"kind": "status", "data": {"text":
+                    "已进入团队模式：主 agent 可调用 team_spawn 自己分派队友（/team off 退出模式）"}})
         elif key == "computer_use":
             self._refresh_tools()
 
@@ -455,6 +458,8 @@ class Session:
         self.state["hooks"] = hooks
         self.state["compactor"] = hooks["compactor"]
         self.state["kernel"] = self.kernel
+        if self.state.get("team_mode") and hasattr(self.kernel, "set_system_suffix"):
+            self.kernel.set_system_suffix(TEAM_SYSTEM_RULES)
         self.tool_rt.apply(self.state["tools"], self.kernel)
         self.single_used = True
         self.before = workspace._snapshot(self.ws)

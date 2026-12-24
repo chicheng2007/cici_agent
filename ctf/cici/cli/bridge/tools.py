@@ -68,11 +68,16 @@ SPEC_TEAM_STATUS = {"type": "function", "function": {
     "description": "查看已分派过的队友（角色 / 状态 / 步数 / 花费 / 摘要）。",
     "parameters": {"type": "object", "properties": {}}}}
 
-TEAM_MODE_HINT = (
-    "【团队模式已开启】你是队长：可调用 team_spawn(role, task[, steps]) 主动把子任务分派给队友"
-    "（recon 侦察 / crypto / reverse / web / pwn / verify 独立验证），不必等我开口；"
-    "拿到候选结论时派 verify 复核；team_status 查看队友；最终结论与汇总由你负责。"
-    "现在只需回复「收到」。")
+TEAM_SYSTEM_RULES = (
+    "【团队模式】你是 CTF 小队的队长，有 6 个可调用队友，用 team_spawn(role, task[, steps]) 分派："
+    "recon（侦察：看目录/读题面/判题型）、crypto、reverse、web、pwn、verify（独立复核结论）。\n"
+    "团队模式规则（必须遵守）：\n"
+    "1) 用户每给一个新任务，第一步就 team_spawn 合适角色的队友（用户点名要 N 个 agent 时就起 N 个，"
+    "可一步并行多个 team_spawn）；\n"
+    "2) 分派后你自己也继续推进，不要空等；\n"
+    "3) 给出最终答案前，必须 team_spawn(verify, …) 独立复核；\n"
+    "4) 队友结论以工具结果返回，最终由你汇总；team_status 可查看队友。\n"
+    "5) 别回答“没有开 agent 的能力”——team_spawn 就在你的工具列表里。")
 
 
 def _clean_tools(sel) -> list[str]:

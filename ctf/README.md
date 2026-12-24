@@ -2,7 +2,7 @@
 
 本地运行的 CTF 解题 agent。给它一个题目目录，它自己看文件、跑命令、写脚本、拿 flag。
 
-**当前版本 v0.51.0**（ctf 版 Cici；详见 [`docs/ctf/CHANGELOG.md`](../docs/ctf/CHANGELOG.md)）。
+**当前版本 v0.52.0**（ctf 版 Cici；详见 [`docs/ctf/CHANGELOG.md`](../docs/ctf/CHANGELOG.md)）。
 配套：TUI 前端 `../cici_agentui/`（AgentUI）、Python 内核 `../core/`（v1.7.1 / v2.0.0，见文末相关项目）。
 
 ---
@@ -43,10 +43,11 @@ TUI 速览：`/help` · `/clear` · `/restart` · `/reload` · `/resume [tag]` �
 支持忙线插话、`/resume` 选择菜单、`/model` 运行中换模型、`/settings` 的 `self_tools`（agent 自改工具/技能）、
 `team`（Agent Team）与 `computer_use`（Computer Use），详见 [`../cici_agentui/README.md`](../cici_agentui/README.md)。
 TUI 走 bridge 接 MCP：启动 bridge 加 `--mcp-config <yaml|json>`，并在 `--tools` 里含 `mcp`（或运行中切工具集）才挂出 MCP 工具。
-`/team` 默认关：先在 TUI `/settings` 打开 Agent Team；`/team`（或 `/team on`）进团队模式
-（bridge 向主 agent 下发队长职责，主 agent 自己用 `team_spawn` 分派队友，不必你指定角色；结论作为工具结果回主 agent），
-`/team off` 退出、`/team status` 看状态、`/team cancel` 停队友，其他参数只给用法提示（不再手动直派）；
-队友在群聊里以 `◆ recon#0` 发言并共享黑板 `.cici-team/board.md`，上限 4、默认 12 步。
+`/team` 默认关：在 TUI `/settings` 打开 Agent Team 即进入团队模式（= `/team on`；bridge 把团队规则经
+`Kernel.set_system_suffix` 追加进 system prompt，主 agent 自己用 `team_spawn` 分派队友，不必你指定角色；
+结论作为工具结果回主 agent），`/team off` 退出模式、`/team status` 看状态、`/team cancel` 停队友，
+其他参数只给用法提示（不再手动直派）；队友在群聊里以 `◆ recon#0` 发言并共享黑板 `.cici-team/board.md`，
+上限默认 8（`CICI_TEAM_MAX` 可覆盖）、默认 12 步。
 Computer Use 默认关：TUI `/settings` 打开 `computer_use` 后 agent 多出 `window` 工具（列窗口 / 读 UIA 控件树 /
 触发控件 / 点击 / 输入 / 按键 / 剪贴板 / 截图），仅 Windows，会真实移动鼠标键盘；后端是常驻 PowerShell（无冷启动）。
 
@@ -159,12 +160,12 @@ ctf/
 
 - `../core/` —— Python 内核（v1.7.1）完整版：源码 + 历史版本 + 补丁 + 文档
 - `../core/Cici-core-v2.0.0/` —— Cici-core v2.0.0（自主维护，对齐 Pi 风格；thinking 回传 / `bash`·`read`·`write`·`edit`）
-- `../cici_agentui/` —— 通用终端聊天前端（TUI，agentui v0.24.3；经 `cici bridge` 接入）
+- `../cici_agentui/` —— 通用终端聊天前端（TUI，agentui v0.24.4；经 `cici bridge` 接入）
 - `../forensics-kit/` —— 取证版 Cici 的工程包（MCP 工具层 + 提示词层）
-- `../tests/` —— ctf 的测试工具（569 + 373 用例、fuzz、脚本、bench 基线；unit 含 4 条文档防回归）
+- `../tests/` —— ctf 的测试工具（576 + 373 用例、fuzz、脚本、bench 基线；unit 含 4 条文档防回归）
 - `../docs/` —— 工程文档（KERNEL / TOOLS / CLI / CHANGELOG / 观察 / 报告 / 审核 / GAPS）
 
-> 测试：`cd ctf && python3 -m unittest discover -s ../tests/ctf/unit`（569 用例）+
-> `python3 -m pytest ../tests/ctf/legacy -q`（373 用例）；agentui 135 与 core v2 277+11 另见 [`../tests/README.md`](../tests/README.md)。
+> 测试：`cd ctf && python3 -m unittest discover -s ../tests/ctf/unit`（576 用例）+
+> `python3 -m pytest ../tests/ctf/legacy -q`（373 用例）；agentui 137 与 core v2 277+11 另见 [`../tests/README.md`](../tests/README.md)。
 
 License: MIT，见仓库根 [LICENSE](../LICENSE)。

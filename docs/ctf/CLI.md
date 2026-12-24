@@ -1,6 +1,6 @@
 # Cici CLI
 
-> 版本：v0.51.0（ctf v0.51.0）
+> 版本：v0.52.0（ctf v0.52.0）
 > 入口：`python3 -m cici <子命令>`（`tests/ctf/scripts/run_task.py` / `tests/ctf/scripts/probe.py` 保留为兼容包装）
 
 ---
@@ -114,8 +114,11 @@ python3 -m cici bridge --workdir ./work --model deepseek-flash [--multi 3] [--to
   打开时单 agent 会话挂 `update_tools` 工具，agent 可用 `{"tools":[...]}` 自改本会话工具集（会替换列表；
   非法参数返回错误文本不崩）；若当前工具含 `skills` 还挂 `save_skill`（写技能到用户目录并立即生效）；
   仅单 agent 交互会话，multi 不接。
-- stdin `{"type":"setting","key":"team","on":true}`：开关智能体团队 `/team`（默认关；未知键忽略）；
-  未开启时 `team` 请求只回一条 status 提示；开启后 `/team` 才可用。
+- stdin `{"type":"setting","key":"team","on":true}`：开关 Agent Team（默认关；未知键忽略）；**设置即模式**——
+  写入 `settings.team`、`state["team_mode"] = bool(on)`、按新模式重算 kernel 工具（挂/摘 `team_spawn` /
+  `team_status`，不重发 tools 事件）、并通过 `kernel.set_system_suffix` 追加/清空 `TEAM_SYSTEM_RULES`
+  （进 system prompt）；`on` 时额外回 status「已进入团队模式：主 agent 可调用 team_spawn 自己分派队友
+  （/team off 退出模式）」。未开启时 `team` 请求只回一条 status 提示。
 - stdin `{"type":"setting","key":"computer_use","on":true}`：开关 Computer Use（`window` 工具，默认关；仅 Windows）；
   写 `settings.computer_use` 并回 `computer_use = 开/关` status，随后按最新设置重算 kernel 工具集（挂/摘 `window` spec，
   不重发 `tools` 事件）；bridge 的 `build(..., computer_use=True)` 让 `window` spec 常驻 `specs_all`，是否挂出由该开关门控；
@@ -130,13 +133,13 @@ python3 -m cici bridge --workdir ./work --model deepseek-flash [--multi 3] [--to
 - stdin `{"type":"mcp"}`：查询 MCP 状态，回一条 `status`（配置路径 / server 与工具 / 当前工具集
   是否已挂 mcp / 错误 + 配置提示；`/resume` 换 hub 后自动跟随）。
 - stdin `{"type":"team","action":"on"|"off"}`：进入 / 退出团队模式——`on` 后主 agent 工具集
-  自动挂上 `team_spawn` / `team_status`（需 `settings.team` 为真），`off` 摘掉并软停队友；
-  `on` 时若当前 kernel 有 `inbox`，向其注入一条 `TEAM_MODE_HINT`（队长职责：主动分派、可派 verify 复核、
-  `team_status` 查看；内核下一步当 user 消息收，主 agent 回一句「收到」；`user_input` 事件 TUI 不回显），
-  `off` 不注入；status 文案为「已进入团队模式：主 agent 会自己分派队友（/team off 退出）」/「已退出团队模式」。
-  `{"type":"team","action":"cancel"}` 软停所有在跑队友（模式保持）；`{"type":"team","action":"status"}`
-  查成员状态；`{"type":"team","action":"spawn","role":"recon","task":"…"}` 手动直派队友（后台线程，保留向后兼容，
-  TUI 已不再发送）。队友 = 独立 kernel，共享 workspace 与黑板 `ws/.cici-team/board.md`，上限 4、默认 12 步；
+  自动挂上 `team_spawn` / `team_status`（需 `settings.team` 为真），`off` 摘掉并软停队友（`off` 不动
+  `settings.team`）；两者都通过 `kernel.set_system_suffix(TEAM_SYSTEM_RULES / "")` 追加/清空 system 规则
+  （不再注入 inbox user 消息）；status 文案为「已进入团队模式：主 agent 会自己分派队友（/team off 退出）」/
+  「已退出团队模式」。`{"type":"team","action":"cancel"}` 软停所有在跑队友（模式保持）；
+  `{"type":"team","action":"status"}` 查成员状态；`{"type":"team","action":"spawn","role":"recon","task":"…"}`
+  手动直派队友（后台线程，保留向后兼容，TUI 已不再发送）。队友 = 独立 kernel，共享 workspace 与黑板
+  `ws/.cici-team/board.md`，上限默认 8（`CICI_TEAM_MAX` 可覆盖）、默认 12 步；
   成员表写 `runs/<tag>-team.json`；群聊 `assistant` / `tool` 事件 data 带可选 `speaker`（如 `recon#0`），
   进度与收工仍走 `status`（不加新 kind）。
 - 自动上下文压缩：bridge / `cici chat` 的单 agent 交互会话挂 `drivers.compact.Compactor`（按模型上下文窗口触发，

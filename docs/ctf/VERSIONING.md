@@ -150,6 +150,7 @@
 | `0.49.0` | `/team` 群聊模式：`team` action on/off/cancel/spawn/status；`team_mode` 挂/摘主 agent 的 `team_spawn` / `team_status` 工具；assistant/tool 事件加可选 speaker；TeamManager 事件结构化；AgentUI v0.23.0 `/team` 群聊模式 + `◆ 队友` 渲染 |
 | `0.50.0` | Computer Use 强化版：常驻 PowerShell UIA 后端（`win_host.py` + `win_uia_host.ps1`，JSON 行协议/串行/超时重启/崩溃自愈）；`window` 工具 9 动作；UIA 树预算/折叠/q 过滤/模态标记；动作后 delta 校验；`/settings` `computer_use` 默认关、仅 Windows、仅 TUI/bridge；AgentUI v0.24.0 `/settings` 第三项 |
 | `0.51.0` | 主 agent 自主分派队友：`team_spawn` 描述改主动使用；`/team on` 向 kernel inbox 注入队长职责 `TEAM_MODE_HINT`；文案改为「已进入团队模式：主 agent 会自己分派队友」；TUI 去掉手动 spawn（协议保留兼容）；AgentUI v0.24.3 `/team` 只留 on/off/status/cancel + 用法提示 |
+| `0.52.0` | 主 agent 真正自主分派：`Kernel.set_system_suffix` 运行中追加/撤销系统规则；`TEAM_SYSTEM_RULES` 进 system prompt（取代 inbox 提示）；`/settings` 开 Agent Team 即进入团队模式（设置即模式）；队友上限 8 + `CICI_TEAM_MAX`；AgentUI v0.24.4 设置/READY 同步 `_team_mode` |
 
 **未来工作不预分配版本号。** 下一版叫什么、是 MINOR 还是 PATCH，等做完、看它到底动了什么再定。
 预先写 `0.x.0` 会让文档出现一堆实际不存在的版本，对着它核对只会误导。

@@ -137,6 +137,20 @@ class TestTeamManager(unittest.TestCase):
         self.assertIn("未知角色", out2)
         self.assertEqual([e["kind"] for e in events], ["status"])
 
+    def test_default_max_members_8_and_env_override(self):
+        import os
+        from unittest import mock
+        base = dict(ws=self.ws, tag="t", model="deepseek-flash", provider="deepseek",
+                    llm_factory=lambda: _llm(),
+                    get_tools=lambda: ([], lambda n, a: ""),
+                    recorder_dir=self.runs)
+        with mock.patch.dict(os.environ, {"CICI_TEAM_MAX": ""}, clear=False):
+            self.assertEqual(TeamManager(**base).max_members, 8)
+        with mock.patch.dict(os.environ, {"CICI_TEAM_MAX": "2"}, clear=False):
+            self.assertEqual(TeamManager(**base).max_members, 2)
+        with mock.patch.dict(os.environ, {"CICI_TEAM_MAX": "abc"}, clear=False):
+            self.assertEqual(TeamManager(**base, max_members=3).max_members, 3)
+
     def test_cancel_all_then_spawn_and_stop_all_closes(self):
         class FakeK:
             def __init__(self):
