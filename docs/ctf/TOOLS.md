@@ -1,6 +1,6 @@
 # Cici 工具层设计
 
-> 对应 ctf v0.50.0（2026-12-23），**已实现**（`cici/tools/`；工具层单测 `tests/ctf/unit/tools/`）
+> 对应 ctf v0.51.0（2026-12-24），**已实现**（`cici/tools/`；工具层单测 `tests/ctf/unit/tools/`）
 > 关联：`KERNEL.md`（内核契约）、`PLAN.md`（产品方案）
 > 目标：四个工具足够 CTF，输出格式保证国模能读懂且不会撑爆上下文。
 
@@ -54,16 +54,22 @@ body（非空、≤ 32KB），写 frontmatter（name/when/tags）+ 正文到用�
 **不提供**：`grep`、`glob`。
 理由：`exec` 能覆盖，减少工具选择成本。（`http` 自 v0.14.0 起已是正式可选工具，见上表。）
 
-### 智能体团队（`/team` 群聊模式 + `team_spawn` / `team_status`）
+### 智能体团队（`/team` 团队模式 + `team_spawn` / `team_status`）
 
-团队是 TUI 的群聊模式（不是默认常驻工具）：
+团队是 TUI 的团队模式（不是默认常驻工具）；**主 agent 自己分派队友**，用户只需开关：
 
 - **默认关**：先在 TUI `/settings` 打开 `team`（Agent Team；发
   `{"type":"setting","key":"team","on":true}`）；未开启时 `/team` 只提示不发请求；
-- `/team` 或 `/team on` 进入群聊模式（`/team off` 退出；`/team cancel` 软停所有在跑队友但保持模式；
-  `/team status` 看队友；`/team <角色> <任务>` 手动直派）；
-- 群聊模式下主 agent 多出两个工具：`team_spawn(role, task, steps?)`（同步等队友跑完，结论作为工具结果回到
-  主 agent 上下文）与 `team_status`（查看成员/状态/步数/花费/摘要）；队友工具集过滤掉 team 自身（不能再分派）；
+- `/team` 无参切换、`/team on` / `/team off` 进/退团队模式；`/team status` 看队友；
+  `/team cancel` 软停所有在跑队友但保持模式；TUI 不再接受角色/任务参数（旧写法只回用法提示），
+  bridge 的 `action:"spawn"` 保留向后兼容；
+- 进入模式时 bridge 一次性向主 agent kernel inbox 注入 `TEAM_MODE_HINT`（队长职责：主动用
+  `team_spawn(role, task[, steps])` 分派，不必等用户开口；任务开头可派 recon，独立子问题派
+  crypto/reverse/web/pwn，给出最终结论前派 verify 独立复核；`team_status` 查看队友；最终结论与汇总由主 agent 负责；
+  当前只需回复「收到」）。因为 system prompt 在会话开始时就固定了，中途切模式靠 inbox 把规则带进后续对话；
+- 团队模式下主 agent 多出两个工具：`team_spawn(role, task, steps?)`（描述明确写「你是队长，默认主动使用，
+  不必等用户开口」；同步等队友跑完，结论作为工具结果回到主 agent 上下文）与 `team_status`
+  （查看成员/状态/步数/花费/摘要）；队友工具集过滤掉 team 自身（不能再分派）；
 - 角色：`recon`（侦察）/ `crypto`（密码）/ `reverse`（逆向）/ `web`（Web）/ `pwn`（Pwn）/ `verify`（验证）；
 - 每个队友 = 独立 kernel（自己的 transcript / 预算 / 上下文），共享 workspace + 黑板
   `ws/.cici-team/board.md`；队友在群聊里以 `◆ recon#0` 发言（`assistant` / `tool` 事件带可选 `speaker`），
@@ -483,7 +489,7 @@ kernel = Kernel(llm=llm, dispatch=dispatch, tools=specs, ...)
 | `cici/tools/win_uia_host.ps1` | 纯 ASCII PowerShell 5.1 UIA 宿主：JSON 行协议 + list/focus/tree/invoke/setval/type/keys/clip/click/shot；树预算/折叠/q 过滤/模态标记（v0.50.0） |
 | `cici/tools/window_tool.py` | `window` 工具：9 动作、树/列表渲染、invoke/click/type/key 后 delta 校验、剪贴板恢复、6KB 截断（v0.50.0，仅 Windows，`/settings` computer_use 门控） |
 
-测试：全量在 `tests/ctf/`（unittest 566 + pytest 373 = 939 passed；agentui 133 另算；PTY 仅 POSIX）；
+测试：全量在 `tests/ctf/`（unittest 569 + pytest 373 = 942 passed；agentui 135 另算；PTY 仅 POSIX）；
 工具层单测在 `tests/ctf/unit/tools/`（含 `test_win_host.py` 假进程注入、`test_window_tool.py` 假 host），
 不经内核、直接调 dispatch。
 演示：`python3 tests/ctf/scripts/demo_tools.py`。

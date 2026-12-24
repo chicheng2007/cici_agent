@@ -53,10 +53,10 @@ python -m agentui --adapter cici \
 经 `{"type":"budget","steps":N}` 发给后端（cici bridge 下一步生效；`/restart` 后回到 CLI 参数）。
 `/multi <N|off>` 设多 solver 并行（`off`/`0` = 关，默认关；N>=2 经 `{"type":"multi","n":N}` 发给后端；
 cici bridge 在 multi 模式下每条用户消息独立 fan-out、无跨轮记忆，`/multi off` 回单 agent 交互保留连续对话）。
-`/team [on|off|status|cancel|<角色> <任务>]` 团队群聊模式（`{"type":"team",...}` 给后端；**默认关**，需先在 `/settings` 打开 Agent Team；未开启时只提示不发请求）：
-无参或 `/team on` 进入群聊模式（主 agent 可用 `team_spawn` 把子任务分派给队友）、`/team off` 退出；
-`/team status` 看队友状态；`/team cancel` 软停所有在跑队友（模式保持）；`/team <角色> <任务>` 手动直派
-（recon / crypto / reverse / web / pwn / verify）。队友在群聊里以 `◆ recon#0` 发言（assistant/tool 带 speaker），
+`/team [on|off|status|cancel]` 团队模式（`{"type":"team",...}` 给后端；**默认关**，需先在 `/settings` 打开 Agent Team；未开启时只提示不发请求）：
+无参切换或 `/team on` 进入团队模式（主 agent 自己用 `team_spawn` 把子任务分派给队友，不必你指定角色）、`/team off` 退出；
+`/team status` 看队友状态；`/team cancel` 软停所有在跑队友（模式保持）；其他参数（含旧的 `/team recon …` 写法）
+只显示用法提示，不向后端发请求。队友在群聊里以 `◆ recon#0` 发言（assistant/tool 带 speaker），
 共享黑板 `.cici-team/board.md`，默认最多 4 个、12 步。
 `/model [名字]` 运行中切换本会话模型（经 `{"type":"model","name":...}` 发给后端）：带名字直接切；
 无参弹出模型选择菜单（列出各平台模型，配了 key 标 `✓`、没配标 `—`、当前模型标 `●`，`↑↓`/数字/Enter 选择，`q`/Esc 取消）。
@@ -69,7 +69,7 @@ cici bridge 在 multi 模式下每条用户消息独立 fan-out、无跨轮记�
 `/settings` 打开设置菜单（`↑↓` 选、数字或 Enter 切换、`q`/Esc 退出）：第一项 `self_tools`
 「Agent 自己改工具」（默认关；打开后 cici bridge 给单 agent 会话挂 `update_tools` 和 `save_skill`，
 agent 可自改工具集，并在工具含 `skills` 时把新技能写到 `~/.cici/skills/` 立即生效、以后会话沿用）；
-第二项 `team`「Agent Team（/team）」（默认关；打开后 `/team` 才可用；任务输入阶段被关会提示已取消）；
+第二项 `team`「Agent Team（/team）」（默认关；打开后 `/team` 才可用，团队模式下主 agent 自己分派队友）；
 第三项 `computer_use`「Computer Use（窗口操控）」（默认关；打开后 cici bridge 给 agent 挂 `window` 工具：
 列窗口 / 读控件树 / 触发控件 / 输入 / 按键 / 剪贴板；仅 Windows，会真实移动鼠标键盘）。
 设置与 agent 改过的工具集持久化在 `~/.cici_tui_settings.json`（用户主目录，不在仓库里，`/update`
@@ -142,8 +142,8 @@ agent 干活期间（忙线）也可以直接发消息 = **插话**：消息立�
 `{"type":"multi","n":N}`（设多 solver 并行；0/1 = 关）、
 `{"type":"model","name":"qwen4-max"}`（切换本会话模型）、
 `{"type":"mcp"}`（查询 MCP 状态；bridge 回一条 status）、
-`{"type":"team","action":"spawn","role":"recon","task":"…"}`（手动派队友）、
-`{"type":"team","action":"on"}` / `"off"`（进/退团队群聊模式）、
+`{"type":"team","action":"spawn","role":"recon","task":"…"}`（协议兼容保留；TUI 不再发送）、
+`{"type":"team","action":"on"}` / `"off"`（进/退团队模式；on 时 bridge 给主 agent 下发队长职责）、
 `{"type":"team","action":"status"}` / `"cancel"`（查状态 / 软停所有队友，模式保持）、
 `{"type":"resume","tag":"<tag>"}`（续跑 `ctf/runs/<tag>`；tag 不带路径）、
 `{"type":"setting","key":"self_tools","on":true}`（开关 TUI 设置）、
@@ -170,8 +170,8 @@ agent 干活期间（忙线）也可以直接发消息 = **插话**：消息立�
   `/resume` 发 `{"type":"resume","tag":"<tag>"}`（bridge v0.38.0 起认）：切到已有 run 续跑，
   被切走的会话不 emit finished（改发 loaded status；续跑会立刻调一次模型）。
   `/mcp` 发 `{"type":"mcp"}`（bridge v0.46.0 起认）：bridge 回一条 status（配置 / server / 工具 / 挂载状态 / 错误）；
-  `/team` 发 `{"type":"team","action":...}`（bridge v0.47.0 / v0.49.0 起认）：on / off / cancel / spawn / status，
-  cici 适配器保留 assistant/tool 的 `speaker` 字段（不丢），群聊队友发言显示为 `◆ recon#0`；`reasoning` /
+  `/team` 发 `{"type":"team","action":...}`（bridge v0.47.0 / v0.49.0 起认）：on / off / cancel / status（spawn 保留向后兼容，
+  TUI 不再发）；cici 适配器保留 assistant/tool 的 `speaker` 字段（不丢），群聊队友发言显示为 `◆ recon#0`；`reasoning` /
   `step_start` / `tool_end`（无错）/ `finished` / `user_input` 丢弃；
   `/settings` 发 `{"type":"setting","key":"self_tools"|"team"|"computer_use","on":...}`（bridge v0.40.0 / v0.48.0 / v0.50.0 起认）；READY 时
   把本地保存的 settings/tools 同步给 bridge，收到 `tools` 事件落盘（bridge `--tools` 定初始工具集）。
@@ -200,6 +200,6 @@ AgentUI(backend=MyBackend()).run()
 python -m pytest tests/ -q
 ```
 
-当前 133 条（protocol 19 + adapters 18 + pilot 冒烟 54 + update 8 + commands 13 + envfile 5 + menus 8 + multiline 5 + timer 3）。
+当前 135 条（protocol 19 + adapters 18 + pilot 冒烟 56 + update 8 + commands 13 + envfile 5 + menus 8 + multiline 5 + timer 3）。
 
 License: MIT，见仓库根 [LICENSE](../LICENSE)。

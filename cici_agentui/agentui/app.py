@@ -54,13 +54,9 @@ LOGO_SMALL = "\n".join([
 # /settings 菜单项：(key, 标题, 说明)
 SETTINGS_ITEMS = [
     ("self_tools", "Agent 自己改工具", "打开后 agent 可调用 update_tools / save_skill 自己改工具与技能（默认关）"),
-    ("team", "Agent Team（/team）", "打开后可用 /team 派队友（共享黑板 .cici-team/board.md，最多 4 个、默认 12 步；默认关）"),
+    ("team", "Agent Team（/team）", "打开后可用 /team 团队模式：主 agent 自己用 team_spawn 分派队友（共享黑板 .cici-team/board.md，最多 4 个、默认 12 步；默认关）"),
     ("computer_use", "Computer Use（窗口操控）", "打开后 agent 可用 window 工具：列窗口 / 读控件树 / 触发控件 / 输入 / 按键 / 剪贴板（仅 Windows，会动鼠标键盘；默认关）"),
 ]
-
-# /team 角色：(id, 中文标签)
-TEAM_ROLES = [("recon", "侦察"), ("crypto", "密码"), ("reverse", "逆向"),
-              ("web", "Web"), ("pwn", "Pwn"), ("verify", "验证")]
 
 # (name, args, 说明)
 COMMANDS = [
@@ -71,7 +67,7 @@ COMMANDS = [
     ("resume", "<tag>", "续跑已有 run（runs/<tag>）"),
     ("step", "<N|off>", "临时设步数上限（本会话）"),
     ("multi", "<N|off>", "多 solver 并行（off = 关，默认关）"),
-    ("team", "[on|off|status|<角色> <任务>]", "团队群聊模式：主 agent 把子任务分派给队友（需 /settings 开 Agent Team）"),
+    ("team", "[on|off|status|cancel]", "团队模式（开/关/status/cancel）—— 主 agent 自己分派队友（需 /settings 开 Agent Team）"),
     ("model", "[名字]", "切换本会话的模型（无参：菜单；如 /model qwen4-max）"),
     ("mcp", "", "查看 MCP 服务器与工具（配置/挂载状态）"),
     ("settings", "", "设置（↑↓ 选 · Enter/数字 切换 · q 退出）"),
@@ -826,18 +822,8 @@ class AgentUI(App):
             self.backend.team_cancel()
             self._sys(f"[{DIM}]· 停止队友…[/]")
             return
-        role, _, task = arg.strip().partition(" ")
-        role = role.lower()
-        if role not in dict(TEAM_ROLES):
-            self._sys(f"[{ERR}]未知角色 {escape(role)}；可用："
-                      + "/".join(r for r, _ in TEAM_ROLES) + "；或 /team on 进群聊模式[/]",
-                      ERR, "sys-err")
-            return
-        if not task.strip():
-            self._sys("[dim]用法：/team <角色> <任务>，或 /team on 进群聊模式让主 agent 分派[/]")
-            return
-        self.backend.team_spawn(role, task.strip())
-        self._sys(f"[{DIM}]· 已派出 {role}：{escape(task.strip()[:60])}[/]")
+        self._sys(f"[{DIM}]用法：/team（开/关）· /team on|off · /team status · /team cancel"
+                  " —— 队友由主 agent 自己分派，不用你指定角色[/]")
 
     def _cmd_mcp(self) -> None:
         self._sys(f"[{DIM}]· 查询 MCP …[/]")

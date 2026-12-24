@@ -25,8 +25,8 @@
   {"type": "resume", "tag": "<tag>"} 续跑已有 run（tag 是 ctf/runs/ 下的目录名，不带路径）
   {"type": "setting", "key": "self_tools", "on": true}  开关 TUI 设置（Agent 自己改工具）
   {"type": "tools", "list": ["py", "disasm"]}           替换当前工具集
-  {"type": "team", "action": "spawn", "role": "recon", "task": "…"}  派队友（bridge 回 status：已派出 / 结果）
-  {"type": "team", "action": "on" | "off"}  进入 / 退出团队群聊模式（主 agent 可用 team_spawn 分派）
+  {"type": "team", "action": "spawn", "role": "recon", "task": "…"}  派队友（保留兼容；TUI 已改由主 agent 自己分派）
+  {"type": "team", "action": "on" | "off"}  进入 / 退出团队模式（主 agent 自己用 team_spawn 分派）
   {"type": "team", "action": "status"}  查询团队状态（bridge 回一条 status）
   {"type": "team", "action": "cancel"}  软停所有在跑队友（团队模式保持）
   {"type": "shutdown"}              干净退出

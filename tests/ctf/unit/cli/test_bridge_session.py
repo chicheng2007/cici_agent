@@ -169,7 +169,7 @@ class TestBridgeSession(unittest.TestCase):
             self.assertEqual(obj["data"]["text"], "TEAM-STATUS")
             s.on_team({"action": "off"})
             obj = emit.call_args[0][0]
-            self.assertIn("已退出团队群聊模式", obj["data"]["text"])
+            self.assertIn("已退出团队模式", obj["data"]["text"])
         self.assertIs(s.state["team_mode"], False)
         s.team.cancel_all.assert_called_once()
 
@@ -182,9 +182,49 @@ class TestBridgeSession(unittest.TestCase):
         with mock.patch.object(bridge_mod.session, "_emit") as emit:
             s.on_team({"action": "on"})
         self.assertIs(s.state["team_mode"], True)
-        self.assertIn("团队群聊模式", emit.call_args[0][0]["data"]["text"])
+        self.assertIn("团队模式", emit.call_args[0][0]["data"]["text"])
+        self.assertIn("自己分派", emit.call_args[0][0]["data"]["text"])
         s.tool_rt.apply.assert_called_once_with(
             s.state["tools"], s.state["kernel"], notify=False)
+
+    def test_on_team_on_injects_leader_hint_once(self):
+        import queue
+        s = bridge_mod.Session(_args())
+        s.state["settings"]["team"] = True
+        inbox = queue.Queue()
+        s.state["kernel"] = SimpleNamespace(inbox=inbox, tools=[], tool_names=set())
+        s.tool_rt = mock.Mock()
+        s.team = mock.Mock()
+        with mock.patch.object(bridge_mod.session, "_emit"):
+            s.on_team({"action": "on"})
+        self.assertIs(s.state["team_mode"], True)
+        hint = inbox.get_nowait()
+        self.assertIn("team_spawn", hint)
+        self.assertIn("verify", hint)
+        self.assertTrue(inbox.empty())
+        with mock.patch.object(bridge_mod.session, "_emit"):
+            s.on_team({"action": "off"})
+        self.assertIs(s.state["team_mode"], False)
+        self.assertTrue(inbox.empty())              # off 不再注入
+
+    def test_on_team_hint_gated_by_setting_and_kernel(self):
+        import queue
+        s = bridge_mod.Session(_args())
+        inbox = queue.Queue()
+        s.state["kernel"] = SimpleNamespace(inbox=inbox, tools=[], tool_names=set())
+        s.tool_rt = mock.Mock()
+        s.team = mock.Mock()
+        with mock.patch.object(bridge_mod.session, "_emit") as emit:
+            s.on_team({"action": "on"})
+        self.assertIs(s.state["team_mode"], False)  # settings.team 未开
+        self.assertTrue(inbox.empty())
+        self.assertIn("未开启", emit.call_args[0][0]["data"]["text"])
+        # 开了但 kernel 没有 inbox：照常切模式，不报错
+        s.state["settings"]["team"] = True
+        s.state["kernel"] = SimpleNamespace(inbox=None, tools=[], tool_names=set())
+        with mock.patch.object(bridge_mod.session, "_emit"):
+            s.on_team({"action": "on"})
+        self.assertIs(s.state["team_mode"], True)
 
     def test_on_team_off_exits_team_mode(self):
         s = bridge_mod.Session(_args())
@@ -198,7 +238,7 @@ class TestBridgeSession(unittest.TestCase):
             s.on_team({"action": "off"})
         self.assertIs(s.state["team_mode"], False)
         s.team.cancel_all.assert_called_once()
-        self.assertIn("已退出团队群聊模式", emit.call_args[0][0]["data"]["text"])
+        self.assertIn("已退出团队模式", emit.call_args[0][0]["data"]["text"])
         s.tool_rt.apply.assert_called_once_with(
             s.state["tools"], s.state["kernel"], notify=False)
 

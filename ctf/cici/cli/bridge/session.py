@@ -21,7 +21,7 @@ from ...skills import SkillBook, load_skills
 from ...tools import build
 from .. import multi, runner
 from . import protocol, workspace
-from .tools import ALL_TOOLS, ToolRuntime, clean_tools, handle_setting
+from .tools import ALL_TOOLS, TEAM_MODE_HINT, ToolRuntime, clean_tools, handle_setting
 
 _ORIG_EMIT = protocol._emit
 
@@ -228,8 +228,15 @@ class Session:
             if not on and self.team is not None:
                 self.team.cancel_all()
             _emit({"kind": "status", "data": {"text":
-                ("已进入团队群聊模式：主 agent 可用 team_spawn 分派队友（/team off 退出）" if on
-                 else "已退出团队群聊模式")}})
+                ("已进入团队模式：主 agent 会自己分派队友（/team off 退出）" if on
+                 else "已退出团队模式")}})
+            if on:
+                k = self.state.get("kernel")
+                if k is not None and getattr(k, "inbox", None) is not None:
+                    try:
+                        k.inbox.put(TEAM_MODE_HINT)      # 内核下一步当 user 消息收（user_input 事件 TUI 不回显）
+                    except Exception:
+                        pass
             return
         if act == "cancel":
             n = self.team.cancel_all() if self.team is not None else 0

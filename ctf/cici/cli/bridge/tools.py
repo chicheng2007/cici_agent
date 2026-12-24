@@ -52,9 +52,12 @@ SPEC_SAVE_SKILL = {"type": "function", "function": {
 
 SPEC_TEAM_SPAWN = {"type": "function", "function": {
     "name": "team_spawn",
-    "description": "把一件具体子任务分派给一名队友，同步等它跑完，结论直接作为本次工具结果返回。"
-                   "角色：recon（侦察）/ crypto / reverse / web / pwn / verify（独立验证）。"
-                   "队友共享当前工作区与共享黑板 .cici-team/board.md；队友不能再分派。",
+    "description": "【团队模式】你是队长，默认主动使用本工具把子任务分派给队友，不必等用户开口："
+                   "任务开头可派 recon 侦察；独立子问题派 crypto / reverse / web / pwn；"
+                   "给出最终结论前派 verify 独立复核（重跑脚本 / 复算 / 比对判据）。"
+                   "同步等队友跑完，结论直接作为本次工具结果返回。"
+                   "角色：recon（侦察）/ crypto / reverse / web / pwn / verify。"
+                   "队友共享当前工作区与黑板 .cici-team/board.md；队友不能再分派。",
     "parameters": {"type": "object", "required": ["role", "task"],
                    "properties": {"role": {"type": "string"},
                                   "task": {"type": "string"},
@@ -64,6 +67,12 @@ SPEC_TEAM_STATUS = {"type": "function", "function": {
     "name": "team_status",
     "description": "查看已分派过的队友（角色 / 状态 / 步数 / 花费 / 摘要）。",
     "parameters": {"type": "object", "properties": {}}}}
+
+TEAM_MODE_HINT = (
+    "【团队模式已开启】你是队长：可调用 team_spawn(role, task[, steps]) 主动把子任务分派给队友"
+    "（recon 侦察 / crypto / reverse / web / pwn / verify 独立验证），不必等我开口；"
+    "拿到候选结论时派 verify 复核；team_status 查看队友；最终结论与汇总由你负责。"
+    "现在只需回复「收到」。")
 
 
 def _clean_tools(sel) -> list[str]:

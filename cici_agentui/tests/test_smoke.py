@@ -880,7 +880,7 @@ def test_team_ready_resets_team_mode(tmp_path, monkeypatch):
     _run(run())
 
 
-def test_team_unknown_role_and_missing_task(tmp_path, monkeypatch):
+def test_team_unknown_args_show_usage(tmp_path, monkeypatch):
     from agentui import settings
     monkeypatch.setattr(settings, "SETTINGS_PATH", tmp_path / "settings.json")
     backend = ScriptedBackend()
@@ -899,8 +899,8 @@ def test_team_unknown_role_and_missing_task(tmp_path, monkeypatch):
             await pilot.pause()
             assert backend.team_spawns == []
             texts = [str(s.content) for s in app.query(Static)]
-            assert any("未知角色" in t for t in texts)
-            assert any("用法：/team <角色> <任务>" in t for t in texts)
+            assert any("用法：/team（开/关）" in t for t in texts)
+            assert any("主 agent 自己分派" in t for t in texts)
 
     _run(run())
 
@@ -959,10 +959,12 @@ def test_team_enabled_via_settings_menu(tmp_path, monkeypatch):
             await pilot.pause()
             assert app._menu is None
 
-            entry.value = "/team recon 看附件"
+            entry.value = "/team"
             await pilot.press("enter")
             await pilot.pause()
-            assert backend.team_spawns == [("recon", "看附件")]
+            assert backend.team_modes == [True]
+            assert app._team_mode is True
+            assert backend.team_spawns == []
 
     _run(run())
 
@@ -996,7 +998,7 @@ def test_team_toggle_on_off(tmp_path, monkeypatch):
 
 
 
-def test_team_command_spawns_directly():
+def test_team_manual_spawn_rejected_with_usage():
     backend = ScriptedBackend()
     app = AgentUI(backend=backend)
     app._settings["team"] = True
@@ -1008,9 +1010,60 @@ def test_team_command_spawns_directly():
             entry.value = "/team recon 看看附件"
             await pilot.press("enter")
             await pilot.pause()
-            assert backend.team_spawns == [("recon", "看看附件")]
+            assert backend.team_spawns == []
+            assert backend.team_modes == []
             texts = [str(s.content) for s in app.query(Static)]
-            assert any("已派出 recon" in t for t in texts)
+            assert any("用法：/team（开/关）" in t for t in texts)
+            assert any("主 agent 自己分派" in t for t in texts)
+
+    _run(run())
+
+
+def test_team_args_after_toggle_do_not_spawn(tmp_path, monkeypatch):
+    from agentui import settings
+    monkeypatch.setattr(settings, "SETTINGS_PATH", tmp_path / "settings.json")
+    backend = ScriptedBackend()
+    app = AgentUI(backend=backend)
+    app._settings["team"] = True
+
+    async def run():
+        async with app.run_test(size=(100, 30)) as pilot:
+            await pilot.pause()
+            entry = app.query_one("#entry", ChatInput)
+            entry.value = "/team on"
+            await pilot.press("enter")
+            await pilot.pause()
+            assert backend.team_modes == [True]
+            assert app._team_mode is True
+            entry.value = "/team crypto 算一下 RSA"
+            await pilot.press("enter")
+            await pilot.pause()
+            assert backend.team_spawns == []
+            assert backend.team_modes == [True]
+            assert app._team_mode is True
+            texts = [str(s.content) for s in app.query(Static)]
+            assert any("用法：/team（开/关）" in t for t in texts)
+
+    _run(run())
+
+
+def test_team_help_mentions_auto_dispatch():
+    from agentui.app import COMMANDS
+    team = next(c for c in COMMANDS if c[0] == "team")
+    assert team[1] == "[on|off|status|cancel]"
+    assert "主 agent 自己分派" in team[2]
+    app = AgentUI(backend=ScriptedBackend())
+
+    async def run():
+        async with app.run_test(size=(100, 30)) as pilot:
+            await pilot.pause()
+            entry = app.query_one("#entry", ChatInput)
+            entry.value = "/help"
+            await pilot.press("enter")
+            await pilot.pause()
+            texts = [str(s.content) for s in app.query(Static)]
+            assert any("团队模式（开/关/status/cancel）" in t for t in texts)
+            assert any("主 agent 自己分派" in t for t in texts)
 
     _run(run())
 

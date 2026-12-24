@@ -2,6 +2,19 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本约定见 `VERSIONING.md`。
 
+## [0.51.0] - 2026-12-24
+
+**feat(team)：主 agent 自主分派队友 —— `team_spawn` 描述改为「你是队长，默认主动使用本工具，不必等用户开口」（任务开头派 recon、独立子问题派 crypto/reverse/web/pwn、结论前派 verify 复核）；新增 `TEAM_MODE_HINT`，`/team on` 进团队模式时一次性注入主 agent kernel inbox，给主 agent 下发队长职责（主 agent 回一句「收到」后后续对话带着规则）；`/team` 状态文案改为「已进入团队模式：主 agent 会自己分派队友 / 已退出团队模式」；spawn/status 协议保留向后兼容，TUI 不再发手动 spawn。AgentUI v0.24.3：`/team` 只留 on/off/status/cancel（无参切换），其余参数给用法提示不再发 `team` spawn 请求；COMMANDS/settings 文案改为主 agent 自己分派；删除 `TEAM_ROLES` 与手动派发解析（backend/protocol 兼容保留）。**
+ctf unittest 566 → 569（+3：test_bridge `test_team_prompt_is_proactive` 1 条 + test_bridge_session hint 注入 2 条），agentui 133 → 135（+2），pytest 373、Cici-core v2.0.0 277（+11 subtests）不变。
+
+### 新能力
+
+- `ctf/cici/cli/bridge/tools.py`：`SPEC_TEAM_SPAWN` description 改为主动分派指引（含「主动」「不必等用户」）；新增 `TEAM_MODE_HINT`（队长职责 + 团队模式已开启 + 只需回复「收到」）
+- `ctf/cici/cli/bridge/session.py`：`on_team` 的 `on/off` 分支文案改为「已进入团队模式：主 agent 会自己分派队友（/team off 退出）」/「已退出团队模式」；`on` 时若 `state["kernel"].inbox` 存在则 `inbox.put(TEAM_MODE_HINT)`（内核下一步当 user 消息收；`user_input` 事件 TUI 不回显），`off` 不注入；`spawn` 分支保留兼容
+- `cici_agentui` v0.24.3：`_cmd_team` 只处理无参/on/off/status/cancel（无参切换），其他任意参数只显示用法提示「队友由主 agent 自己分派，不用你指定角色」，不调用 `backend.team_spawn`；`COMMANDS` team 参数改 `[on|off|status|cancel]`、描述改「团队模式（开/关/status/cancel）—— 主 agent 自己分派队友」；settings 项说明同步；删除 `TEAM_ROLES`；`backend.team_spawn` / `protocol.encode_team` 保留（协议兼容）
+- 测试：ctf 566 → 569（`test_bridge.py::test_team_prompt_is_proactive`；`test_bridge_session.py::test_on_team_on_injects_leader_hint_once`、`test_on_team_hint_gated_by_setting_and_kernel`；原 on/off 文案断言同步）；agentui 133 → 135（`test_team_manual_spawn_rejected_with_usage`、`test_team_args_after_toggle_do_not_spawn`、`test_team_help_mentions_auto_dispatch`；旧手动派发/未知角色断言改为用法提示）
+- 文档：TOOLS.md「智能体团队」节改为自主分派 + `/team` 只管开关/状态/停队友 + 进入模式下发队长职责；CLI.md team 协议补 hint 注入与文案、spawn 兼容；cici_agentui README `/team` 四形态与文案；根 README/CHANGELOG、tests/README、ctf/README、KERNEL/GAPS 版本与计数同步（ctf 569 / agentui 135 / 0.51.0 / 0.24.3）
+
 ## [0.50.0] - 2026-12-23
 
 **feat(computer-use)：强化版 Computer Use（`window` 工具，仅 Windows / 仅 TUI·bridge / `/settings` 默认关）—— 新增常驻 PowerShell UIA 后端（`tools/win_host.py` 懒启动·串行 id 请求·超时杀进程重启·崩溃自动重启一次·空转回收 + `tools/win_uia_host.ps1` JSON 行协议、纯 ASCII、无 BOM），`tools/window_tool.py` 提供 `window` 单工具 9 动作（list/focus/tree/invoke/click/type/key/clipboard/screenshot）；UIA 树带预算（≤120 节点 / 深度 ≤8 / 2.5s）、无名布局面板跳过并平铺子树、同构兄弟 `@repeat(N)` 折叠、`q` 聚焦裁剪、模态对话框标记；invoke/click/type/key 成功后自动做轻量树前后 diff（delta 校验）；`/settings` 的 `computer_use` 通过 bridge `_handle_setting` + `ToolRuntime.specs_for` 门控（默认关）。AgentUI v0.24.0：`/settings` 第三项 Computer Use。**
