@@ -24,7 +24,7 @@
                                           transcript / cici resume
     stdout -> {"kind":"ready","run":"chat-20261209-150000","workspace":"...","model":"...",
                "engine":"cici","engine_version":"0.40.0",
-               "settings":{"self_tools":false},"tools":["py","elf_evidence","skills"]}
+               "settings":{"self_tools":false},"tools":["files","py"]}
     stdout -> {"kind":"tools","data":{"tools":["py","disasm"]}}
     stdout -> {"kind":"tool_start","step":1,"data":{...}}
     stdout -> {"kind":"assistant","step":1,"data":{"content":"..."}}

@@ -135,7 +135,7 @@ class TestMcpEntry(unittest.TestCase):
             rc, events, calls = self._run_bridge(["--mcp-config", str(cfg)])
             self.assertEqual(rc, 0)
             ready = next(e for e in events if e.get("kind") == "ready")
-            self.assertEqual(ready["tools"], ["py", "elf_evidence", "skills"])
+            self.assertEqual(ready["tools"], ["files", "py"])
             hub = _FakeHub.instances[-1]
             self.assertIs(calls[0]["mcp"], hub)
             self.assertEqual([c.name for c in hub.cfgs], ["echo", "off"])
@@ -154,7 +154,7 @@ class TestMcpEntry(unittest.TestCase):
         rc, events, calls = self._run_bridge()
         self.assertEqual(rc, 0)
         ready = next(e for e in events if e.get("kind") == "ready")
-        self.assertEqual(ready["tools"], ["py", "elf_evidence", "skills"])
+        self.assertEqual(ready["tools"], ["files", "py"])
         self.assertIsNone(calls[0]["mcp"])
         self.assertEqual(_FakeHub.instances, [])
 

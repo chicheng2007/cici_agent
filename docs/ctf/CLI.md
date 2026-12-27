@@ -1,6 +1,6 @@
 # Cici CLI
 
-> 版本：v0.52.1（ctf v0.52.1）
+> 版本：ctf v0.52.3
 > 入口：`python3 -m cici <子命令>`（`tests/ctf/scripts/run_task.py` / `tests/ctf/scripts/probe.py` 保留为兼容包装）
 
 ---
@@ -71,7 +71,9 @@ challenge=misc5 expect='flag{aes_chunk_h1dd3n_0k}' kp_resistant=True
 ### chat
 
 交互式对话（REPL）：模型答完停下，等用户下一句；`/exit` / `/quit` / Ctrl-D 结束。
-单 agent 交互会话同样挂自动上下文压缩与脱困 / 停滞守卫。
+`chat` 和普通单 agent `bridge` 新会话使用通用工作区规则。自动压缩时优先保留用户约束、数据口径、已完成的修改及验证状态。`/resume` 沿用历史系统提示，不会把旧会话改成新模式。
+
+`--check` 仅检查当前不带工具调用的助手回答，按字面子串匹配；用户输入、工具返回及先前回合不会触发本轮匹配。不指定或只传空白时不设判据。命中标记不代表答案正确，也不运行验收命令。
 
 ```bash
 python3 -m cici chat --workdir ./work
@@ -82,7 +84,7 @@ python3 -m cici chat --workdir ./work --model qwen4-max --steps 60 --cost 2 --se
 python3 -m cici chat --workdir ./work --mcp-config mcp_servers.json
 ```
 
-常用参数：`--workdir`（工作目录，默认 `.`）、`--task`（开场白）、`--check`（自动验收命令，退出码 0 即成功）、
+常用参数：`--workdir`（工作目录，默认 `.`）、`--task`（开场白）、`--check`（回答中的文本标记）、
 `--model`、`--tag`、`--steps/--cost/--seconds`（0 / 负数 = 不限）、`--reasoning-effort`、`--force`、`--quiet`、
 `--allow-project-dir`（允许工作目录是含 `cici/` 或 `.git/` 的目录）、
 `--mcp-config`（MCP 配置 `.yaml/.yml/.json`，默认 `ctf/mcp_servers.yaml`；有配置即挂 `mcp__*` 工具）。
@@ -105,7 +107,7 @@ python3 -m cici bridge --workdir ./work --model deepseek-flash [--multi 3] [--to
 - stdin `{"type":"resume","tag":"chat-…"}`：切到已有 `runs/<tag>` 续跑（`tag` 是 `runs/` 下的目录名，
   不带路径）；被切走的会话不 emit `finished`（改发 `已载入 runs/<tag>（N 条历史），继续。` status）；
   `kernel.resume` 会立刻调一次模型（同 `cici resume` 语义）；tag 不存在时发 fatal 但进程不退出。
-- `--tools <逗号分隔>`：初始工具开关（默认 `py,elf_evidence,skills`；
+- `--tools <逗号分隔>`：初始工具开关（默认 `files,py`；
   可选 `files,py,elf_evidence,disasm,http,pty,skills,mcp`；`exec` 永远在）。
 - MCP：`--mcp-config <path>` 指定配置（`.yaml` / `.yml` / `.json`，默认读 `ctf/mcp_servers.yaml`）；
   当前工具集含 `mcp`（如 `--tools py,mcp` 或运行中切换工具集）才挂出 `mcp__<server>__<tool>`；
@@ -147,7 +149,7 @@ python3 -m cici bridge --workdir ./work --model deepseek-flash [--multi 3] [--to
   bridge 把内核 `compacted` 事件转成 status：`上下文已压缩：before → after 条`（失败为 `压缩未生效`）。
 - `ready` 事件：
   `{"kind":"ready","run":"…","workspace":"…","model":"…","engine":"cici","engine_version":"<版本>",
-  "settings":{"self_tools":false,"team":false,"computer_use":false},"tools":["py","elf_evidence","skills"],"transcript":"…"}`
+  "settings":{"self_tools":false,"team":false,"computer_use":false},"tools":["files","py"],"transcript":"…"}`
   （`engine` / `engine_version` 自 v0.39.0 起、`settings` / `tools` 自 v0.40.0 起为向后兼容扩展字段；
   初始工具集随 ready 下发）。
 

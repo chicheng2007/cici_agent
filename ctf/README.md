@@ -2,10 +2,12 @@
 
 本地运行的 CTF 解题 agent。给它一个题目目录，它自己看文件、跑命令、写脚本、拿 flag。
 
-**当前版本 v0.52.2**（ctf 版 Cici；详见 [`docs/ctf/CHANGELOG.md`](../docs/ctf/CHANGELOG.md)）。
+**当前版本 v0.52.3**（ctf 版 Cici；详见 [`docs/ctf/CHANGELOG.md`](../docs/ctf/CHANGELOG.md)）。
 配套：TUI 前端 `../cici_agentui/`（AgentUI）、Python 内核 `../core/`（v1.7.1 / v2.0.0，见文末相关项目）。
 
 ---
+
+`chat` 和 TUI 的普通单智能体新会话使用通用工作区提示词，适合编程、逻辑推理、数据分析与写作。`--check` 匹配本轮回答中的文本标记，不执行命令。旧会话保留原系统提示。
 
 ## 快速开始
 
@@ -102,7 +104,7 @@ TUI 里也可以直接 `/login` 选平台粘贴 key（写进 `ctf/.env`，`Ctrl+
 说明：
 - `run --multi N`（N≥2 启用，默认关）：N 个 solver 并行下注，各自独立 `runs/<tag>-s{i>/` 与工作区，
   `--cost C` 按 C/N 分摊，先出 flag 即软停其余，汇总写 `runs/multi-<tag>.json`。
-- `chat` / `bridge` 的单 agent 交互会话自动挂上下文压缩；bridge 还支持 `--tools` / `settings` /
+- `chat` / `bridge` 的单 agent 交互会话默认使用 `files,py` 和基础 `exec`，自动挂上下文压缩；bridge 还支持 `--tools` / `settings` /
   运行中 `/model` / `/resume`，`self_tools` 打开后挂 `update_tools` / `save_skill`。
 - MCP：`run` / `batch` / `bridge` / `chat` 均支持 `--mcp-config`（`.yaml` / `.yml` / `.json`，默认读 `ctf/mcp_servers.yaml`）；
   bridge 当前工具集含 `mcp`（如 `--tools py,mcp`）才挂出 `mcp__<server>__<tool>`，chat 有配置即挂；配置示例见 `ctf/mcp_servers.yaml`。
@@ -115,13 +117,13 @@ TUI 里也可以直接 `/login` 选平台粘贴 key（写进 `ctf/.env`，`Ctrl+
 
 ```
 ctf/
-├── cici/                    agent 本体（51 个 .py + 常驻 UIA 脚本 win_uia_host.ps1）
+├── cici/                    agent 本体（52 个 .py + 常驻 UIA 脚本 win_uia_host.ps1）
 │   ├── core/                内核：kernel / context（历史不变量 + 压缩应用）/ guards（L1/L2/L3）/
 │   │                        llm / events / record
 │   ├── tools/               工具：exec（基础）；files / py / elf_evidence（含 pwnkit_ev）/ disasm /
 │   │                        http / session(PTY) / skill / get_hint / MCP 工具 / window（Computer Use）；
 │   │                        bridge 侧 update_tools / save_skill
-│   ├── drivers/             ctf（判据 / prompt / writeup / 脱困）、compact（压缩）、assemble（Kernel 唯一装配点）、team（/team）
+│   ├── drivers/             general（通用对话 / 回答标记）、ctf（判据 / prompt / writeup / 脱困）、compact（压缩）、assemble（Kernel 唯一装配点）、team（/team）
 │   ├── cli/                 run/chat/bridge/batch/compare/report/resume/bench/probe；
 │   │                        bridge/ 包（protocol / tools / workspace / session）
 │   ├── providers.py         供应商 / 密钥 / 上下文窗口 / 价格知识
@@ -162,10 +164,10 @@ ctf/
 - `../core/Cici-core-v2.0.0/` —— Cici-core v2.0.0（自主维护，对齐 Pi 风格；thinking 回传 / `bash`·`read`·`write`·`edit`）
 - `../cici_agentui/` —— 通用终端聊天前端（TUI，agentui v0.24.5；经 `cici bridge` 接入）
 - `../forensics-kit/` —— 取证版 Cici 的工程包（MCP 工具层 + 提示词层）
-- `../tests/` —— ctf 的测试工具（586 + 373 用例、fuzz、脚本、bench 基线；unit 含 4 条文档防回归）
+- `../tests/` —— ctf 的测试工具（595 + 373 用例、fuzz、脚本、bench 基线；unit 含 4 条文档防回归）
 - `../docs/` —— 工程文档（KERNEL / TOOLS / CLI / CHANGELOG / 观察 / 报告 / 审核 / GAPS）
 
-> 测试：`cd ctf && python3 -m unittest discover -s ../tests/ctf/unit`（586 用例）+
+> 测试：`cd ctf && python3 -m unittest discover -s ../tests/ctf/unit`（595 用例）+
 > `python3 -m pytest ../tests/ctf/legacy -q`（373 用例）；agentui 144 与 core v2 277+11 另见 [`../tests/README.md`](../tests/README.md)。
 
 License: MIT，见仓库根 [LICENSE](../LICENSE)。

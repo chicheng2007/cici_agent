@@ -21,9 +21,8 @@ from pathlib import Path
 
 from .. import providers
 from ..core import Budget, OpenAILLM, Recorder, Task
-from ..drivers import annotate_tool_result, assemble, make_check, system_prompt
+from ..drivers import assemble, general
 from ..mcp import McpHub, load_config
-from ..skills import SkillBook, load_skills
 from ..tools import build
 from . import runner
 
@@ -110,7 +109,6 @@ def chat_once(args) -> int:
         return 1
     run_dir.mkdir(parents=True, exist_ok=True)
 
-    skill_book = SkillBook(load_skills(runner.skills_dir()))
     cfg_path = (Path(args.mcp_config) if getattr(args, "mcp_config", None)
                 else runner.ROOT / "mcp_servers.yaml")
     cfgs = load_config(cfg_path)
@@ -118,9 +116,7 @@ def chat_once(args) -> int:
     if mcp_hub is not None and getattr(mcp_hub, "errors", None):
         print("! MCP: " + "; ".join(mcp_hub.errors), file=sys.stderr)
     specs, dispatch = build(ws, run_dir / "artifacts",
-                            tools=["py", "elf_evidence", "skills"],
-                            skills=skill_book if len(skill_book) else None,
-                            mcp=mcp_hub)
+                            tools=["files", "py"], mcp=mcp_hub)
     llm = OpenAILLM(base_url=providers.base_url_for(provider, env), api_key=key,
                     model=model, timeout=300, thinking=providers.thinking_supported(provider),
                     reasoning_effort=getattr(args, "reasoning_effort", None))
@@ -128,12 +124,9 @@ def chat_once(args) -> int:
     inbox: queue.Queue[str | None] = queue.Queue()
     kernel, _hooks = assemble.build_kernel(
         llm=llm, dispatch=dispatch, tools=specs,
-        system=system_prompt(ws, has_skills=bool(len(skill_book)),
-                             tools=specs, model=model, provider=provider,
-                             wsl=(os.name == "nt")),
+        system=general.system_prompt(ws, tools=specs, wsl=(os.name == "nt")),
         recorder=rec, on_event=_event_printer(args.quiet), inbox=inbox, interactive=True,
-        opts=assemble.Assemble(model=model, ws=ws, facts_cwd=str(ws),
-                               after_dispatch=annotate_tool_result),
+        opts=assemble.Assemble(model=model, ws=ws, facts_cwd=str(ws), general_chat=True),
     )
 
     first = args.task or ""
@@ -160,7 +153,7 @@ def chat_once(args) -> int:
         result = kernel.run(Task(
             instruction=first,
             workspace=ws,
-            success=make_check(args.check or None),
+            success=general.answer_check(args.check),
             budget=Budget(
                 steps=(args.steps if (args.steps or 0) > 0 else None),
                 cost=args.cost, seconds=args.seconds,

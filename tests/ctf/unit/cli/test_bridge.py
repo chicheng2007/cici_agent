@@ -680,7 +680,7 @@ class TestBridgeWorkspace(unittest.TestCase):
         self.assertEqual(ready.get("engine_version"), cici_version)
         self.assertEqual(ready.get("settings"), {"self_tools": False, "team": False,
                                                  "computer_use": False})
-        self.assertEqual(ready.get("tools"), ["py", "elf_evidence", "skills"])
+        self.assertEqual(ready.get("tools"), ["files", "py"])
         self.assertEqual((ws / "note.txt").read_text(encoding="utf-8"), "hello")
         self.assertEqual(built_ws[0], ws)
         # 模板目录保持原样（没被改）

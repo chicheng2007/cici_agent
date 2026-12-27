@@ -52,10 +52,11 @@
 | `0.2.0` | 2026-12-08 | 内核评审（Cici内核评审意见与可行方案.md）落地。骨架未动，只修正确性、返回顺序、 |
 | `0.1.0` | 2026-12-08 | - 内核 cici/core/kernel.py：单线程多轮循环，run(Task) / resume(path) / request_stop() 三个入口。 |
 
-## CTF 版 Cici（agent 线，当前 v0.52.2）
+## CTF 版 Cici（agent 线，当前 v0.52.3）
 
 | 版本 | 日期 | 更新说明 |
 |---|---|---|
+| `0.52.3` | 2026-12-27 | 通用工作区会话（`drivers/general.py`）：`chat` 与单智能体 `bridge` 新会话改用通用提示词（任务类型分流：编程/算法/数据分析/写作；简单问题直接答；区分事实·推断·未验证）与通用压缩摘要（保留用户约束/关键决策/实际进展）；不再对工具输出追加专项注记；默认工具 `files,py`（+ 基础 `exec`）；`--check` 改为只匹配本轮助手回答正文的字面标记（用户输入/工具输出/带 tool_calls/上一轮都不算，不执行命令）；旧会话按系统提示自动识别沿用原模式；`run` 流程不变。补测 `test_general.py` 9 条；测试 586 → 595。 |
 | `0.52.2` | 2026-12-27 | 性能/稳健性（ChatGPT 6.3 Astra 改）：会话恢复单遍读取并复用记录水位（`resume_state` 贯穿 `Kernel.resume` / `context.initial_messages` / `Recorder(state=)`）；`read_events` 流式迭代 `_iter_events`、`load_meta` 找到身份行即返回；`run_once` 主线程 SIGINT 软停（`request_stop`）+ 落盘后抛 KeyboardInterrupt 交 CLI 转 130；不再把 `CICI_FLAG` 写进宿主 env；pty 走 `clean_env`；回收子进程管道 / HTTP 错误响应 / MCP 握手失败关闭。测试 579 → 586（+7 `test_perf_0522.py`）。 |
 | `0.52.1` | 2026-12-25 | perf(core)：`record.py` 流式改造（外部提交收编）—— `Recorder` 启动只扫 meta/epoch/seq 高水位（`_scan_metadata`），`read_events` 逐行流式，`load_state` 的 `_meta_of` 只算一次；行为等价；新增 `test_record_scan.py` 3 条；测试 579。 |
 | `0.52.0` | 2026-12-24 | 主 agent 真正自主分派：`Kernel.set_system_suffix` 运行中追加/撤销系统规则（改写 `msgs[0]`，切换时一次，缓存失效一次可接受）；`TEAM_SYSTEM_RULES` 进 system prompt 取代 inbox 提示（第一步就 team_spawn、点名 N 个起 N 个、结论前必须 verify、别回答没有开 agent 的能力）；`/settings` 开 Agent Team 即进入团队模式（设置即模式）；`/team on/off` 同样设 suffix；`make_kernel`/`do_resume` 补设规则；队友上限默认 4 → 8，`CICI_TEAM_MAX` 可覆盖；AgentUI v0.24.4 设置/READY 同步 `_team_mode`；测试 576。 |

@@ -14,7 +14,8 @@ from pathlib import Path
 from ... import __version__ as cici_version
 from ... import providers
 from ...core import Budget, OpenAILLM, Recorder, Task
-from ...drivers import annotate_tool_result, assemble, compact, make_check, system_prompt
+from ...drivers import annotate_tool_result, assemble, make_check, system_prompt
+from ...drivers import general
 from ...drivers.team import TeamManager
 from ...mcp import McpHub, load_config
 from ...skills import SkillBook, load_skills
@@ -141,7 +142,7 @@ class Session:
         })
         raw_tools = getattr(args, "tools", None)
         if raw_tools is None:
-            raw_tools = "py,elf_evidence,skills"
+            raw_tools = "files,py"
         initial_sel = clean_tools(raw_tools)
         self.initial_sel = initial_sel
         self.tool_rt = ToolRuntime(specs_all, dispatch_all, self.state, _emit,
@@ -289,12 +290,10 @@ class Session:
         _, prompt_specs = self.tool_rt.specs_for(sel)
         k, hooks = assemble.build_kernel(
             llm=self.llm, dispatch=self.tool_rt.dispatch, tools=[],
-            system=system_prompt(self.ws, has_skills=bool(len(self.skill_book)),
-                                 tools=prompt_specs, model=self.model,
-                                 provider=self.provider, wsl=(os.name == "nt")),
+            system=general.system_prompt(self.ws, tools=prompt_specs, wsl=(os.name == "nt")),
             recorder=rec, on_event=self.forward_event, inbox=self.inbox, interactive=True,
             opts=assemble.Assemble(model=self.model, ws=self.ws, facts_cwd=str(self.ws),
-                                   after_dispatch=annotate_tool_result),
+                                   general_chat=True),
         )
         self.state["hooks"] = hooks
         self.state["compactor"] = hooks["compactor"]
@@ -445,6 +444,7 @@ class Session:
         self.rec = Recorder(r["transcript"], model=self.model,
                             state=r.get("resume_state"))
         _, prompt_specs = self.tool_rt.specs_for(self.state["tools"])
+        general_chat = general.is_general_prompt(r["system"])
         self.kernel, hooks = assemble.build_kernel(
             llm=self.llm, dispatch=self.tool_rt.dispatch, tools=[],
             system=r["system"] or system_prompt(
@@ -453,8 +453,8 @@ class Session:
             recorder=self.rec, on_event=self.forward_event, inbox=self.inbox,
             interactive=True,
             opts=assemble.Assemble(model=self.state.get("model") or self.model, ws=self.ws,
-                                   facts_cwd=str(self.ws),
-                                   after_dispatch=annotate_tool_result),
+                                   facts_cwd=str(self.ws), general_chat=general_chat,
+                                   after_dispatch=None if general_chat else annotate_tool_result),
         )
         self.state["hooks"] = hooks
         self.state["compactor"] = hooks["compactor"]
@@ -469,7 +469,8 @@ class Session:
         try:
             result = self.kernel.resume(
                 r["transcript"],
-                Task(instruction="", success=make_check(r["expect"] or None)),
+                Task(instruction="", success=(general.answer_check(r["expect"])
+                                              if general_chat else make_check(r["expect"] or None))),
                 resume_state=r.get("resume_state"))
         except Exception as e:
             _emit({"kind": "fatal", "data": {
@@ -568,7 +569,7 @@ class Session:
             result = self.kernel.run(Task(
                 instruction=self.instruction,
                 workspace=self.ws,
-                success=make_check(self.args.check) if self.args.check else None,
+                success=general.answer_check(self.args.check),
                 budget=self.budget,
             ))
         except Exception as e:          # 桥不能把 traceback 甩给前端

@@ -1,8 +1,8 @@
 # Cici 内核文档
 
-> 版本：ctf v0.52.2（2026-12-27）
+> 版本：ctf v0.52.3（2026-12-27）
 > 对应代码：`cici/core/kernel.py`、`cici/core/context.py`、`cici/core/guards.py`、`cici/core/llm.py`、`cici/core/events.py`、`cici/core/record.py`
-> 测试：`tests/ctf/unit`（586 用例，其中 `unit/core` 160；`cd ctf && python3 -m unittest discover -s ../tests/ctf/unit`）
+> 测试：`tests/ctf/unit`（595 用例，其中 `unit/core` 160；`cd ctf && python3 -m unittest discover -s ../tests/ctf/unit`）
 
 **0.4.3 相对 0.4.2**：代码审核（`Cici内核v0.4.2代码审核.md`）的 F1–F4。三条都是上一轮 fix 只覆盖主路径：
 合成 id 跨进程撞名、`<tool_call>` / `Action:` 两条语法把 envelope 当参数、同一段多孤儿顺序颠倒。
@@ -30,7 +30,7 @@ cici/
 │   ├── context.py  历史不变量（heal / verify / units / check_rewrite）+ 压缩应用 apply_before_call + 初始消息
 │   ├── guards.py   L1 RepeatGuard / L2 StageReview / L3 Stagnation + call_sig / looks_failed / cmd_signature
 │   └── llm.py / events.py / record.py
-├── drivers/     ctf（判据 / prompt / writeup / 脱困）、compact（上下文压缩）、assemble（Kernel 唯一装配点）
+├── drivers/     general（通用提示词、回答判据与摘要规则）、ctf（判据 / prompt / writeup / 脱困）、compact（上下文压缩）、assemble（Kernel 唯一装配点）
 ├── tools/       工具层
 ├── cli/         runner / bridge/（protocol / tools / workspace / session）/ chat / main / multi / bench / config / probe
 ├── providers.py 模型供应商 / 密钥 / 上下文窗口 / 价格知识（无 CLI 依赖）
@@ -597,6 +597,7 @@ tests/ctf/unit/core/test_interactive_solved.py      3 条：交互式 solved 不
 tests/ctf/unit/core/test_state_facts.py             3 条：压缩后注入宿主状态
 tests/ctf/unit/core/test_system_suffix.py           4 条：set_system_suffix 运行中追加/撤销/resume（v0.52.0）
 tests/ctf/unit/core/test_record_scan.py             3 条：_scan_metadata 与全量一致 / 缺文件与 _safe_int / Recorder 续写继承高水位（v0.52.1）
+tests/ctf/unit/drivers/test_general.py              9 条：通用提示词/is_general_prompt/answer_check（用户输入与工具输出不算）/SUMMARY_PROMPT（v0.52.3）
 ```
 
 其余内核相关测试分布在 `tests/ctf/unit/`（kernel 薄委托 / assembly / compact / bridge / chat 等）

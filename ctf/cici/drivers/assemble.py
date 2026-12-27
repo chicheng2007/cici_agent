@@ -31,6 +31,7 @@ class Assemble:
     budget_wrapup: bool = True
     strict_resume: bool = False
     keep_last_units: int = 0
+    general_chat: bool = False  # 仅通用会话启用独立摘要策略
 
 
 def build_kernel(*, llm, dispatch, system: str, tools: list[dict] | None = None,
@@ -41,7 +42,8 @@ def build_kernel(*, llm, dispatch, system: str, tools: list[dict] | None = None,
     compactor = None
     if o.compact:
         compactor = _compact.Compactor(
-            llm, context_tokens=CONTEXT_TOKENS.get(o.model, 128_000))
+            llm, context_tokens=CONTEXT_TOKENS.get(o.model, 128_000),
+            general_chat=o.general_chat)
     box: dict[str, Any] = {}
     facts_cwd = o.facts_cwd or str(o.ws)
 

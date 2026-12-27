@@ -368,7 +368,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("chat", help="交互式对话（模型答完等你下一句）")
     p.add_argument("--task", help="开场白（不给就等输入）")
     p.add_argument("--workdir", default=".", help="在哪个目录干活")
-    p.add_argument("--check", help="可选的自动验收命令（退出码 0 即成功）")
+    p.add_argument("--check", help="可选的成功标记文本（子串匹配，不执行命令）")
     p.add_argument("--model", default=None,
                    help="模型（默认取 .env 的 CICI_MODEL，再退回 deepseek-flash）")
     p.add_argument("--tag", help="run 目录名")
@@ -393,14 +393,14 @@ def build_parser() -> argparse.ArgumentParser:
                    help="模型（默认取 .env 的 CICI_MODEL，再退回 deepseek-flash）")
     p.add_argument("--tag")
     p.add_argument("--task", default="")
-    p.add_argument("--check")
+    p.add_argument("--check", help="可选的成功标记文本（子串匹配，不执行命令）")
     p.add_argument("--steps", type=int, default=None,
                    help="步数上限（默认不限；0 或负数 = 不限）")
     p.add_argument("--cost", type=float, default=None, help="成本上限，元（默认不限）")
     p.add_argument("--seconds", type=float, default=None, help="时间上限，秒（默认不限）")
     p.add_argument("--multi", type=int, default=0,
                    help="多 solver 并行下注（N>=2 启用，默认关）：每 solver 一个方向卡+独立 tag/别名，先出 flag 即软停其他")
-    p.add_argument("--tools", default="py,elf_evidence,skills",
+    p.add_argument("--tools", default="files,py",
                    help="初始工具开关（逗号分隔；可选 files,py,elf_evidence,disasm,http,pty,skills,mcp；exec 永远在）")
     p.add_argument("--mcp-config", default=None,
                    help="MCP 服务器配置（.yaml/.yml/.json；默认读 ctf/mcp_servers.yaml；"

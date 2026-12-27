@@ -2,6 +2,14 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本约定见 `VERSIONING.md`。
 
+## [0.52.3] - 2026-12-27
+
+- `chat` 与单智能体 `bridge` 新会话改用独立的通用提示词和摘要规则，区分建议、修改与验证结果；不再对工具输出追加专项提示。历史记录沿用原系统提示，`run` 不变。
+- `chat` 和 `bridge` 默认启用文件工具与 Python，保留基础 `exec`；`bridge` 仍可显式选择工具。
+- 修正交互会话 `--check` 的误判及帮助文案：只在本轮助手回答正文匹配非空标记，不执行命令。
+
+补测：`tests/ctf/unit/drivers/test_general.py` 9 条（`general.system_prompt` 标记/cwd/WSL 提示、`is_general_prompt` 对 CTF 提示与 None 判否、`answer_check` 只认最后一条无 tool_calls 的助手回答——用户输入/tool 输出/带 tool_calls/上一轮都不算、`Kernel` 里 `--check` 命中才 solved、`SUMMARY_PROMPT` 含用户约束与已验证/未验证）。ctf unittest 586 → 595，agentui 144、pytest 373、Cici-core v2 277（+11 subtests）不变。
+
 ## [0.52.2] - 2026-12-27
 
 - CLI 和 bridge 恢复会话时共享同一次 JSONL 扫描的消息、身份和计数器；`load_meta` 找到身份行即返回。默认 `load_state()` 的字段不变。

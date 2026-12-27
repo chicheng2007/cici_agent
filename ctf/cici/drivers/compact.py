@@ -85,8 +85,10 @@ class Compactor:
     """before_call 钩子：超阈值时返回压缩后的新历史，否则原样返回同一个 list。"""
 
     def __init__(self, llm, *, context_tokens: int = 128_000,
-                 reserve: int = 16_384, keep_recent: int = 20_000) -> None:
+                 reserve: int = 16_384, keep_recent: int = 20_000,
+                 general_chat: bool = False) -> None:
         self.llm = llm
+        self.general_chat = general_chat
         self.context_tokens = context_tokens
         self.reserve = reserve
         self.keep_recent = keep_recent
@@ -143,7 +145,11 @@ class Compactor:
                 prev_summary = m["content"]
 
         transcript = _flatten(old_msgs)
-        prompt = (_UPDATE_PROMPT if prev_summary else _INITIAL_PROMPT)
+        if self.general_chat:
+            from .general import SUMMARY_PROMPT
+            prompt = SUMMARY_PROMPT
+        else:
+            prompt = _UPDATE_PROMPT if prev_summary else _INITIAL_PROMPT
         if prev_summary:
             prompt += f"\n【上一份摘要】\n{prev_summary}\n"
         prompt += f"\n【{'新消息' if prev_summary else '更早的对话'}】\n{transcript}\n"
