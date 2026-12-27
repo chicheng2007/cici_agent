@@ -13,14 +13,14 @@ from pathlib import Path
 from typing import Optional
 
 from rich.markup import escape
-from textual import on
+from textual import events, on
 from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, VerticalScroll
 from textual.message import Message
 from textual.widgets import Markdown, Static
 
-from . import __version__, envfile, protocol
+from . import __version__, clipboard, envfile, protocol
 from .backend import Backend
 from .menus import SUGGEST_VISIBLE, Menu, suggest_window
 from .runs_list import list_runs
@@ -704,6 +704,48 @@ class AgentUI(App):
     def _tick_tip(self) -> None:
         self._tip_idx = (self._tip_idx + 1) % len(FEATURE_TIPS)
         self._refresh_tip()
+
+    def _tip_flash(self, msg: str) -> None:
+        """在 #tip 行短暂显示一条提示（下一次 _tick_tip 会把它换回轮播）。"""
+        try:
+            self.query_one("#tip", Static).update(f"[{DIM}]{escape(msg)}[/]")
+        except Exception:
+            pass
+
+    def on_mouse_release(self, event: events.MouseRelease) -> None:
+        """鼠标松开：有选中的文本就自动复制（OSC 52 + 系统剪贴板兜底）。"""
+        try:
+            text = self.screen.get_selected_text()
+        except Exception:
+            text = None
+        if text and text.strip():
+            self._copy_selection(text)
+
+    def _copy_selection(self, text: str) -> None:
+        try:
+            self.copy_to_clipboard(text)        # OSC 52
+        except Exception:
+            pass
+        clipboard.write_clipboard(text)         # 系统剪贴板兜底（Windows/WSL）
+        self._tip_flash(f"✓ 已复制 {len(text)} 字")
+
+    def on_click(self, event: events.Click) -> None:
+        if getattr(event, "button", 1) != 3:      # 只认右键
+            return
+        text = clipboard.read_clipboard()
+        if not text:
+            self._sys(f"[{DIM}]剪贴板为空，或读不到系统剪贴板[/]")
+            return
+        w = self.focused
+        if isinstance(w, HistoryInput):
+            w.value = (w.value or "") + text
+        elif isinstance(w, ChatInput):
+            w.insert(text)                         # 光标处插入（TextArea.insert）
+        else:
+            self._entry().insert(text)
+            self._entry().focus()
+        self._tip_flash(f"✓ 已粘贴 {len(text)} 字")
+        event.stop()
 
     def _check_update(self) -> None:
         if os.environ.get("AGENTUI_NO_UPDATE_CHECK") == "1":

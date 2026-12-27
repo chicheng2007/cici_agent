@@ -542,6 +542,9 @@ def test_feature_tip_rotates():
     async def run():
         async with app.run_test(size=(100, 30)) as pilot:
             await pilot.pause()
+            app._tip_timer.pause()          # 测试里手动 tick，避免 6s 定时器偶发抢先
+            app._tip_idx = 0
+            app._refresh_tip()
             tip = app.query_one("#tip", Static)
             assert FEATURE_TIPS[0] in str(tip.content)
             assert "/ctf" in FEATURE_TIPS[0]
@@ -1905,6 +1908,70 @@ def test_done_line_shows_elapsed_and_cost():
     _run(run())
 
 
+def test_mouse_right_click_pastes_clipboard(monkeypatch):
+    from agentui import clipboard
+    monkeypatch.setattr(clipboard, "read_clipboard", lambda: "hello")
+    backend = ScriptedBackend()
+    app = AgentUI(backend=backend)
+
+    async def run():
+        async with app.run_test(size=(100, 30)) as pilot:
+            await pilot.pause()
+            entry = app.query_one("#entry", ChatInput)
+            entry.value = ""
+            entry.focus()
+            await pilot.pause()
+            await pilot.click("#entry", button=3)
+            await pilot.pause()
+            assert "hello" in entry.text
+            assert "已粘贴" in str(app.query_one("#tip", Static).content)
+
+    _run(run())
+
+
+def test_mouse_right_click_empty_clipboard(monkeypatch):
+    from agentui import clipboard
+    monkeypatch.setattr(clipboard, "read_clipboard", lambda: "")
+    app = AgentUI(backend=ScriptedBackend())
+
+    async def run():
+        async with app.run_test(size=(100, 30)) as pilot:
+            await pilot.pause()
+            entry = app.query_one("#entry", ChatInput)
+            entry.value = "abc"
+            entry.focus()
+            await pilot.pause()
+            await pilot.click("#entry", button=3)
+            await pilot.pause()
+            assert entry.text == "abc"
+            texts = [str(s.content) for s in app.query(Static)]
+            assert any("剪贴板为空" in t for t in texts)
+
+    _run(run())
+
+
+def test_mouse_selection_auto_copies(monkeypatch):
+    from agentui import clipboard
+    calls: list[str] = []
+    writes: list[str] = []
+    app = AgentUI(backend=ScriptedBackend())
+
+    async def run():
+        async with app.run_test(size=(100, 30)) as pilot:
+            await pilot.pause()
+            monkeypatch.setattr(app.screen, "get_selected_text", lambda: "XYZ")
+            monkeypatch.setattr(app, "copy_to_clipboard", lambda t: calls.append(t))
+            monkeypatch.setattr(clipboard, "write_clipboard",
+                                lambda t: writes.append(t) or True)
+            app.on_mouse_release(None)
+            await pilot.pause()
+            assert calls == ["XYZ"]
+            assert writes == ["XYZ"]
+            assert "已复制 3 字" in str(app.query_one("#tip", Static).content)
+
+    _run(run())
+
+
 def test_settings_row_renders_computer_use(tmp_path, monkeypatch):
     from agentui import settings
     monkeypatch.setattr(settings, "SETTINGS_PATH", tmp_path / "settings.json")
@@ -1928,6 +1995,9 @@ def test_tips_setting_can_disable_rotation(tmp_path, monkeypatch):
     async def run():
         async with app.run_test(size=(100, 30)) as pilot:
             await pilot.pause()
+            app._tip_timer.pause()
+            app._tip_idx = 0
+            app._refresh_tip()
             tip = app.query_one("#tip", Static)
             assert "💡" in str(tip.content)
             row = app._settings_row(3, "tips", True)

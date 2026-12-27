@@ -16,6 +16,7 @@ cici_agentui/
 │   ├── envfile.py         # ctf/.env 文本读写（/login 用，保注释保顺序）
 │   ├── runs_list.py       # 列出 ctf/runs 可续跑记录（/resume 菜单，纯函数）
 │   ├── settings.py        # ~/.cici_tui_settings.json 读写（self_tools / team / computer_use / tips / tools，原子写）
+│   ├── clipboard.py       # 系统剪贴板读写（Windows/WSL/macOS/Linux 兜底）
 │   ├── backend.py         # Backend 抽象接口（start/send/cancel/set_budget/shutdown）
 │   ├── adapters/          # 后端翻译层（核心不知道它们的存在）
 │   │   ├── subprocess_jsonl.py  # 通用子进程适配器：任何会说本协议的命令都能接
@@ -99,6 +100,8 @@ agent 干活期间（忙线）也可以直接发消息 = **插话**：消息立�
 顶栏 `#mode` 当前模式：`通用` / `⚑ CTF`，有协作时追加 ` · 团队` 或 ` · 蜂群×N`（`/settings` 开 team、`/team on`、`/multi N`、`/ctf on` 即时更新；合并原 team/ctf 两个徽标）。
 快捷键：`enter` 发送 · `↑↓` 历史/候选（多行时光标先走，到首/末行才翻历史）· `Tab` 补全 ·
 `esc` 中断（空闲连按两次退出）· `Ctrl+Q` 退出 · `Ctrl+C` 复制选中文字（`Ctrl+A` 全选或鼠标拖选后用）。
+鼠标：划选文本松开即自动复制（OSC 52 + 系统剪贴板兜底，`#tip` 显示 `✓ 已复制 N 字`）；
+右键粘贴剪贴板内容到当前输入框（`Ctrl+C` 复制照旧）。
 
 启动时会后台检查更新（不阻塞界面，设 `AGENTUI_NO_UPDATE_CHECK=1` 可关闭）——三态：
 - **落后**：transcript 提示「⬆ 有新版本（落后 N 个提交）—— 输入 /update 更新」，并在顶栏显示 `⬆`；
@@ -205,6 +208,6 @@ AgentUI(backend=MyBackend()).run()
 python -m pytest tests/ -q
 ```
 
-当前 154 条（protocol 20 + adapters 19 + pilot 冒烟 65 + update 8 + commands 13 + envfile 5 + menus 8 + multiline 6 + timer 3 + perf 7）。
+当前 161 条（protocol 20 + adapters 19 + pilot 冒烟 68 + update 8 + commands 13 + envfile 5 + menus 8 + multiline 6 + timer 3 + perf 7 + clipboard 4）。
 
 License: MIT，见仓库根 [LICENSE](../LICENSE)。

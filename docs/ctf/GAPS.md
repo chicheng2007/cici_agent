@@ -16,6 +16,7 @@
 
 ## 已补（近期落地，均有 commit / CHANGELOG 佐证）
 
+- **TUI 鼠标增强** → AgentUI v0.26.0（`clipboard.py` 系统剪贴板读写兜底：Windows/WSL PowerShell、macOS pbcopy/pbpaste、Wayland wl-paste/wl-copy、X11 xclip；划选文本松开即自动复制（OSC 52 + 兜底，#tip 闪现「✓ 已复制 N 字」）；右键粘贴剪贴板到当前输入框；agentui 测试 161）
 - **TUI 交互增强** → AgentUI v0.25.1（命令候选 `Enter` 直接执行当前高亮项；输入框上方 `#tip` 功能提示行每 6 秒轮播一条 `FEATURE_TIPS`，`/settings` 第四项 `tips` 可关（默认开）；去掉 Ctrl+J 换行（与 Shift+Enter 重复）；agentui 测试 154）
 - **TUI 顶栏当前模式 `#mode`** → v0.53.0 / AgentUI v0.25.0（合并原 `#team` / `#ctf` 徽标为单个 `#mode`：工作模式 `通用` / `⚑ CTF` + 协作模式 ` · 团队` / ` · 蜂群×N`；`/ctf`、`/team`、`/multi`、`/settings`、READY 即时刷新；agentui 测试 150）
 - **主 agent 真正自主分派（团队规则进 system prompt）** → v0.52.0（`Kernel.set_system_suffix` 运行中改写 `msgs[0]` 追加/撤销规则，只有模式切换时改一次；`TEAM_SYSTEM_RULES` 取代 inbox 提示进 system prompt（必须第一步 team_spawn、点名 N 个管 N 个、结论前必须 verify）；`/settings` 开 Agent Team 即进入团队模式（设置即模式）并挂工具/写规则；`/team on/off` 同样设 suffix；`make_kernel`/`do_resume` 补设规则；队友上限默认 8 + `CICI_TEAM_MAX`；AgentUI v0.24.4 设置/READY 同步 `_team_mode`）
