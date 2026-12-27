@@ -16,13 +16,13 @@ def _parser() -> argparse.ArgumentParser:
         description='一次性、断网的 Docker shell/Python 任务沙箱。',
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
-    parser.add_argument('--image', default=DockerConfig.image,
-                        help='本地 Docker image tag')
     sub = parser.add_subparsers(dest='action', required=True)
     build = sub.add_parser('build', help='构建本地运行镜像')
-    build.add_argument('--image', dest='build_image', default=None,
-                       help='覆盖根级 --image')
+    build.add_argument('--image', default=DockerConfig.image,
+                       help='本地 Docker image tag')
     run = sub.add_parser('run', help='执行一次任务；容器随后删除')
+    run.add_argument('--image', default=DockerConfig.image,
+                     help='本地 Docker image tag')
     run.add_argument('--language', choices=('shell', 'python'), default='shell')
     run.add_argument('--command', required=True,
                      help='shell 命令，或 --language python 时 input/ 下脚本路径')
@@ -39,7 +39,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = _parser()
     args = parser.parse_args(argv)
     try:
-        config = DockerConfig(image=getattr(args, 'build_image', None) or args.image)
+        config = DockerConfig(image=args.image)
         if args.action == 'build':
             build_image(config)
             print(f'镜像已构建：{config.image}')

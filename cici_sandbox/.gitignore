@@ -1,6 +1,8 @@
 __pycache__/
+*.py[cod]
+.env
+.env.*
 input/*
 !input/.gitkeep
-output/
-*.log
-.env*
+output/*
+!output/.gitkeep

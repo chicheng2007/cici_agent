@@ -47,7 +47,7 @@ python -m cici_sandbox run --language python --command summary.py --file summary
 | `--export PATH` | 从 `/work` 取回一个普通文件，可重复，保留子目录 |
 | `--timeout SECONDS` | 任务时间限制，默认 30 秒，范围 0.1–60 秒 |
 | `run --build` | 本次运行前重新构建镜像 |
-| `--image TAG` | 放在子命令前，指定本项目构建的兼容镜像标签 |
+| `build --image TAG` / `run --image TAG` | 指定本项目构建的兼容镜像标签（默认 `cici-generic-sandbox:local`） |
 
 CLI 退出码：`0` 成功，`1` 任务失败、超时或导出失败，`2` 参数、Docker、协议或宿主文件错误。任务的实际退出码见 `exit_code`。`truncated` 表示输出被截断，`timed_out` 表示任务超时。宿主层错误写入 stderr。若要由其他程序调用，优先使用 Python API，避免宿主 Shell 解析引号。
 
