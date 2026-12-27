@@ -83,6 +83,18 @@ TEAM_SYSTEM_RULES = (
     "4) 队友结论以工具结果返回，最终由你汇总；team_status 可查看队友。\n"
     "5) 别回答“没有开 agent 的能力”——team_spawn 就在你的工具列表里。")
 
+SPEC_PROVIDER = {"type": "function", "function": {
+    "name": "provider",
+    "description": "配置模型供应商（仅开发者模式挂出）。"
+                   "action=models：拉取某端点可用模型列表（用传入 base_url/api_key，缺省用当前配置）；"
+                   "action=set：写入 ctf/.env（CICI_BASE_URL / CICI_API_KEY / CICI_MODEL，只写给了的）并立即切换当前会话模型"
+                   "（给了 api_key 时返回里只回显 sk-****后4位）。",
+    "parameters": {"type": "object", "required": ["action"],
+                   "properties": {"action": {"type": "string"},
+                                  "base_url": {"type": "string"},
+                                  "api_key": {"type": "string"},
+                                  "model": {"type": "string"}}}}}
+
 
 def _clean_tools(sel) -> list[str]:
     if isinstance(sel, str):
@@ -132,6 +144,8 @@ class _ToolRuntime:
                          if (s.get("function") or {}).get("name") == "window"]
             if win_specs:
                 specs = specs + win_specs[:1]
+        if self.state.get("settings", {}).get("dev"):
+            specs = specs + [SPEC_PROVIDER]
         return clean, specs
 
     def apply(self, sel, kernel, notify: bool = True) -> str:
@@ -150,6 +164,8 @@ class _ToolRuntime:
                 + f"（{len(specs)} 个）")
 
     def dispatch(self, name, args):
+        if name == "provider":
+            return self._provider(args)
         if name in ("team_spawn", "team_status"):
             tm = self.state.get("team")
             if tm is None:
@@ -171,6 +187,15 @@ class _ToolRuntime:
             self.emit({"kind": "status", "data": {"text": msg}})
             return msg
         return self.dispatch_all(name, args)
+
+    def _provider(self, args) -> str:
+        fn = self.state.get("provider_fn")
+        if fn is None:
+            return "provider: 开发者模式未就绪"
+        try:
+            return str(fn(args if isinstance(args, dict) else {}))
+        except Exception as e:
+            return f"provider: {type(e).__name__}: {e}"
 
     def _save_skill(self, args) -> str:
         args = args if isinstance(args, dict) else {}
@@ -225,10 +250,10 @@ class _ToolRuntime:
 
 
 def _handle_setting(state: dict, key: str, on: bool, apply_tools, emit=None) -> bool:
-    if key not in ("self_tools", "team", "computer_use"):
+    if key not in ("self_tools", "team", "computer_use", "dev"):
         return False                     # 未知键忽略（向前兼容）
     state.setdefault("settings", {})[key] = bool(on)
-    if key in ("team", "computer_use"):
+    if key in ("team", "computer_use", "dev"):
         if emit is not None:
             emit({"kind": "status", "data": {"text": f"{key} = {'开' if on else '关'}"}})
         return True

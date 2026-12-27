@@ -1,6 +1,6 @@
 # Cici 工具层设计
 
-> 对应 ctf v0.52.2（2026-12-27），**已实现**（`cici/tools/`；工具层单测 `tests/ctf/unit/tools/`）
+> 对应 ctf v0.54.0（2026-12-27），**已实现**（`cici/tools/`；工具层单测 `tests/ctf/unit/tools/`）
 > 关联：`KERNEL.md`（内核契约）、`PLAN.md`（产品方案）
 > 目标：四个工具足够 CTF，输出格式保证国模能读懂且不会撑爆上下文。
 
@@ -80,6 +80,28 @@ body（非空、≤ 32KB），写 frontmatter（name/when/tags）+ 正文到用�
   收工与进度走 `status`；
 - 上限默认 8 个队友（`CICI_TEAM_MAX` 正整数可覆盖，显式 `max_members=0` 仍禁用）、默认 12 步；产物：
   `runs/<tag>-team.json`（成员/状态/步数/花费/摘要）与 `runs/<tag>-t{i}/transcript.jsonl`。
+
+### 开发者模式（`provider` 工具，v0.54.0）
+
+- **默认关**：TUI `/settings` 打开 `dev`「开发者模式」（`{"type":"setting","key":"dev","on":true}`）；
+  bridge `_handle_setting` 写 `settings.dev` 并回 `dev = 开/关`，`on_setting("dev")` 重算 kernel 工具；
+  `ToolRuntime.specs_for` 在 `settings.dev` 为真时追加 `provider` spec；READY 的 `settings` 带 `dev: false`。
+- **工具**：`provider(action, base_url?, api_key?, model?)`
+  - `action=models`：用传入 `base_url`/`api_key`（缺省取当前 `.env`/provider 配置）调
+    `providers.list_models`（GET `{base}/models` Bearer；默认过滤 embed/embedding/tts/asr/rerank/whisper/
+    wanx/paraformer/cosyvoice/stable-diffusion/dall-e 等非聊天模型）；返回「可用模型（N 个，base_url）」+
+    最多 40 个 id（当前模型标 `●`），多于 40 个给剩余数量提示。
+  - `action=set`：校验 `base_url` 须 `http(s)://`；把给了的 `base_url` / `api_key` / `model` 写入
+    `ctf/.env`（`CICI_BASE_URL` rstrip `/`、`CICI_API_KEY`、`CICI_MODEL`；只给 url/key 没给 model 时把
+    `CICI_MODEL` 清空并拉一次模型清单让模型自己选，不再自动切模型）；给了 model 时按新 env 重建 LLM
+    （`OpenAILLM`）并 `assemble.swap_llm` 挂到 kernel/compactor，立即生效；返回
+    `已切换：provider=… · model=… · base_url=…`，若传了 api_key 只回显 `前4****后4`（长度 ≤8 回 `****`），
+    不回显完整 key。
+  - 未知 action → `provider: 未知 action（可选 models / set）`。
+- **安全提示**：`api_key` 会作为工具参数进入对话记录（transcript）与模型上下文；只在可信环境打开开发者模式，
+  用完在 `/settings` 关掉。`.env` 本身在 `.gitignore` 里不会被提交。
+- `providers.list_models` 错误映射：401/403 → key 无效或无权限；404 → 该端点不支持 `/models`；超时 → 超时；
+  坏 JSON / 无 data/models → `ProviderError`。`cici/envfile.py` 写入用 tmp + `os.replace` 原子替换。
 
 ### Computer Use（`window` 工具）
 
@@ -493,7 +515,7 @@ kernel = Kernel(llm=llm, dispatch=dispatch, tools=specs, ...)
 | `cici/tools/win_uia_host.ps1` | 纯 ASCII PowerShell 5.1 UIA 宿主：JSON 行协议 + list/focus/tree/invoke/setval/type/keys/clip/click/shot；树预算/折叠/q 过滤/模态标记（v0.50.0） |
 | `cici/tools/window_tool.py` | `window` 工具：9 动作、树/列表渲染、invoke/click/type/key 后 delta 校验、剪贴板恢复、6KB 截断（v0.50.0，仅 Windows，`/settings` computer_use 门控） |
 
-测试：全量在 `tests/ctf/`（unittest 603 + pytest 373 = 976 passed；agentui 161 另算；PTY 仅 POSIX）；
+测试：全量在 `tests/ctf/`（unittest 616 + pytest 373 = 989 passed；agentui 168 另算；PTY 仅 POSIX）；
 工具层单测在 `tests/ctf/unit/tools/`（含 `test_win_host.py` 假进程注入、`test_window_tool.py` 假 host），
 不经内核、直接调 dispatch。
 演示：`python3 tests/ctf/scripts/demo_tools.py`。

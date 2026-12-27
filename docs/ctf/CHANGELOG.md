@@ -2,6 +2,21 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本约定见 `VERSIONING.md`。
 
+## [0.54.0] - 2026-12-27
+
+**feat(provider)：`/login` 自动拉模型 + `/settings` 开发者模式 `provider` 工具 —— `providers.list_models(base_url, api_key, chat_only=True)`（GET `{base}/models` Bearer，容忍 `data[].id` 与 `models[].id/name`，过滤 embed/tts/rerank/whisper/wanx/cosyvoice/dall-e 等非聊天模型；401/403 → key 无效或无权限、404 → 端点不支持 /models、超时/坏 JSON → `ProviderError`）；新增 `ctf/cici/envfile.py`（parse/set_var/write_var/read_configured，默认 `ROOT/.env`，保留注释顺序、tmp+replace 原子写）；bridge 新增 `SPEC_PROVIDER` 工具（`settings.dev` 门控，`action=models` 拉模型清单 / `action=set` 写 `.env` 的 CICI_BASE_URL/CICI_API_KEY/CICI_MODEL 并立即 `_reload_llm` swap kernel+compactor，返回 key 只回显前4+****+后4；只给 url/key 时清 CICI_MODEL 并回模型清单）；`_handle_setting` 认 `dev`（写 settings + `dev = 开/关`）；Session `on_provider` / `_reload_llm` / `_mask_key`，`on_setting("dev")` 刷新工具，READY settings 带 `dev:false`。AgentUI v0.27.0：新增 `models_fetch.fetch_models`；`/login` 自定义端点填完 URL+key 后后台拉模型清单弹菜单选默认（失败退回手输 CICI_MODEL），预设平台保存 key 后也试拉（失败维持现状）；`/settings` 第五项「开发者模式」（默认关，打开后 bridge 挂 provider 工具）。**
+ctf unittest 603 → 616（+13：test_providers_models 4 + test_envfile 3 + test_bridge 2 + test_bridge_session 4），agentui 161 → 168（+7：test_models_fetch 4 + smoke 3），pytest 373、Cici-core v2.0.0 277（+11 subtests）不变。
+
+### 新能力
+
+- `ctf/cici/providers.py`：`ProviderError`；`list_models(base_url, api_key, *, timeout=10.0, chat_only=True)` 解析/过滤/错误映射
+- `ctf/cici/envfile.py`：`.env` 读写（`parse` / `set_var` / `write_var` 原子写 / `read_configured`；默认路径 `providers.ROOT / ".env"`；value 去 CR/LF）
+- `ctf/cici/cli/bridge/tools.py`：`SPEC_PROVIDER`；`specs_for` 在 `settings.dev` 时追加；`dispatch("provider")` → `_provider` → `state["provider_fn"]`（未就绪回错误文本）；`_handle_setting` 认 `dev`
+- `ctf/cici/cli/bridge/session.py`：state 两处 settings 加 `"dev": False`；prepare 注入 `state["provider_fn"] = self.on_provider`；`_mask_key` / `_reload_llm` / `on_provider`（models / set / 未知 action / base_url 校验）；`on_setting("dev")` 调 `_refresh_tools`
+- `cici_agentui` v0.27.0：`models_fetch.py`（独立 `fetch_models`，同过滤规则，失败 RuntimeError）；`PLATFORM_BASE` 五个预设端点；`/login` 自定义 `c_key` 后台拉模型 → 成功弹 `login-models` 菜单写 `CICI_MODEL`（自定义同时写回 URL/key），失败提示并保留手输 `c_model`；预设 `key` 保存后后台拉模型，成功弹同一菜单写 `CICI_MODEL`，失败维持已保存完成；`/settings` 加第五项 `dev`「开发者模式」；`DEFAULTS` 加 `"dev": False`
+- 测试：ctf 603 → 616；agentui 161 → 168（models_fetch 4 + /login 自定义成功弹菜单 + 失败回退手输 + /settings 开发者模式行与切换；既有登录测试 mock fetch 避免真联网；READY payload 补 dev）
+- 文档：TOOLS.md 加「开发者模式（provider 工具）」节；CLI.md setting 行补 dev 与 provider 说明；cici_agentui README `/login` 自动拉模型 + `/settings` 五项 + models_fetch.py；根 README/CHANGELOG、tests/README、ctf/README、KERNEL/GAPS 版本与计数同步（ctf 616 / agentui 168 / 0.54.0 / 0.27.0）
+
 ## [0.53.0] - 2026-12-27
 
 **feat(bridge)：TUI `/ctf` 模式开关** —— 普通单智能体会话（v0.52.3 起默认通用模式）可在 TUI 里 `/ctf [on|off]` 切回 CTF 专项配置：系统提示换成既有的 `drivers/ctf.py::system_prompt`（与 `cici run` 同一函数）、默认工具切回 `py,elf_evidence,skills`、`after_dispatch=annotate_tool_result`、压缩摘要走 CTF 原 prompt（`Compactor.general_chat=False`）；`--check` 判据保持通用 `general.answer_check` 不变；不新增工具、不改 `tools/` 与 `drivers/ctf.py`。`Kernel.set_system(text)` 运行中替换基础系统提示（与 `set_system_suffix` 叠加，改写 `msgs[0]` 一次）；bridge stdin `{"type":"ctf","on":bool}`（`_stdin_reader` 第 11 个可选回调 `on_ctf`）；`ready` 加可选 `ctf_mode`；`/resume` 按历史系统提示定位模式；agentui v0.25.0 `/ctf` 命令 + 顶栏 `⚑ ctf` 标记。

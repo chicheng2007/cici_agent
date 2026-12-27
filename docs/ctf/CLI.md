@@ -1,6 +1,6 @@
 # Cici CLI
 
-> 版本：ctf v0.53.0
+> 版本：ctf v0.54.0
 > 入口：`python3 -m cici <子命令>`（`tests/ctf/scripts/run_task.py` / `tests/ctf/scripts/probe.py` 保留为兼容包装）
 
 ---
@@ -121,6 +121,10 @@ python3 -m cici bridge --workdir ./work --model deepseek-flash [--multi 3] [--to
   `team_status`，不重发 tools 事件）、并通过 `kernel.set_system_suffix` 追加/清空 `TEAM_SYSTEM_RULES`
   （进 system prompt）；`on` 时额外回 status「已进入团队模式：主 agent 可调用 team_spawn 自己分派队友
   （/team off 退出模式）」。未开启时 `team` 请求只回一条 status 提示。
+- stdin `{"type":"setting","key":"dev","on":true}`：开关开发者模式（默认关）；写 `settings.dev` 并回
+  `dev = 开/关` status，按最新设置重算 kernel 工具（`settings.dev` 为真时给主 agent 追加 `provider` 工具：
+  `action=models` 拉模型列表 / `action=set` 写 `ctf/.env` 并立即切换会话模型；key 会进对话记录，返回只回显
+  前4****后4；READY 的 `settings` 带 `dev: false`）。
 - stdin `{"type":"setting","key":"computer_use","on":true}`：开关 Computer Use（`window` 工具，默认关；仅 Windows）；
   写 `settings.computer_use` 并回 `computer_use = 开/关` status，随后按最新设置重算 kernel 工具集（挂/摘 `window` spec，
   不重发 `tools` 事件）；bridge 的 `build(..., computer_use=True)` 让 `window` spec 常驻 `specs_all`，是否挂出由该开关门控；

@@ -398,6 +398,37 @@ class TestToolRuntime(unittest.TestCase):
         self.assertIn("verify", TEAM_SYSTEM_RULES)
         self.assertIn("没有开 agent", TEAM_SYSTEM_RULES)
 
+    def test_specs_for_dev_gates_provider_and_handle_setting(self):
+        state = {"settings": {"self_tools": False, "dev": False},
+                 "tools": [], "kernel": None}
+        rt = bridge_mod._ToolRuntime([], lambda n, a: "", state)
+        names = {s["function"]["name"] for s in rt.specs_for(["py"])[1]}
+        self.assertNotIn("provider", names)
+        applied = []
+        events = []
+        self.assertTrue(bridge_mod._handle_setting(
+            state, "dev", True, lambda *a: applied.append(a), events.append))
+        self.assertIs(state["settings"]["dev"], True)
+        self.assertEqual(applied, [])
+        self.assertEqual(events[-1]["data"]["text"], "dev = 开")
+        names = {s["function"]["name"] for s in rt.specs_for(["py"])[1]}
+        self.assertIn("provider", names)
+        self.assertTrue(bridge_mod._handle_setting(
+            state, "dev", False, lambda *a: applied.append(a), events.append))
+        self.assertEqual(events[-1]["data"]["text"], "dev = 关")
+        names = {s["function"]["name"] for s in rt.specs_for(["py"])[1]}
+        self.assertNotIn("provider", names)
+
+    def test_dispatch_provider_uses_provider_fn(self):
+        calls = []
+        state = {"settings": {"dev": True}, "tools": [], "kernel": None,
+                 "provider_fn": lambda a: calls.append(a) or "PROVIDER-OK"}
+        rt = bridge_mod._ToolRuntime([], lambda n, a: "fallback", state)
+        self.assertEqual(rt.dispatch("provider", {"action": "models"}), "PROVIDER-OK")
+        self.assertEqual(calls, [{"action": "models"}])
+        state.pop("provider_fn")
+        self.assertIn("未就绪", rt.dispatch("provider", {"action": "models"}))
+
     def test_dispatch_team_tools(self):
         tm = mock.Mock()
         tm.status.return_value = "TEAM-STATUS"
@@ -699,7 +730,7 @@ class TestBridgeWorkspace(unittest.TestCase):
         self.assertEqual(ready.get("engine"), "cici")
         self.assertEqual(ready.get("engine_version"), cici_version)
         self.assertEqual(ready.get("settings"), {"self_tools": False, "team": False,
-                                                 "computer_use": False})
+                                                 "computer_use": False, "dev": False})
         self.assertEqual(ready.get("tools"), ["files", "py"])
         self.assertEqual((ws / "note.txt").read_text(encoding="utf-8"), "hello")
         self.assertEqual(built_ws[0], ws)

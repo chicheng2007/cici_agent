@@ -1,12 +1,20 @@
 """模型供应商 / 密钥 / 上下文窗口 / 价格知识；无 CLI 依赖，cli 与 drivers 都可 import。"""
 from __future__ import annotations
 
+import json
 import os
+import socket
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 #: 项目根（ctf/）。打包成单 exe 后  在临时解压目录里，算不出真正的根，
 #: 所以优先读环境变量（桌面端会把它指到用户数据目录）。
 ROOT = Path(os.environ.get("CICI_ROOT") or Path(__file__).resolve().parent.parent)
+
+
+class ProviderError(RuntimeError):
+    """供应商端点调用失败（拉模型列表 / 鉴权 / 网络）。"""
 
 
 def env_bool(name: str, default: bool) -> bool:
@@ -142,3 +150,79 @@ def base_url_for(provider: str, env: dict) -> str:
 def thinking_supported(provider: str) -> bool:
     """只有 DeepSeek / 智谱 GLM 认 `thinking: {type: enabled}`（其余兼容端点会 400）。"""
     return provider in ("deepseek", "glm")
+
+
+_NON_CHAT_HINTS = (
+    "embed", "embedding", "tts", "asr", "rerank", "whisper", "wanx",
+    "paraformer", "cosyvoice", "stable-diffusion", "dall-e", "dalle",
+    "moderation", "transcribe", "sensevoice",
+)
+
+
+def _is_chat_model(model_id: str) -> bool:
+    low = str(model_id or "").lower()
+    return not any(h in low for h in _NON_CHAT_HINTS)
+
+
+def list_models(base_url: str, api_key: str, *, timeout: float = 10.0,
+                chat_only: bool = True) -> list[str]:
+    """GET {base_url}/models（Bearer）→ data[].id（也容忍 {"models":[{"id"|"name": …}]}）。
+
+    chat_only：过滤明显的非聊天模型（embed/embedding/tts/asr/rerank/whisper/
+    wanx/paraformer/cosyvoice/stable-diffusion/dall-e…），百炼一个 key 会返回上百个。
+    失败抛 ProviderError（带状态码 / 提示检查 key 与 base_url）。
+    """
+    base = str(base_url or "").strip().rstrip("/")
+    if not base:
+        raise ProviderError("缺少 base_url（检查 .env 的 CICI_BASE_URL 或传入 base_url）")
+    url = base + "/models"
+    req = urllib.request.Request(
+        url, headers={"Authorization": f"Bearer {str(api_key or '').strip()}",
+                      "Accept": "application/json",
+                      "User-Agent": "cici-providers"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read()
+    except urllib.error.HTTPError as e:
+        code = int(getattr(e, "code", 0) or 0)
+        if code in (401, 403):
+            raise ProviderError(f"key 无效或无权限（HTTP {code}）；检查 api_key 与 base_url") from e
+        if code == 404:
+            raise ProviderError("该端点不支持 /models（HTTP 404）；检查 base_url（是否漏了 /v1）") from e
+        raise ProviderError(f"HTTP {code}：{getattr(e, 'reason', '')}；检查 key 与 base_url") from e
+    except (socket.timeout, TimeoutError) as e:
+        raise ProviderError(f"请求超时（{timeout:g}s）；检查网络与 base_url") from e
+    except urllib.error.URLError as e:
+        reason = getattr(e, "reason", e)
+        if isinstance(reason, (socket.timeout, TimeoutError)):
+            raise ProviderError(f"请求超时（{timeout:g}s）；检查网络与 base_url") from e
+        raise ProviderError(f"连接失败：{reason}；检查 base_url") from e
+    except OSError as e:
+        raise ProviderError(f"连接失败：{e}") from e
+    try:
+        text = raw.decode("utf-8", errors="replace") if isinstance(raw, (bytes, bytearray)) else str(raw)
+        obj = json.loads(text)
+    except (ValueError, TypeError) as e:
+        raise ProviderError(f"响应不是合法 JSON：{e}") from e
+    items = None
+    if isinstance(obj, dict):
+        items = obj.get("data")
+        if not isinstance(items, list):
+            items = obj.get("models")
+    elif isinstance(obj, list):
+        items = obj
+    if not isinstance(items, list):
+        raise ProviderError("响应里没有 data/models 列表（检查 base_url 是否为 OpenAI 兼容端点）")
+    out: list[str] = []
+    for it in items:
+        mid = ""
+        if isinstance(it, str):
+            mid = it.strip()
+        elif isinstance(it, dict):
+            mid = str(it.get("id") or it.get("name") or "").strip()
+        if not mid or mid in out:
+            continue
+        if chat_only and not _is_chat_model(mid):
+            continue
+        out.append(mid)
+    return out

@@ -52,10 +52,11 @@
 | `0.2.0` | 2026-12-08 | 内核评审（Cici内核评审意见与可行方案.md）落地。骨架未动，只修正确性、返回顺序、 |
 | `0.1.0` | 2026-12-08 | - 内核 cici/core/kernel.py：单线程多轮循环，run(Task) / resume(path) / request_stop() 三个入口。 |
 
-## CTF 版 Cici（agent 线，当前 v0.53.0）
+## CTF 版 Cici（agent 线，当前 v0.54.0）
 
 | 版本 | 日期 | 更新说明 |
 |---|---|---|
+| `0.54.0` | 2026-12-27 | `/login` 自动拉模型 + `/settings` 开发者模式：`providers.list_models`（GET /models + 过滤非聊天模型 + ProviderError 状态码/超时/JSON 映射）；`cici/envfile.py`（原子写 `.env`）；bridge `provider` 工具（`settings.dev` 门控；`action=models` 拉列表 / `action=set` 写 CICI_BASE_URL/CICI_API_KEY/CICI_MODEL 并立即 `_reload_llm` 切 kernel+compactor，key 只回显前后 4 位）；`_handle_setting` 认 `dev`；AgentUI v0.27.0：`models_fetch.fetch_models`、`/login` 自动拉模型菜单/失败回退手输、`/settings` 第五项「开发者模式」；测试 616。 |
 | `0.53.0` | 2026-12-27 | TUI `/ctf` 模式开关（ctf 手写实现，ChatGPT 拒做）：`Kernel.set_system` 运行中替换基础 system；bridge stdin `{"type":"ctf","on":bool}` + `ready.ctf_mode`；CTF 模式切回既有 CTF 提示词（`drivers/ctf.system_prompt`）/ 工具集 `py,elf_evidence,skills` / `annotate_tool_result` / CTF 压缩摘要；`--check` 判据不变；`/resume` 按历史提示识别；不新增工具、不改 `tools/` 与 `drivers/ctf.py`。AgentUI v0.25.0：`/ctf [on|off]` 命令 + 顶栏 `#mode` 当前模式（合并原 team/ctf 徽标：通用/⚑ CTF + 团队/蜂群×N）。补测 ctf +8 / agentui +6；测试 ctf 603 / agentui 150。 |
 | `0.52.3` | 2026-12-27 | 通用工作区会话（`drivers/general.py`）：`chat` 与单智能体 `bridge` 新会话改用通用提示词（任务类型分流：编程/算法/数据分析/写作；简单问题直接答；区分事实·推断·未验证）与通用压缩摘要（保留用户约束/关键决策/实际进展）；不再对工具输出追加专项注记；默认工具 `files,py`（+ 基础 `exec`）；`--check` 改为只匹配本轮助手回答正文的字面标记（用户输入/工具输出/带 tool_calls/上一轮都不算，不执行命令）；旧会话按系统提示自动识别沿用原模式；`run` 流程不变。补测 `test_general.py` 9 条；测试 586 → 595。 |
 | `0.52.2` | 2026-12-27 | 性能/稳健性（ChatGPT 6.3 Astra 改）：会话恢复单遍读取并复用记录水位（`resume_state` 贯穿 `Kernel.resume` / `context.initial_messages` / `Recorder(state=)`）；`read_events` 流式迭代 `_iter_events`、`load_meta` 找到身份行即返回；`run_once` 主线程 SIGINT 软停（`request_stop`）+ 落盘后抛 KeyboardInterrupt 交 CLI 转 130；不再把 `CICI_FLAG` 写进宿主 env；pty 走 `clean_env`；回收子进程管道 / HTTP 错误响应 / MCP 握手失败关闭。测试 579 → 586（+7 `test_perf_0522.py`）。 |
@@ -171,10 +172,11 @@
 | `0.2.0` | 2026-12-08 | 内核评审（Cici内核评审意见与可行方案.md）落地。骨架未动，只修正确性、返回顺序、 |
 | `0.1.0` | 2026-12-08 | - 内核 cici/core/kernel.py：单线程多轮循环，run(Task) / resume(path) / request_stop() 三个入口。 |
 
-## AgentUI（TUI 线，当前 v0.26.0）
+## AgentUI（TUI 线，当前 v0.27.0）
 
 | 版本 | 日期 | 更新说明 |
 |---|---|---|
+| `0.27.0` | 2026-12-27 | `/login` 自动拉模型：新增 `models_fetch.fetch_models`；自定义端点填完 URL+key 后台 GET `/models` 弹模型菜单选默认（失败退回手输 CICI_MODEL），预设平台保存 key 后也试拉（失败维持已保存完成）；`/settings` 加第五项 `dev`「开发者模式」（默认关，打开后 bridge 挂 `provider` 工具，key 会进对话记录）；`settings.DEFAULTS` 加 `dev: false`；测试 161 → 168（models_fetch 4 + smoke 3）。 |
 | `0.26.0` | 2026-12-27 | 鼠标增强：新增 `clipboard.py` 系统剪贴板读写兜底（Windows/WSL PowerShell、macOS pbcopy/pbpaste、Wayland wl-paste/wl-copy、X11 xclip；失败不抛）；划选文本松开鼠标即自动复制（OSC 52 + 系统剪贴板兜底，`#tip` 闪现 `✓ 已复制 N 字`）；右键粘贴剪贴板到当前输入框（`ChatInput` 光标处插入 / `HistoryInput` 追加 / 无焦点则主输入框），空剪贴板给提示；`Ctrl+C` 复制照旧；测试 154 → 161（clipboard 4 + smoke 3）。 |
 | `0.25.1` | 2026-12-27 | 命令候选 `Enter` 直接执行当前高亮项（`/he` + Enter → `/help`；`/` + ↓ + Enter → `/clear`）；输入框上方新增 `#tip` 功能提示行每 6 秒轮播一条（`FEATURE_TIPS`：/ctf、/team、/multi、/model、/mcp、/resume、/settings、/step、/login、/reload）；`/settings` 加第四项 `tips` 提示轮播（默认开，关掉清空 #tip 并暂停定时器，纯 TUI 设置不同步给 bridge）；去掉 Ctrl+J 换行（与 Shift+Enter 重复，Ctrl+J 不再插换行）；测试 150 → 154。 |
 | `0.25.0` | 2026-12-27 | `/ctf [on|off]` 命令（发 `{"type":"ctf","on":bool}`；无参切换）、顶栏 `#mode` 当前模式（合并原 team/ctf 徽标：`通用` / `⚑ CTF`，协作时追加 ` · 团队` / ` · 蜂群×N`）、`READY.ctf_mode` 同步本地状态；`protocol.encode_ctf` / `backend.set_ctf` / subprocess_jsonl 写行；测试 144 → 150。 |
@@ -230,9 +232,9 @@
 |---|---|
 | `core/` | 内核源码 + 20 个历史版本 + 补丁 + 审核文档 |
 | `core/Cici-core-v2.0.0/` | Cici-core v2.0.0（自主维护，对齐 Pi 风格；原版 v1.7.1 不动） |
-| `ctf/` | CTF 版 Cici（当前 v0.53.0） |
+| `ctf/` | CTF 版 Cici（当前 v0.54.0） |
 | `forensics-kit/` | 取证版工程包（MCP 工具层 + 提示词 + 校验器） |
-| `cici_agentui/` | 通用终端聊天前端（Textual，当前 v0.26.0） |
+| `cici_agentui/` | 通用终端聊天前端（Textual，当前 v0.27.0） |
 | `scripts/` | 一键准备 / 启动 TUI（`setup.ps1` / `start-tui.ps1` / `setup.sh`） |
-| `tests/` | ctf 测试（603 unittest + 373 pytest）+ fuzz + 出题脚本 |
+| `tests/` | ctf 测试（616 unittest + 373 pytest）+ fuzz + 出题脚本 |
 | `docs/` | 工程文档（KERNEL / TOOLS / CLI / CHANGELOG / GAPS / 观察 / 报告） |

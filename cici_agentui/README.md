@@ -14,8 +14,9 @@ cici_agentui/
 │   ├── menus.py           # 通用选择菜单（/resume /model /settings 共用：窗口渲染/移动/输入协议）
 │   ├── update.py          # 更新检查 / git pull / 远端版本读取（无 UI）
 │   ├── envfile.py         # ctf/.env 文本读写（/login 用，保注释保顺序）
+│   ├── models_fetch.py    # GET {base_url}/models 拉模型清单（/login 自动选模型用）
 │   ├── runs_list.py       # 列出 ctf/runs 可续跑记录（/resume 菜单，纯函数）
-│   ├── settings.py        # ~/.cici_tui_settings.json 读写（self_tools / team / computer_use / tips / tools，原子写）
+│   ├── settings.py        # ~/.cici_tui_settings.json 读写（self_tools / team / computer_use / dev / tips / tools，原子写）
 │   ├── clipboard.py       # 系统剪贴板读写（Windows/WSL/macOS/Linux 兜底）
 │   ├── backend.py         # Backend 抽象接口（start/send/cancel/set_budget/shutdown）
 │   ├── adapters/          # 后端翻译层（核心不知道它们的存在）
@@ -77,7 +78,8 @@ agent 可自改工具集，并在工具含 `skills` 时把新技能写到 `~/.ci
 第二项 `team`「Agent Team（/team）」（默认关；**打开即进入团队模式（= /team on）**，bridge 立即挂 `team_spawn` 并写入团队系统规则，主 agent 自己分派队友；关掉即退出模式并清空规则）；
 第三项 `computer_use`「Computer Use（窗口操控）」（默认关；打开后 cici bridge 给 agent 挂 `window` 工具：
 列窗口 / 读控件树 / 触发控件 / 输入 / 按键 / 剪贴板；仅 Windows，会真实移动鼠标键盘）；
-第四项 `tips`「提示轮播」（默认开；输入框上方轮播功能提示（/ctf、/team、/multi…）；关掉后不显示且暂停定时器）。
+第四项 `tips`「提示轮播」（默认开；输入框上方轮播功能提示（/ctf、/team、/multi…）；关掉后不显示且暂停定时器）；
+第五项 `dev`「开发者模式」（默认关；打开后 cici bridge 给主 agent 挂 `provider` 工具：agent 可自己填 Base URL + API key、拉模型列表并切换当前会话模型；**key 会进对话记录**，只在可信环境打开）。
 设置与 agent 改过的工具集持久化在 `~/.cici_tui_settings.json`（用户主目录，不在仓库里，`/update`
 拉代码不会清）；下次 `/restart`、重开 TUI 自动沿用（multi 不接 self_tools/update_tools）。
 `/update` 在后台执行 `git pull --ff-only` 更新仓库，结果显示为一行系统消息；
@@ -90,6 +92,8 @@ agent 干活期间（忙线）也可以直接发消息 = **插话**：消息立�
 不开启新回合，不动计时与思考状态。`esc` 仍是中断（软停当前回合），与插话互不干扰；
 `/` 开头命令（`/step` `/multi` 等）忙线时照常可用。
 `/login` 打开平台菜单（DeepSeek / 阿里云百炼 / 智谱 GLM / Moonshot Kimi / MiniMax / 自定义）：
+填完自定义端点的 Base URL + API key 后自动后台 GET `{url}/models` 弹模型菜单选默认（`CICI_MODEL`），
+拉不到/为空才退回手输模型名；预设平台保存 key 后也先试拉模型清单（成功弹同一菜单，失败维持已保存完成）。
 `↑↓` 移动，数字选平台后粘贴 API key（贴 key 时切到单行遮蔽输入框 `#secret`，输入不回显）→ 写入 `ctf/.env`（持久，下次还在）；
 `Ctrl+S`（或输入 `*编号`）把高亮平台设为默认（写 `CICI_MODEL`）；`Esc` / `q` 取消。
 菜单里 `✓` 表示该平台已配**真 key**（占位符如 `sk-xxxxxxxx` / `your-…` / `<…>` 视为未填，显示 `—`），`●` 表示当前默认；改完 `/restart` 或新开 TUI 生效。
@@ -208,6 +212,6 @@ AgentUI(backend=MyBackend()).run()
 python -m pytest tests/ -q
 ```
 
-当前 161 条（protocol 20 + adapters 19 + pilot 冒烟 68 + update 8 + commands 13 + envfile 5 + menus 8 + multiline 6 + timer 3 + perf 7 + clipboard 4）。
+当前 168 条（protocol 20 + adapters 19 + pilot 冒烟 71 + update 8 + commands 13 + envfile 5 + menus 8 + multiline 6 + timer 3 + perf 7 + clipboard 4 + models_fetch 4）。
 
 License: MIT，见仓库根 [LICENSE](../LICENSE)。

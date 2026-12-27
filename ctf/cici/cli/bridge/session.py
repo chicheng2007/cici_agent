@@ -12,7 +12,7 @@ import time
 from pathlib import Path
 
 from ... import __version__ as cici_version
-from ... import providers
+from ... import envfile, providers
 from ...core import Budget, OpenAILLM, Recorder, Task
 from ...drivers import annotate_tool_result, assemble, make_check, system_prompt
 from ...drivers import general
@@ -59,7 +59,7 @@ class Session:
             "cancel": threading.Event(), "kernel": None, "pending_resume": None,
             "team_mode": False, "ctf_mode": False,
             "tools": [], "settings": {"self_tools": False, "team": False,
-                                      "computer_use": False}, "model": self.model,
+                                      "computer_use": False, "dev": False}, "model": self.model,
         }
         self.kernel = None
         self.rec = None
@@ -139,8 +139,9 @@ class Session:
             "kernel": None, "pending_resume": None,
             "team_mode": False, "ctf_mode": False,
             "tools": [], "settings": {"self_tools": False, "team": False,
-                                      "computer_use": False}, "model": model,
+                                      "computer_use": False, "dev": False}, "model": model,
         })
+        self.state["provider_fn"] = self.on_provider
         raw_tools = getattr(args, "tools", None)
         if raw_tools is None:
             raw_tools = GENERAL_DEFAULT_TOOLS
@@ -380,6 +381,8 @@ class Session:
                     "已进入团队模式：主 agent 可调用 team_spawn 自己分派队友（/team off 退出模式）"}})
         elif key == "computer_use":
             self._refresh_tools()
+        elif key == "dev":
+            self._refresh_tools()
 
     def on_tools(self, names: list[str]) -> None:
         k = self.state.get("kernel")
@@ -415,6 +418,83 @@ class Session:
             self.team.model = name
             self.team.provider = prov
         _emit({"kind": "status", "data": {"text": f"模型已切换：{name}（{prov}）"}})
+
+    # ---------- 开发者模式 provider 工具
+    def _mask_key(self, k: str) -> str:
+        k = str(k or "")
+        return (k[:4] + "****" + k[-4:]) if len(k) > 8 else "****"
+
+    def _reload_llm(self, model: str) -> str | None:
+        """按当前 self.env 重建 LLM 并挂到 kernel/compactor（/model 与 provider set 共用）。"""
+        prov = providers.provider_of(model, self.env)
+        key = providers.key_for(prov, self.env)
+        if not key:
+            return f"{prov} 没有 key"
+        self.llm = OpenAILLM(base_url=providers.base_url_for(prov, self.env), api_key=key,
+                             model=model, timeout=300,
+                             thinking=providers.thinking_supported(prov),
+                             reasoning_effort=getattr(self.args, "reasoning_effort", None))
+        self.model, self.provider, self.key = model, prov, key
+        self.state["model"] = model
+        k = self.state.get("kernel")
+        if k is not None:
+            assemble.swap_llm(k, self.state.get("hooks"), self.llm, model)
+        if self.team is not None:
+            self.team.model = model
+            self.team.provider = prov
+        return None
+
+    def on_provider(self, args: dict) -> str:
+        act = str((args or {}).get("action") or "").strip().lower()
+        base_url = str(args.get("base_url") or "").strip()
+        api_key = str(args.get("api_key") or "").strip()
+        model = str(args.get("model") or "").strip()
+        env = providers.load_env()
+        eff_base = base_url or (env.get("CICI_BASE_URL") or "").strip() or providers.base_url_for(
+            providers.provider_of(model or env.get("CICI_MODEL") or "deepseek-flash", env), env)
+        eff_key = api_key or providers.key_for(
+            providers.provider_of(model or env.get("CICI_MODEL") or "deepseek-flash", env), env)
+        if act == "models":
+            if not eff_key:
+                return "provider: 没有 api_key（传 api_key 或先配好 .env）"
+            try:
+                ms = providers.list_models(eff_base, eff_key)
+            except Exception as e:
+                return f"provider: 拉模型列表失败：{e}"
+            head = f"可用模型（{len(ms)} 个，{eff_base}）"
+            body = "\n".join(("● " if m == self.model else "  ") + m for m in ms[:40])
+            more = f"\n… 还有 {len(ms) - 40} 个（用关键词过滤或直接用 id）" if len(ms) > 40 else ""
+            return head + "\n" + body + more
+        if act == "set":
+            if base_url and not base_url.startswith(("http://", "https://")):
+                return "provider: base_url 须以 http:// 或 https:// 开头"
+            if base_url:
+                envfile.write_var("CICI_BASE_URL", base_url.rstrip("/"))
+            if api_key:
+                envfile.write_var("CICI_API_KEY", api_key)
+            if model:
+                envfile.write_var("CICI_MODEL", model)
+            elif base_url:              # 只给 url/key、没给 model：写掉并回模型清单让模型自己选
+                envfile.write_var("CICI_MODEL", "")   # 清掉旧模型，避免错连
+            self.env = providers.load_env()
+            if not model:
+                try:
+                    ms = providers.list_models(self.env.get("CICI_BASE_URL") or eff_base,
+                                               providers.key_for("bailian", self.env)
+                                               or self.env.get("CICI_API_KEY", ""))
+                except Exception as e:
+                    return (f"provider: 已保存 base_url/key，但拉模型列表失败：{e}；"
+                            "用 provider(action=models) 重试或直接给 model")
+                return ("已保存 base_url/key。可用模型：" + "、".join(ms[:30])
+                        + ("…" if len(ms) > 30 else "") + "；再用 provider(action=set, model=…) 选定")
+            err = self._reload_llm(model)
+            if err:
+                return f"provider: 已写入 .env，但切换失败：{err}"
+            _emit({"kind": "status", "data": {"text": f"模型已切换：{model}（{self.provider}）"}})
+            return (f"已切换：provider={self.provider} · model={model} · base_url={self.llm.base_url}"
+                    + (f" · key={self._mask_key(self.key)}" if api_key else "")
+                    + "（立即生效，已写入 ctf/.env）")
+        return "provider: 未知 action（可选 models / set）"
 
     def take_inbox(self):
         """等一条用户消息/None；期间收到 /resume 优先返回 ("resume", None)。"""

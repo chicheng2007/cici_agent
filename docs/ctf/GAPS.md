@@ -1,6 +1,6 @@
 # CTF agent 缺口清单
 
-> 记录：2026-12-20（2026-12-27 复核至 v0.52.2）· 对照 `ctf/`（v0.52.2）现状盘点；测试 603 unittest + 373 pytest
+> 记录：2026-12-20（2026-12-27 复核至 v0.54.0）· 对照 `ctf/`（v0.54.0）现状盘点；测试 616 unittest + 373 pytest
 > 现有：多步循环（预算 / 预算耗尽收尾 / 停滞 / 脱困 / 压缩 / 交互）+ 多 solver 并行（run/bridge --multi、TUI /multi）+ 工具（`exec`、`read_file`、`write_file`、`list_dir`、`session` PTY 会话工具、`py` 常驻解释器、`elf_evidence` ELF 静态证据采集、`disasm` 反汇编、`http` HTTP 工具、MCP 工具、`get_hint`、`skill`、`window`（Computer Use，仅 Windows、`/settings` 默认关））+ 14 道题（11 misc + web1 + 2 crypto，flag 判据自动判）+ writeup / compare / bench / resume / probe。
 
 ## 缺口（按重要度）
@@ -16,6 +16,7 @@
 
 ## 已补（近期落地，均有 commit / CHANGELOG 佐证）
 
+- **`/login` 自动拉模型 + 开发者模式 `provider` 工具** → v0.54.0 / AgentUI v0.27.0（`providers.list_models` GET /models + 过滤/错误映射；`cici/envfile.py` 原子写 `.env`；bridge `provider` 工具 `settings.dev` 门控：`action=models` 拉清单 / `action=set` 写 URL/key/model 并立即 swap_llm，key 只回显前后 4 位；`/settings` 第五项开发者模式；agentui 测试 168）
 - **TUI 鼠标增强** → AgentUI v0.26.0（`clipboard.py` 系统剪贴板读写兜底：Windows/WSL PowerShell、macOS pbcopy/pbpaste、Wayland wl-paste/wl-copy、X11 xclip；划选文本松开即自动复制（OSC 52 + 兜底，#tip 闪现「✓ 已复制 N 字」）；右键粘贴剪贴板到当前输入框；agentui 测试 161）
 - **TUI 交互增强** → AgentUI v0.25.1（命令候选 `Enter` 直接执行当前高亮项；输入框上方 `#tip` 功能提示行每 6 秒轮播一条 `FEATURE_TIPS`，`/settings` 第四项 `tips` 可关（默认开）；去掉 Ctrl+J 换行（与 Shift+Enter 重复）；agentui 测试 154）
 - **TUI 顶栏当前模式 `#mode`** → v0.53.0 / AgentUI v0.25.0（合并原 `#team` / `#ctf` 徽标为单个 `#mode`：工作模式 `通用` / `⚑ CTF` + 协作模式 ` · 团队` / ` · 蜂群×N`；`/ctf`、`/team`、`/multi`、`/settings`、READY 即时刷新；agentui 测试 150）

@@ -11,6 +11,8 @@ from types import SimpleNamespace
 from unittest import mock
 
 from cici.cli import bridge as bridge_mod
+
+sess = bridge_mod.session
 from cici.drivers import general
 
 
@@ -41,7 +43,7 @@ class TestBridgeSession(unittest.TestCase):
         self.assertIsNone(s.state["pending_resume"])
         self.assertEqual(s.state["tools"], [])
         self.assertEqual(s.state["settings"], {"self_tools": False, "team": False,
-                                               "computer_use": False})
+                                               "computer_use": False, "dev": False})
         self.assertEqual(s.state["model"], "deepseek-flash")
 
         s.kernel = mock.Mock()
@@ -136,7 +138,7 @@ class TestBridgeSession(unittest.TestCase):
     def test_default_settings_include_team_false(self):
         s = bridge_mod.Session(_args())
         self.assertEqual(s.state["settings"], {"self_tools": False, "team": False,
-                                               "computer_use": False})
+                                               "computer_use": False, "dev": False})
 
     def test_on_team_requires_team_setting(self):
         s = bridge_mod.Session(_args())
@@ -474,6 +476,83 @@ class TestBridgeSession(unittest.TestCase):
         obj = emit.call_args[0][0]
         self.assertEqual(obj["kind"], "status")
         self.assertIn("MCP", obj["data"]["text"])
+
+    def test_on_provider_models(self):
+        s = bridge_mod.Session(_args())
+        s.model = "m2"
+        with mock.patch.object(sess.providers, "list_models",
+                               return_value=["m1", "m2", "m3"]) as lm:
+            out = s.on_provider({"action": "models", "base_url": "https://api.x/v1",
+                                 "api_key": "sk-key"})
+        lm.assert_called_once_with("https://api.x/v1", "sk-key")
+        self.assertIn("可用模型（3 个", out)
+        self.assertIn("● m2", out)
+        self.assertIn("  m1", out)
+        self.assertIn("https://api.x/v1", out)
+
+    def test_on_provider_set_writes_env_and_reloads_llm(self):
+        s = bridge_mod.Session(_args())
+        s.env = {"CICI_BASE_URL": "https://x/v1", "CICI_API_KEY": "sk-test-abcd1234"}
+        s.state["kernel"] = mock.Mock()
+        s.state["hooks"] = {"compactor": mock.Mock()}
+        writes = []
+
+        class FakeLLM:
+            def __init__(self, **kw):
+                self.kw = kw
+                self.base_url = kw.get("base_url")
+                self.model = kw.get("model")
+
+        with mock.patch.object(sess.providers, "load_env", return_value=s.env), \
+             mock.patch.object(sess.envfile, "write_var",
+                               side_effect=lambda k, v, path=None: writes.append((k, v))), \
+             mock.patch.object(sess, "OpenAILLM", FakeLLM), \
+             mock.patch.object(sess.assemble, "swap_llm") as swap, \
+             mock.patch.object(sess, "_emit") as emit:
+            out = s.on_provider({"action": "set", "base_url": "https://x/v1/",
+                                 "api_key": "sk-test-abcd1234", "model": "m1"})
+        self.assertEqual(writes, [
+            ("CICI_BASE_URL", "https://x/v1"),
+            ("CICI_API_KEY", "sk-test-abcd1234"),
+            ("CICI_MODEL", "m1"),
+        ])
+        self.assertEqual(s.model, "m1")
+        self.assertEqual(s.provider, "bailian")
+        self.assertEqual(s.key, "sk-test-abcd1234")
+        self.assertEqual(s.state["model"], "m1")
+        swap.assert_called_once_with(s.state["kernel"], s.state["hooks"], s.llm, "m1")
+        self.assertIn("key=sk-t****1234", out)
+        self.assertNotIn("sk-test-abcd1234", out)
+        self.assertIn("已切换：provider=bailian · model=m1", out)
+        emit.assert_called_once_with({"kind": "status", "data": {"text": "模型已切换：m1（bailian）"}})
+
+    def test_on_provider_rejects_bad_url_and_unknown_action(self):
+        s = bridge_mod.Session(_args())
+        with mock.patch.object(sess.envfile, "write_var") as wv:
+            out = s.on_provider({"action": "set", "base_url": "ftp://x", "model": "m"})
+        self.assertIn("http:// 或 https://", out)
+        wv.assert_not_called()
+        self.assertIn("未知 action", s.on_provider({"action": "nope"}))
+
+    def test_on_provider_set_url_only_clears_model_and_lists(self):
+        s = bridge_mod.Session(_args())
+        env = {"CICI_BASE_URL": "https://new/v1", "CICI_API_KEY": "sk-new"}
+        writes = []
+        with mock.patch.object(sess.providers, "load_env", return_value=env), \
+             mock.patch.object(sess.envfile, "write_var",
+                               side_effect=lambda k, v, path=None: writes.append((k, v))), \
+             mock.patch.object(sess.providers, "list_models",
+                               return_value=["a", "b"]) as lm:
+            out = s.on_provider({"action": "set", "base_url": "https://new/v1",
+                                 "api_key": "sk-new"})
+        self.assertEqual(writes, [
+            ("CICI_BASE_URL", "https://new/v1"),
+            ("CICI_API_KEY", "sk-new"),
+            ("CICI_MODEL", ""),
+        ])
+        lm.assert_called_once_with("https://new/v1", "sk-new")
+        self.assertIn("已保存 base_url/key", out)
+        self.assertIn("可用模型：a、b", out)
 
     def test_finished_interrupted(self):
         s = bridge_mod.Session(_args())

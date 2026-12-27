@@ -590,6 +590,9 @@ def _tmp_env(monkeypatch, tmp_path):
 
 def test_login_menu_and_save_key(monkeypatch, tmp_path):
     p = _tmp_env(monkeypatch, tmp_path)
+    from agentui import models_fetch
+    monkeypatch.setattr(models_fetch, "fetch_models",
+                        lambda *a, **k: (_ for _ in ()).throw(RuntimeError("offline")))
     app = AgentUI(backend=ScriptedBackend())
 
     async def run():
@@ -745,6 +748,9 @@ def test_login_esc_cancels_and_history_works(monkeypatch, tmp_path):
 
 def test_login_custom_endpoint_flow(monkeypatch, tmp_path):
     p = _tmp_env(monkeypatch, tmp_path)
+    from agentui import models_fetch
+    monkeypatch.setattr(models_fetch, "fetch_models",
+                        lambda *a, **k: (_ for _ in ()).throw(RuntimeError("offline")))
     app = AgentUI(backend=ScriptedBackend())
 
     async def run():
@@ -782,6 +788,109 @@ def test_login_custom_endpoint_flow(monkeypatch, tmp_path):
             assert env["CICI_BASE_URL"] == "https://example.com/v1"
             assert env["CICI_API_KEY"] == "sk-custom-123456"
             assert env["CICI_MODEL"] == "my-model"
+
+    _run(run())
+
+
+def test_login_custom_auto_fetch_models_and_pick(monkeypatch, tmp_path):
+    p = _tmp_env(monkeypatch, tmp_path)
+    from agentui import envfile, models_fetch
+    seen = []
+
+    def fake(base, key):
+        seen.append((base, key))
+        return ["m1", "m2"]
+
+    monkeypatch.setattr(models_fetch, "fetch_models", fake)
+    app = AgentUI(backend=ScriptedBackend())
+
+    async def run():
+        async with app.run_test(size=(100, 30)) as pilot:
+            await pilot.pause()
+            entry = app.query_one("#entry", ChatInput)
+            secret = app.query_one("#secret", HistoryInput)
+
+            async def submit(v):
+                target = secret if secret.display else entry
+                target.value = v
+                await pilot.press("enter")
+                await pilot.pause()
+
+            await submit("/login")
+            await submit("6")
+            await submit("https://example.com/v1")
+            await submit("sk-custom-123456")
+            assert await _until(lambda: app._menu is not None and app._menu.name == "login-models",
+                                pilot)
+            assert seen == [("https://example.com/v1", "sk-custom-123456")]
+            sug = app.query_one("#suggest", Static)
+            content = str(sug.content)
+            assert "m1" in content and "m2" in content
+            await pilot.press("enter")
+            await pilot.pause()
+            assert app._menu is None
+            env = envfile.read_configured(p)
+            assert env["CICI_BASE_URL"] == "https://example.com/v1"
+            assert env["CICI_API_KEY"] == "sk-custom-123456"
+            assert env["CICI_MODEL"] == "m1"
+
+    _run(run())
+
+
+def test_login_custom_fetch_fail_falls_back_to_manual(monkeypatch, tmp_path):
+    p = _tmp_env(monkeypatch, tmp_path)
+    from agentui import envfile, models_fetch
+    monkeypatch.setattr(models_fetch, "fetch_models",
+                        lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom")))
+    app = AgentUI(backend=ScriptedBackend())
+
+    async def run():
+        async with app.run_test(size=(100, 30)) as pilot:
+            await pilot.pause()
+            entry = app.query_one("#entry", ChatInput)
+            secret = app.query_one("#secret", HistoryInput)
+
+            async def submit(v):
+                target = secret if secret.display else entry
+                target.value = v
+                await pilot.press("enter")
+                await pilot.pause()
+
+            await submit("/login")
+            await submit("6")
+            await submit("https://example.com/v1")
+            await submit("sk-custom-123456")
+            assert await _until(lambda: any("拉不到模型列表" in str(s.content)
+                                            for s in app.query(Static)), pilot)
+            assert app._login is not None and app._login["stage"] == "c_model"
+            await submit("my-model")
+            assert app._login is None
+            env = envfile.read_configured(p)
+            assert env["CICI_BASE_URL"] == "https://example.com/v1"
+            assert env["CICI_API_KEY"] == "sk-custom-123456"
+            assert env["CICI_MODEL"] == "my-model"
+
+    _run(run())
+
+
+def test_dev_setting_in_settings_menu(tmp_path, monkeypatch):
+    from agentui import settings
+    from agentui.app import SETTINGS_ITEMS
+    monkeypatch.setattr(settings, "SETTINGS_PATH", tmp_path / "settings.json")
+    assert settings.DEFAULTS["dev"] is False
+    backend = ScriptedBackend()
+    app = AgentUI(backend=backend)
+
+    async def run():
+        async with app.run_test(size=(100, 30)) as pilot:
+            await pilot.pause()
+            idx = next(i for i, it in enumerate(SETTINGS_ITEMS) if it[0] == "dev")
+            row = app._settings_row(idx, "dev", True)
+            assert "开发者模式" in row and "provider" in row
+            app._toggle_setting("dev")
+            await pilot.pause()
+            assert app._settings["dev"] is True
+            assert backend.settings_calls[-1] == ("dev", True)
 
     _run(run())
 
@@ -888,7 +997,7 @@ def test_team_badge_refreshes_on_ready(tmp_path, monkeypatch):
             await pilot.pause()
             await app._route({"kind": protocol.READY, "data": {
                 "label": "mock",
-                "settings": {"self_tools": False, "team": False, "computer_use": False}}})
+                "settings": {"self_tools": False, "team": False, "computer_use": False, "dev": False}}})
             await pilot.pause()
             mode = str(app.query_one("#mode", Static).content)
             assert "通用" in mode
@@ -960,13 +1069,13 @@ def test_ctf_toggle_on_off_badge_and_ready(tmp_path, monkeypatch):
             # READY 带 ctf_mode 时同步本地状态与顶栏
             await app._route({"kind": protocol.READY, "data": {
                 "label": "mock", "ctf_mode": True,
-                "settings": {"self_tools": False, "team": False, "computer_use": False}}})
+                "settings": {"self_tools": False, "team": False, "computer_use": False, "dev": False}}})
             await pilot.pause()
             assert app._ctf_mode is True
             assert "⚑ CTF" in str(mode.content)
             await app._route({"kind": protocol.READY, "data": {
                 "label": "mock",
-                "settings": {"self_tools": False, "team": False, "computer_use": False}}})
+                "settings": {"self_tools": False, "team": False, "computer_use": False, "dev": False}}})
             await pilot.pause()
             assert app._ctf_mode is False
             assert "通用" in str(mode.content)
@@ -1062,14 +1171,14 @@ def test_team_ready_resets_team_mode(tmp_path, monkeypatch):
             await pilot.pause()
             await app._route({"kind": protocol.READY, "data": {
                 "label": "mock",
-                "settings": {"self_tools": False, "team": False, "computer_use": False}}})
+                "settings": {"self_tools": False, "team": False, "computer_use": False, "dev": False}}})
             await pilot.pause()
             assert app._team_mode is False
             # settings.team 为真时 READY 后进入团队模式
             app._settings["team"] = True
             await app._route({"kind": protocol.READY, "data": {
                 "label": "mock",
-                "settings": {"self_tools": False, "team": True, "computer_use": False}}})
+                "settings": {"self_tools": False, "team": True, "computer_use": False, "dev": False}}})
             await pilot.pause()
             assert app._team_mode is True
 
@@ -1596,7 +1705,7 @@ def test_settings_esc_invalid_number_and_tools_sync(tmp_path, monkeypatch):
             # READY 与本地不一致 → 把本地设置/工具同步给 bridge
             backend._emit({"kind": protocol.READY, "data": {
                 "label": "mock", "tools": ["py", "elf_evidence", "skills"],
-                "settings": {"self_tools": False, "team": False, "computer_use": False}}})
+                "settings": {"self_tools": False, "team": False, "computer_use": False, "dev": False}}})
             await pilot.pause()
             assert backend.tools_calls == [["py", "disasm"]]
             assert ("self_tools", True) in backend.settings_calls
@@ -1606,7 +1715,7 @@ def test_settings_esc_invalid_number_and_tools_sync(tmp_path, monkeypatch):
             backend.settings_calls.clear()
             backend._emit({"kind": protocol.READY, "data": {
                 "label": "mock", "tools": ["py", "disasm"],
-                "settings": {"self_tools": True, "team": False, "computer_use": False}}})
+                "settings": {"self_tools": True, "team": False, "computer_use": False, "dev": False}}})
             await pilot.pause()
             assert backend.tools_calls == []
             assert backend.settings_calls == []
@@ -1628,7 +1737,7 @@ def test_ready_syncs_saved_tools_without_prior_tools_event(tmp_path, monkeypatch
             await pilot.pause()
             backend._emit({"kind": protocol.READY, "data": {
                 "label": "mock", "tools": ["py", "elf_evidence", "skills"],
-                "settings": {"self_tools": False, "team": False, "computer_use": False}}})
+                "settings": {"self_tools": False, "team": False, "computer_use": False, "dev": False}}})
             await pilot.pause()
             assert backend.tools_calls == [["py", "disasm"]]
             assert ("self_tools", True) in backend.settings_calls

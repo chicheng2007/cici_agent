@@ -20,7 +20,7 @@ from textual.containers import Horizontal, VerticalScroll
 from textual.message import Message
 from textual.widgets import Markdown, Static
 
-from . import __version__, clipboard, envfile, protocol
+from . import __version__, clipboard, envfile, models_fetch, protocol
 from .backend import Backend
 from .menus import SUGGEST_VISIBLE, Menu, suggest_window
 from .runs_list import list_runs
@@ -71,6 +71,7 @@ SETTINGS_ITEMS = [
     ("team", "Agent Team（/team）", "打开即进入团队模式（= /team on）：主 agent 自己用 team_spawn 分派队友（共享黑板 .cici-team/board.md，最多 8 个、默认 12 步；默认关）"),
     ("computer_use", "Computer Use（窗口操控）", "打开后 agent 可用 window 工具：列窗口 / 读控件树 / 触发控件 / 输入 / 按键 / 剪贴板（仅 Windows，会动鼠标键盘；默认关）"),
     ("tips", "提示轮播", "输入框上方轮播功能提示（/ctf、/team、/multi…）；关掉后不显示（默认开）"),
+    ("dev", "开发者模式", "允许 agent 自己配置模型供应商（provider 工具：填 URL + key、拉模型列表并切换）；key 会进对话记录，默认关"),
 ]
 
 # (name, args, 说明)
@@ -111,6 +112,15 @@ LOGIN_PLATFORMS = [
      "vars": ["CICI_BASE_URL", "CICI_API_KEY", "CICI_MODEL"],
      "models": [], "default_model": None, "url": ""},
 ]
+
+# 各预设平台的 OpenAI 兼容端点（/login 保存 key 后自动 GET /models 拉模型清单）
+PLATFORM_BASE = {
+    "deepseek": "https://api.deepseek.com",
+    "bailian": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+    "glm": "https://open.bigmodel.cn/api/paas/v4",
+    "kimi": "https://api.moonshot.cn/v1",
+    "minimax": "https://api.minimaxi.com/v1",
+}
 
 
 def mask_key(v: str) -> str:
@@ -1123,6 +1133,64 @@ class AgentUI(App):
         self._login["idx"] = (self._login["idx"] + delta) % len(LOGIN_PLATFORMS)
         self._render_login_menu()
 
+    def _login_model_row(self, i: int, model, hi: bool) -> str:
+        mark = f"[{BLUE}]›[/]" if hi else " "
+        cur = envfile.read_configured().get("CICI_MODEL", "")
+        now = "● " if str(model) == cur else "  "
+        return f"{mark} {i + 1}. {now}{escape(str(model))}"
+
+    def _fetch_login_models(self, base_url: str, key: str, ctx: dict | None = None) -> None:
+        try:
+            models = models_fetch.fetch_models(base_url, key)
+        except Exception as exc:
+            self._ui_call(self._after_login_models_fail, str(exc), ctx)
+            return
+        if not models:
+            self._ui_call(self._after_login_models_fail, "列表为空", ctx)
+            return
+        self._ui_call(self._after_login_models, models, ctx)
+
+    def _after_login_models(self, models: list[str], ctx: dict | None = None) -> None:
+        if ctx and ctx.get("pid") == "custom":
+            if not (self._login and self._login.get("stage") == "c_model"):
+                return
+        self._login = None
+        self._set_secret(False)
+        self._login_model_ctx = dict(ctx or {})
+        self._open_menu(Menu("login-models", list(models), self._login_model_row,
+                             on_pick=self._login_model_pick,
+                             hint="↑↓ 移动 · Enter/数字 选择 · q/Esc 取消"))
+        self._sys(f"[{DIM}]已拉到 {len(models)} 个模型，选一个作为默认（CICI_MODEL）[/]")
+
+    def _after_login_models_fail(self, reason: str, ctx: dict | None = None) -> None:
+        if ctx and ctx.get("pid") == "custom":
+            if not (self._login and self._login.get("stage") == "c_model"):
+                return
+            self._sys(f"[{DIM}]拉不到模型列表（{escape(str(reason))}），请手动输入 CICI_MODEL 名字[/]")
+            self._login_prompt("输入 CICI_MODEL（自定义模型名）")
+            return
+        if self._login is not None:
+            self._finish_login()
+
+    def _login_model_pick(self, item) -> None:
+        model = str(item or "").strip()
+        if not model:
+            return
+        ctx = getattr(self, "_login_model_ctx", None) or {}
+        if ctx.get("pid") == "custom":
+            url = str(ctx.get("url") or "")
+            key = str(ctx.get("key") or "")
+            envfile.write_var("CICI_BASE_URL", url)
+            envfile.write_var("CICI_API_KEY", key)
+            envfile.write_var("CICI_MODEL", model)
+            self._sys(
+                f"[{BLUE}]✓ 已保存自定义端点：CICI_BASE_URL={escape(url)} · "
+                f"CICI_API_KEY={mask_key(key)} · CICI_MODEL={escape(model)}[/] —— /restart 生效")
+        else:
+            envfile.write_var("CICI_MODEL", model)
+            self._sys(f"[{BLUE}]✓ 已保存默认模型：CICI_MODEL={escape(model)}[/] —— /restart 或新会话生效")
+        self._finish_login()
+
     def _login_input(self, text: str) -> None:
         if self._login is None:
             return
@@ -1175,7 +1243,12 @@ class AgentUI(App):
             var = p["vars"][0]
             envfile.write_var(var, text)
             self._sys(f"[{BLUE}]✓ 已保存到 ctf/.env：{var}={mask_key(text)}[/] —— /restart 生效")
+            pid = p["id"]
+            base = PLATFORM_BASE.get(pid)
             self._finish_login()
+            if base:
+                threading.Thread(target=self._fetch_login_models,
+                                 args=(base, text, {"pid": pid}), daemon=True).start()
             return
 
         if stage == "c_url":
@@ -1196,8 +1269,11 @@ class AgentUI(App):
             self._login["key"] = text
             self._login["stage"] = "c_model"
             self._set_secret(False)
-            self._sys("[dim]输入 CICI_MODEL（自定义模型名）[/]")
-            self._login_prompt("输入 CICI_MODEL")
+            self._login_prompt("正在拉取模型列表…")
+            self._sys("[dim]正在拉取模型列表…[/]")
+            ctx = {"pid": "custom", "url": self._login.get("url", ""), "key": text}
+            threading.Thread(target=self._fetch_login_models,
+                             args=(ctx["url"], text, ctx), daemon=True).start()
             return
 
         if stage == "c_model":
