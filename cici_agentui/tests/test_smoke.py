@@ -896,6 +896,57 @@ def test_dev_setting_in_settings_menu(tmp_path, monkeypatch):
     _run(run())
 
 
+def test_dev_mode_warns_and_shows_in_topbar(tmp_path, monkeypatch):
+    from agentui import settings
+    monkeypatch.setattr(settings, "SETTINGS_PATH", tmp_path / "settings.json")
+    backend = ScriptedBackend()
+    app = AgentUI(backend=backend)
+
+    async def run():
+        async with app.run_test(size=(100, 30)) as pilot:
+            await pilot.pause()
+            mode = app.query_one("#mode", Static)
+            assert "开发者" not in str(mode.content)
+            app._toggle_setting("dev")
+            await pilot.pause()
+            assert "开发者模式" in str(mode.content)
+            texts = [str(s.content) for s in app.query(Static)]
+            assert any("开发者模式已开启" in t and "密钥" in t for t in texts)
+            assert backend.settings_calls[-1] == ("dev", True)
+            app._toggle_setting("dev")
+            await pilot.pause()
+            assert "开发者" not in str(mode.content)
+            texts = [str(s.content) for s in app.query(Static)]
+            assert any("开发者模式已关闭" in t for t in texts)
+
+    _run(run())
+
+
+def test_dev_mode_warning_on_startup_and_combines_with_ctf(tmp_path, monkeypatch):
+    from agentui import settings
+    p = tmp_path / "settings.json"
+    p.write_text('{"dev": true}', encoding="utf-8")
+    monkeypatch.setattr(settings, "SETTINGS_PATH", p)
+    backend = ScriptedBackend()
+    app = AgentUI(backend=backend)
+
+    async def run():
+        async with app.run_test(size=(100, 30)) as pilot:
+            await pilot.pause()
+            mode = app.query_one("#mode", Static)
+            assert "⚠ 开发者模式" in str(mode.content)
+            texts = [str(s.content) for s in app.query(Static)]
+            assert any("开发者模式处于开启状态" in t for t in texts)
+            entry = app.query_one("#entry", ChatInput)
+            entry.value = "/ctf on"
+            await pilot.press("enter")
+            await pilot.pause()
+            assert backend.ctfs == [True]
+            assert "CTF" in str(mode.content) and "开发者模式" in str(mode.content)
+
+    _run(run())
+
+
 def test_step_command_sets_and_clears_budget():
     backend = ScriptedBackend()
     app = AgentUI(backend=backend)

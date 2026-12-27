@@ -173,10 +173,11 @@
 | `0.2.0` | 2026-12-08 | 内核评审（Cici内核评审意见与可行方案.md）落地。骨架未动，只修正确性、返回顺序、 |
 | `0.1.0` | 2026-12-08 | - 内核 cici/core/kernel.py：单线程多轮循环，run(Task) / resume(path) / request_stop() 三个入口。 |
 
-## AgentUI（TUI 线，当前 v0.27.1）
+## AgentUI（TUI 线，当前 v0.27.2）
 
 | 版本 | 日期 | 更新说明 |
 |---|---|---|
+| `0.27.2` | 2026-12-27 | 开发者模式进入警告 + 顶栏标记：`_refresh_mode()` 在 `dev` 开时追加红色 `⚠ 开发者模式`（通用/⚑ CTF 与团队/蜂群后）；`_toggle_setting("dev")` 打开时在 transcript 给红字警告（敏感文件 / 越界 / 完整环境变量 / API key 进记录 / 可配供应商，用完在 /settings 关闭），关闭时提示权限恢复默认限制；`on_mount()` 启动即开着则开场提醒一次；测试 168 → 170（smoke +2）。 |
 | `0.27.1` | 2026-12-27 | `/settings` 开发者模式文案改成「放开全部限制：允许 agent 配置供应商（provider 工具）、读写 .env / 密钥等敏感文件、访问工作区外路径、子进程继承完整环境变量（含 API key）；key 会进对话记录，默认关」（配合 ctf v0.55.0 权限放开）；仅文案，测试 168 不变。 |
 | `0.27.0` | 2026-12-27 | `/login` 自动拉模型：新增 `models_fetch.fetch_models`；自定义端点填完 URL+key 后台 GET `/models` 弹模型菜单选默认（失败退回手输 CICI_MODEL），预设平台保存 key 后也试拉（失败维持已保存完成）；`/settings` 加第五项 `dev`「开发者模式」（默认关，打开后 bridge 挂 `provider` 工具，key 会进对话记录）；`settings.DEFAULTS` 加 `dev: false`；测试 161 → 168（models_fetch 4 + smoke 3）。 |
 | `0.26.0` | 2026-12-27 | 鼠标增强：新增 `clipboard.py` 系统剪贴板读写兜底（Windows/WSL PowerShell、macOS pbcopy/pbpaste、Wayland wl-paste/wl-copy、X11 xclip；失败不抛）；划选文本松开鼠标即自动复制（OSC 52 + 系统剪贴板兜底，`#tip` 闪现 `✓ 已复制 N 字`）；右键粘贴剪贴板到当前输入框（`ChatInput` 光标处插入 / `HistoryInput` 追加 / 无焦点则主输入框），空剪贴板给提示；`Ctrl+C` 复制照旧；测试 154 → 161（clipboard 4 + smoke 3）。 |

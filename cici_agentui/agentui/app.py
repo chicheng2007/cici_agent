@@ -268,6 +268,10 @@ class AgentUI(App):
 
     def on_mount(self) -> None:
         self._show_welcome()
+        if self._settings.get("dev"):
+            self._sys(escape(
+                "⚠ 开发者模式处于开启状态：权限已放开（见 /settings）；用完记得关闭"),
+                ERR, "sys-err")
         self.query_one("#status", Static).update(
             f"[{DEEP}]{escape(self.backend.label)}[/] · proto v{protocol.PROTOCOL_VERSION}"
         )
@@ -680,13 +684,15 @@ class AgentUI(App):
             pass
 
     def _refresh_mode(self) -> None:
-        """顶栏当前模式：工作模式（通用/CTF）+ 协作模式（团队/蜂群×N）。"""
+        """顶栏当前模式：工作模式（通用/CTF）+ 协作模式（团队/蜂群×N）+ 开发者模式标记。"""
         work = "[#f0c674]⚑ CTF[/]" if self._ctf_mode else f"[{DIM}]通用[/]"
         parts = [work]
         if self._team_mode:
             parts.append(f"[{PURPLE}]团队[/]")
         if self._multi >= 2:
             parts.append(f"[{BLUE}]蜂群×{self._multi}[/]")
+        if self._settings.get("dev"):
+            parts.append(f"[{ERR}]⚠ 开发者模式[/]")
         try:
             self.query_one("#mode", Static).update(" · ".join(parts))
         except Exception:
@@ -1062,6 +1068,17 @@ class AgentUI(App):
             self._refresh_mode()
         if key == "tips":
             self._refresh_tip()
+        if key == "dev":
+            self._refresh_mode()
+            if self._settings["dev"]:
+                self._sys(
+                    f"[{ERR}]" + escape(
+                        "⚠ 开发者模式已开启：agent 可以读写 .env / 密钥等敏感文件、"
+                        "访问工作区外路径、子进程继承完整环境变量（含 API key），也能自行配置模型供应商；"
+                        "密钥可能进入对话记录与 transcript。用完请在 /settings 关闭。") + "[/]",
+                    ERR, "sys-err")
+            else:
+                self._sys(f"[{DIM}]· 开发者模式已关闭，权限恢复默认限制[/]")
 
     # ---------- /login ----------
     # /login 是多阶段向导（pick → key → c_url → c_key → c_model），不走 Menu。

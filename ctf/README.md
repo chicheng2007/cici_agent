@@ -168,6 +168,6 @@ ctf/
 - `../docs/` —— 工程文档（KERNEL / TOOLS / CLI / CHANGELOG / 观察 / 报告 / 审核 / GAPS）
 
 > 测试：`cd ctf && python3 -m unittest discover -s ../tests/ctf/unit`（624 用例）+
-> `python3 -m pytest ../tests/ctf/legacy -q`（373 用例）；agentui 168 与 core v2 277+11 另见 [`../tests/README.md`](../tests/README.md)。
+> `python3 -m pytest ../tests/ctf/legacy -q`（373 用例）；agentui 170 与 core v2 277+11 另见 [`../tests/README.md`](../tests/README.md)。
 
 License: MIT，见仓库根 [LICENSE](../LICENSE)。

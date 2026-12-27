@@ -16,7 +16,7 @@
 
 ## 已补（近期落地，均有 commit / CHANGELOG 佐证）
 
-- **开发者模式放开全部权限** → v0.55.0 / AgentUI v0.27.1（`tools/policy.py` 进程级开关 `set_dev`/`is_dev`；dev 时 `clean_env` 原样继承完整环境变量、`files.resolve` 绕过拒绝名单与工作区边界、`write_file` 越界提示显示绝对路径；bridge `prepare` 按 `settings.dev` 设开关、`on_setting("dev")` 即时切换 + 开启/关闭文案、`run()` finally 复位；仅 TUI 单 agent bridge 生效；agentui 开发者模式设置文案说明放开全部限制）
+- **开发者模式放开全部权限** → v0.55.0 / AgentUI v0.27.1（`tools/policy.py` 进程级开关 `set_dev`/`is_dev`；dev 时 `clean_env` 原样继承完整环境变量、`files.resolve` 绕过拒绝名单与工作区边界、`write_file` 越界提示显示绝对路径；bridge `prepare` 按 `settings.dev` 设开关、`on_setting("dev")` 即时切换 + 开启/关闭文案、`run()` finally 复位；仅 TUI 单 agent bridge 生效；agentui 开发者模式设置文案说明放开全部限制；AgentUI v0.27.2 打开开发者模式给红色警告 + 顶栏常驻 `⚠ 开发者模式`，启动即开着则开场提醒一次，agentui 测试 170）
 - **`/login` 自动拉模型 + 开发者模式 `provider` 工具** → v0.54.0 / AgentUI v0.27.0（`providers.list_models` GET /models + 过滤/错误映射；`cici/envfile.py` 原子写 `.env`；bridge `provider` 工具 `settings.dev` 门控：`action=models` 拉清单 / `action=set` 写 URL/key/model 并立即 swap_llm，key 只回显前后 4 位；`/settings` 第五项开发者模式；agentui 测试 168）
 - **TUI 鼠标增强** → AgentUI v0.26.0（`clipboard.py` 系统剪贴板读写兜底：Windows/WSL PowerShell、macOS pbcopy/pbpaste、Wayland wl-paste/wl-copy、X11 xclip；划选文本松开即自动复制（OSC 52 + 兜底，#tip 闪现「✓ 已复制 N 字」）；右键粘贴剪贴板到当前输入框；agentui 测试 161）
 - **TUI 交互增强** → AgentUI v0.25.1（命令候选 `Enter` 直接执行当前高亮项；输入框上方 `#tip` 功能提示行每 6 秒轮播一条 `FEATURE_TIPS`，`/settings` 第四项 `tips` 可关（默认开）；去掉 Ctrl+J 换行（与 Shift+Enter 重复）；agentui 测试 154）
