@@ -43,16 +43,17 @@ class Recorder:
         self.fmt = fmt_version
         self.model = model
 
-        existing = read_events(self.path)
-        meta = _meta_of(existing)
+        # Only the metadata and high-water marks are needed while opening a
+        # recorder.  Reading every event here made startup scale with the
+        # complete transcript and temporarily duplicated its memory usage.
+        meta, max_epoch, max_seq = _scan_metadata(self.path)
         # 续写同一个文件时继承 run_id，避免把同一次运行拆成两段
         self.run_id = run_id or meta.get("run_id") or uuid.uuid4().hex[:12]
         if self.model is None:
             self.model = meta.get("model")
         # epoch 也要从文件播种，否则续写会让 epoch 从 1 掉回 0 再涨回去
-        self.epoch = epoch if epoch is not None else max(
-            (int(x.get("epoch") or 0) for x in existing), default=int(meta.get("epoch") or 0))
-        self.seq = max((int(r.get("seq") or 0) for r in existing), default=0) + 1
+        self.epoch = epoch if epoch is not None else max(max_epoch, _safe_int(meta.get("epoch")))
+        self.seq = max_seq + 1
         self._fh = self.path.open("a", encoding="utf-8")
 
     # ---------- 写
@@ -109,17 +110,69 @@ def read_events(path: str | Path) -> list[dict]:
     if not p.exists():
         return []
     out: list[dict] = []
-    for line in p.read_text(encoding="utf-8").splitlines():
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            row = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        if isinstance(row, dict):
-            out.append(row)
+    # Iterate over the file instead of materialising the complete text first.
+    # This keeps the public function's result unchanged while avoiding a
+    # second large temporary string for long transcripts.
+    with p.open("r", encoding="utf-8") as fh:
+        for line in fh:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                row = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(row, dict):
+                out.append(row)
     return out
+
+
+def _safe_int(value: Any, default: int = 0) -> int:
+    """Convert record counters without allowing one malformed row to abort startup."""
+    try:
+        return int(value or 0)
+    except (TypeError, ValueError, OverflowError):
+        return default
+
+
+def _scan_metadata(path: Path) -> tuple[dict, int, int]:
+    """Read only recorder metadata and sequence high-water marks.
+
+    Recorder construction does not need the event payloads.  Keeping this
+    scan separate from ``read_events`` also means resume and inspection retain
+    their existing full-history behaviour.
+    """
+    if not path.exists():
+        return {}, 0, 0
+    meta: dict = {}
+    max_epoch = 0
+    max_seq = 0
+    try:
+        with path.open("r", encoding="utf-8") as fh:
+            for line in fh:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    row = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if not isinstance(row, dict):
+                    continue
+                if not meta and row.get("run_id"):
+                    meta = {
+                        "v": row.get("v"),
+                        "run_id": row.get("run_id"),
+                        "model": row.get("model"),
+                        "epoch": row.get("epoch", 0),
+                    }
+                max_epoch = max(max_epoch, _safe_int(row.get("epoch")))
+                max_seq = max(max_seq, _safe_int(row.get("seq")))
+    except OSError:
+        # Preserve the previous best-effort behaviour for files that disappear
+        # or become unreadable between the existence check and open().
+        return {}, 0, 0
+    return meta, max_epoch, max_seq
 
 
 def _meta_of(rows: list[dict]) -> dict:
@@ -182,10 +235,11 @@ def load_state(path: str | Path) -> dict:
         if r.get("kind") == "checkpoint":
             last_ckpt = r
             break
+    meta = _meta_of(rows)
     return {
         "messages": _rebuild(rows),
-        "meta": _meta_of(rows),
+        "meta": meta,
         "seq_high": max((int(r.get("seq") or 0) for r in rows), default=0),
         "last_checkpoint_seq": int((last_ckpt or {}).get("seq") or 0),
-        "epoch": int((last_ckpt or {}).get("epoch") or (_meta_of(rows).get("epoch") or 0)),
+        "epoch": int((last_ckpt or {}).get("epoch") or (meta.get("epoch") or 0)),
     }

@@ -2,6 +2,15 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本约定见 `VERSIONING.md`。
 
+## [0.52.1] - 2026-12-25
+
+**perf(core)：`record.py` 流式改造（外部提交收编）** —— `Recorder.__init__` 不再全量 `read_events` 读历史，改 `_scan_metadata(path)` 只扫 meta / epoch / seq 高水位（大 transcript 启动不再随全量增长、不复制内存）；`read_events()` 改逐行流式读（返回值不变）；新增 `_safe_int()`（坏数值不炸）；`load_state()` 的 `_meta_of(rows)` 只算一次。行为等价：`_scan_metadata` 的 meta 字段与 `_meta_of` 一致、epoch/seq 推导一致；仅文件读失败时吞 OSError 返回空（随后 Recorder 的 `open("a")` 仍会报错）。新增 `tests/ctf/unit/core/test_record_scan.py` 3 条（扫描/全量一致、缺文件与 `_safe_int`、Recorder 续写继承 `run_id`/`model`/`epoch`/`seq`）。
+ctf unittest 576 → 579，pytest 373、agentui 137、Cici-core v2.0.0 277（+11 subtests）不变。
+
+### 性能
+
+- `ctf/cici/core/record.py`：`_scan_metadata(path)`（只扫 meta 与 seq/epoch 高水位）、`_safe_int(value, default=0)`、`read_events` 流式化、`load_state` 复用 `meta`
+
 ## [0.52.0] - 2026-12-24
 
 **feat(team)：主 agent 真正自主分派（system 级团队规则）+ `/settings` 开 Agent Team 即进入团队模式 + 队友上限放宽 —— `Kernel.set_system_suffix(extra)` 运行中改写 `msgs[0]`（原名 + `\\n\\n` + suffix，撤销还原；只在切换时改一次，前缀缓存失效一次）；bridge `TEAM_MODE_HINT` 换成 `TEAM_SYSTEM_RULES`（必须规则：新任务第一步就 `team_spawn` 合适角色；点名 N 个 agent 就起 N 个可并行；给结论前必须 verify 复核；别回答没有开 agent 的能力）；`on_team on/off` 与 `on_setting("team", …)` 都用 `set_system_suffix`；`make_kernel` / `do_resume` 在 `team_mode` 为真时补设规则（不再注入 inbox user 消息）；`/settings` 的 team 开关设置即模式（打开即进入团队模式并提示）；`TeamManager` 默认上限 4 → 8，`CICI_TEAM_MAX` 可覆盖（显式 `max_members=0` 仍表示禁用）。AgentUI v0.24.4：`_toggle_setting("team")` 与 READY 同步 `_team_mode = bool(settings.team)`（设置菜单打开即团队模式，`/team` 无参切换逻辑正确）。**

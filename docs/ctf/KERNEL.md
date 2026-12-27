@@ -1,8 +1,8 @@
 # Cici 内核文档
 
-> 版本：ctf v0.52.0（2026-12-24）
+> 版本：ctf v0.52.1（2026-12-25）
 > 对应代码：`cici/core/kernel.py`、`cici/core/context.py`、`cici/core/guards.py`、`cici/core/llm.py`、`cici/core/events.py`、`cici/core/record.py`
-> 测试：`tests/ctf/unit`（576 用例，其中 `unit/core` 157；`cd ctf && python3 -m unittest discover -s ../tests/ctf/unit`）
+> 测试：`tests/ctf/unit`（579 用例，其中 `unit/core` 160；`cd ctf && python3 -m unittest discover -s ../tests/ctf/unit`）
 
 **0.4.3 相对 0.4.2**：代码审核（`Cici内核v0.4.2代码审核.md`）的 F1–F4。三条都是上一轮 fix 只覆盖主路径：
 合成 id 跨进程撞名、`<tool_call>` / `Action:` 两条语法把 envelope 当参数、同一段多孤儿顺序颠倒。
@@ -469,6 +469,10 @@ def dispatch(name: str, args: dict) -> str | Any
 
 `checkpoint.data.msgs` 是完整历史快照；`message` 行是增量。
 
+**打开已有 transcript 只扫高水位（v0.52.1）**：`Recorder` 构造时走 `_scan_metadata(path)` 只取
+meta（第一条带 `run_id` 的行）/ `max(epoch)` / `max(seq)`，不再全量 `read_events`（大 transcript 启动
+不随全量增长）；`read_events()` 本身改为逐行流式读（返回值不变）。
+
 > 测试：`test_seq_stable_across_resume`、`test_compacted_recorded`、`test_heal_recorded_as_tool_message`
 
 ---
@@ -573,7 +577,7 @@ kernel.resume(path, task=None, instruction=None, strict=None) -> Result
 
 ---
 
-## 12. 测试覆盖（157 用例）
+## 12. 测试覆盖（160 用例）
 
 `tests/ctf/unit/core/`（`cd ctf && python3 -m unittest discover -s ../tests/ctf/unit/core`）：
 
@@ -590,6 +594,7 @@ tests/ctf/unit/core/test_budget_wrapup.py           4 条：预算耗尽收尾
 tests/ctf/unit/core/test_interactive_solved.py      3 条：交互式 solved 不退出
 tests/ctf/unit/core/test_state_facts.py             3 条：压缩后注入宿主状态
 tests/ctf/unit/core/test_system_suffix.py           4 条：set_system_suffix 运行中追加/撤销/resume（v0.52.0）
+tests/ctf/unit/core/test_record_scan.py             3 条：_scan_metadata 与全量一致 / 缺文件与 _safe_int / Recorder 续写继承高水位（v0.52.1）
 ```
 
 其余内核相关测试分布在 `tests/ctf/unit/`（kernel 薄委托 / assembly / compact / bridge / chat 等）
