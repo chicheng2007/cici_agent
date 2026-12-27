@@ -171,10 +171,11 @@
 | `0.2.0` | 2026-12-08 | 内核评审（Cici内核评审意见与可行方案.md）落地。骨架未动，只修正确性、返回顺序、 |
 | `0.1.0` | 2026-12-08 | - 内核 cici/core/kernel.py：单线程多轮循环，run(Task) / resume(path) / request_stop() 三个入口。 |
 
-## AgentUI（TUI 线，当前 v0.25.0）
+## AgentUI（TUI 线，当前 v0.25.1）
 
 | 版本 | 日期 | 更新说明 |
 |---|---|---|
+| `0.25.1` | 2026-12-27 | 命令候选 `Enter` 直接执行当前高亮项（`/he` + Enter → `/help`；`/` + ↓ + Enter → `/clear`）；输入框上方新增 `#tip` 功能提示行每 6 秒轮播一条（`FEATURE_TIPS`：/ctf、/team、/multi、/model、/mcp、/resume、/settings、/step、/login、/reload）；测试 150 → 152。 |
 | `0.25.0` | 2026-12-27 | `/ctf [on|off]` 命令（发 `{"type":"ctf","on":bool}`；无参切换）、顶栏 `#mode` 当前模式（合并原 team/ctf 徽标：`通用` / `⚑ CTF`，协作时追加 ` · 团队` / ` · 蜂群×N`）、`READY.ctf_mode` 同步本地状态；`protocol.encode_ctf` / `backend.set_ctf` / subprocess_jsonl 写行；测试 144 → 150。 |
 | `0.24.5` | 2026-12-27 | 性能（ChatGPT 6.3 Astra 改）：`parse_event` 单次解码；流式分片 50ms 合并刷新 + `_end_stream`；spin timer 空闲暂停；滚动跟底判定；`Ctrl+End` 回底部；`runs_list` scandir + 按需读 JSON；输入历史去重/上限 200/草稿恢复。测试 137 → 144（+7 `test_perf_0245.py`）。 |
 | `0.24.4` | 2026-12-24 | `/settings` 开 Agent Team 即进入团队模式：`_toggle_setting("team")` 与 READY 同步 `_team_mode = bool(settings.team)`（顶栏 badge 照旧）；settings 项说明改「打开即进入团队模式（= /team on）…最多 8 个」；`/team` 无参照旧切换；测试 135 → 137。 |
@@ -228,9 +229,9 @@
 |---|---|
 | `core/` | 内核源码 + 20 个历史版本 + 补丁 + 审核文档 |
 | `core/Cici-core-v2.0.0/` | Cici-core v2.0.0（自主维护，对齐 Pi 风格；原版 v1.7.1 不动） |
-| `ctf/` | CTF 版 Cici（当前 v0.52.2） |
+| `ctf/` | CTF 版 Cici（当前 v0.53.0） |
 | `forensics-kit/` | 取证版工程包（MCP 工具层 + 提示词 + 校验器） |
-| `cici_agentui/` | 通用终端聊天前端（Textual，当前 v0.25.0） |
+| `cici_agentui/` | 通用终端聊天前端（Textual，当前 v0.25.1） |
 | `scripts/` | 一键准备 / 启动 TUI（`setup.ps1` / `start-tui.ps1` / `setup.sh`） |
-| `tests/` | ctf 测试（586 unittest + 373 pytest）+ fuzz + 出题脚本 |
+| `tests/` | ctf 测试（603 unittest + 373 pytest）+ fuzz + 出题脚本 |
 | `docs/` | 工程文档（KERNEL / TOOLS / CLI / CHANGELOG / GAPS / 观察 / 报告） |

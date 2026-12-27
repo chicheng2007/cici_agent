@@ -16,6 +16,7 @@
 
 ## 已补（近期落地，均有 commit / CHANGELOG 佐证）
 
+- **TUI 交互增强** → AgentUI v0.25.1（命令候选 `Enter` 直接执行当前高亮项；输入框上方 `#tip` 功能提示行每 6 秒轮播一条 `FEATURE_TIPS`；agentui 测试 152）
 - **TUI 顶栏当前模式 `#mode`** → v0.53.0 / AgentUI v0.25.0（合并原 `#team` / `#ctf` 徽标为单个 `#mode`：工作模式 `通用` / `⚑ CTF` + 协作模式 ` · 团队` / ` · 蜂群×N`；`/ctf`、`/team`、`/multi`、`/settings`、READY 即时刷新；agentui 测试 150）
 - **主 agent 真正自主分派（团队规则进 system prompt）** → v0.52.0（`Kernel.set_system_suffix` 运行中改写 `msgs[0]` 追加/撤销规则，只有模式切换时改一次；`TEAM_SYSTEM_RULES` 取代 inbox 提示进 system prompt（必须第一步 team_spawn、点名 N 个管 N 个、结论前必须 verify）；`/settings` 开 Agent Team 即进入团队模式（设置即模式）并挂工具/写规则；`/team on/off` 同样设 suffix；`make_kernel`/`do_resume` 补设规则；队友上限默认 8 + `CICI_TEAM_MAX`；AgentUI v0.24.4 设置/READY 同步 `_team_mode`）
 - **主 agent 自主分派队友** → v0.51.0（`team_spawn` 描述改为「你是队长，默认主动使用，不必等用户开口」；`TEAM_MODE_HINT` 在 `/team on` 时注入 kernel inbox 下发队长职责（主 agent 回「收到」）；`/team` 文案改「已进入团队模式：主 agent 会自己分派队友」/「已退出团队模式」；TUI `/team` 只留 on/off/status/cancel + 用法提示，手写 spawn 协议保留兼容；AgentUI v0.24.3）

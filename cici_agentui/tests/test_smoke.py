@@ -510,6 +510,50 @@ def test_suggest_window_render_and_hints():
     _run(run())
 
 
+def test_enter_runs_highlighted_suggestion():
+    app = AgentUI(backend=ScriptedBackend())
+
+    async def run():
+        async with app.run_test(size=(100, 30)) as pilot:
+            await pilot.pause()
+            entry = app.query_one("#entry", ChatInput)
+
+            entry.value = "/he"
+            await pilot.pause()
+            await pilot.press("enter")
+            await pilot.pause()
+            assert app.query_one(".sys-help", Static) is not None
+            assert not any("未知命令" in str(s.content) for s in app.query(Static))
+
+            entry.value = "/"
+            await pilot.pause()
+            await pilot.press("down")          # 第 2 项 clear
+            await pilot.press("enter")
+            await pilot.pause()
+            assert app.query_one("#welcome", Static) is not None
+
+    _run(run())
+
+
+def test_feature_tip_rotates():
+    from agentui.app import FEATURE_TIPS
+    app = AgentUI(backend=ScriptedBackend())
+
+    async def run():
+        async with app.run_test(size=(100, 30)) as pilot:
+            await pilot.pause()
+            tip = app.query_one("#tip", Static)
+            assert FEATURE_TIPS[0] in str(tip.content)
+            assert "/ctf" in FEATURE_TIPS[0]
+            app._tick_tip()
+            assert FEATURE_TIPS[1] in str(tip.content)
+            for _ in range(len(FEATURE_TIPS) - 1):
+                app._tick_tip()
+            assert FEATURE_TIPS[0] in str(tip.content)      # 转一圈回到第一条
+
+    _run(run())
+
+
 def test_esc_closes_suggestions_without_exiting():
     app = AgentUI(backend=ScriptedBackend())
 

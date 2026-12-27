@@ -33,6 +33,19 @@ BLUE = "#7dd3fc"; PURPLE = "#c4b5fd"; DEEP = "#a78bfa"
 DIM = "#6b7290"; TEXT = "#d7e6f5"; ASST = "#ddd6fe"; ERR = "#e88a8a"
 SPINNER = ["✢", "✳", "✶", "✻", "✽"]
 MAX_TRANSCRIPT_WIDGETS = 600
+TIP_INTERVAL = 6.0
+FEATURE_TIPS = (
+    "/ctf 切换 CTF 模式（通用 ⇄ CTF 提示词/工具）",
+    "/team 团队模式：主 agent 自动分派队友（需 /settings 开 Agent Team）",
+    "/multi 3 蜂群：多 solver 并行下注",
+    "/model 运行中切换模型",
+    "/mcp 查看 MCP 服务器与工具",
+    "/resume 续跑历史会话",
+    "/settings 开关：self_tools / Agent Team / Computer Use",
+    "/step N 设当前会话步数上限",
+    "/login 配置 API key",
+    "/reload 原地重启 TUI（/update 之后）",
+)
 
 # cici TUI logo（来自 assets/ 的 cici-tui-icon.txt，Rich markup）
 # 大号版：4 行 × 14 列，欢迎页 / 启动画面
@@ -210,6 +223,7 @@ class AgentUI(App):
         self._team_mode: bool = False
         self._ctf_mode: bool = False
         self._multi: int = 0
+        self._tip_idx: int = 0
         self._menu: Optional[Menu] = None
         self._settings = load_settings()
         self._tools: list[str] = []
@@ -230,6 +244,7 @@ class AgentUI(App):
         with VerticalScroll(id="transcript"):
             pass
         yield Static("", id="suggest")
+        yield Static("", id="tip", classes="tip")
         with Horizontal(id="composer"):
             yield Static("❯", id="glyph")
             yield ChatInput(placeholder="输入消息，Enter 发送 · Ctrl+J 换行", id="entry")
@@ -251,6 +266,10 @@ class AgentUI(App):
         except Exception as exc:  # 启动失败也要给用户看到
             self._sys(f"后端启动失败: {exc}", ERR)
         self._refresh_mode()
+        self._tip_idx = 0
+        self._tip_timer = self.set_interval(TIP_INTERVAL, self._tick_tip, pause=True)
+        self._refresh_tip()
+        self._tip_timer.resume()
         self._entry().focus()
         threading.Thread(target=self._check_update, daemon=True).start()
 
@@ -549,6 +568,10 @@ class AgentUI(App):
             entry.value = ""
             self._menu_submit(text)
             return
+        # 候选列表开着：Enter 直接执行当前高亮的命令（不用先 Tab 补全）
+        if text and self._suggestions and text.startswith("/") and "\n" not in text:
+            name, _args, _desc = self._suggestions[self._suggest_idx]
+            text = f"/{name}"
         if not text:
             return
         entry.push(text)
@@ -655,6 +678,17 @@ class AgentUI(App):
             self.query_one("#mode", Static).update(" · ".join(parts))
         except Exception:
             pass
+
+    def _refresh_tip(self) -> None:
+        try:
+            tip = FEATURE_TIPS[self._tip_idx % len(FEATURE_TIPS)]
+            self.query_one("#tip", Static).update(f"[{DIM}]💡 {escape(tip)}[/]")
+        except Exception:
+            pass
+
+    def _tick_tip(self) -> None:
+        self._tip_idx = (self._tip_idx + 1) % len(FEATURE_TIPS)
+        self._refresh_tip()
 
     def _check_update(self) -> None:
         if os.environ.get("AGENTUI_NO_UPDATE_CHECK") == "1":

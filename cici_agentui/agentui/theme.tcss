@@ -105,6 +105,8 @@ Screen {
     max-height: 9;     /* 6 行窗口 + 上下提示（≤2）+ 末行操作提示 */
 }
 
+.tip { color: #8a8fb0; width: auto; height: 1; padding: 0 2; }
+
 #composer {
     height: auto;   /* 输入框可随行数长高（最高 8 行），border-top 占 1 行 */
     layout: horizontal;

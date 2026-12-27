@@ -80,9 +80,9 @@ agent 可自改工具集，并在工具含 `skills` 时把新技能写到 `~/.ci
 拉代码不会清）；下次 `/restart`、重开 TUI 自动沿用（multi 不接 self_tools/update_tools）。
 `/update` 在后台执行 `git pull --ff-only` 更新仓库，结果显示为一行系统消息；
 更新完输入 `/reload` 原地重启生效（不用 `/quit` 再开）。
-输入 `/` 时输入框上方弹出命令候选（继续打字实时过滤，`↑/↓` 选择，`Tab` 采纳，`Esc` 关闭；
+输入 `/` 时输入框上方弹出命令候选（继续打字实时过滤，`↑/↓` 选择，`Tab` 采纳，`Enter` 直接执行当前高亮项，`Esc` 关闭；
 没有候选时 `↑/↓` 仍然翻输入历史）。候选超过 6 条时只显示滚动窗口（带 `↑/↓ 还有 N 条` 提示），
-高亮项始终留在窗口内。
+高亮项始终留在窗口内。输入框上方有 `#tip` 功能提示行，每 6 秒轮播一条（`FEATURE_TIPS`：/ctf、/team、/multi …）。
 agent 干活期间（忙线）也可以直接发消息 = **插话**：消息立刻经后端发给内核 inbox，在下一步开头
 `_drain_inbox` 收（TUI 显示 `↪ 消息（已发，下一步生效）`，收到 `user_input` 事件会显示「已插入对话」）；
 不开启新回合，不动计时与思考状态。`esc` 仍是中断（软停当前回合），与插话互不干扰；
@@ -204,6 +204,6 @@ AgentUI(backend=MyBackend()).run()
 python -m pytest tests/ -q
 ```
 
-当前 150 条（protocol 20 + adapters 19 + pilot 冒烟 62 + update 8 + commands 13 + envfile 5 + menus 8 + multiline 5 + timer 3 + perf 7）。
+当前 152 条（protocol 20 + adapters 19 + pilot 冒烟 64 + update 8 + commands 13 + envfile 5 + menus 8 + multiline 5 + timer 3 + perf 7）。
 
 License: MIT，见仓库根 [LICENSE](../LICENSE)。
