@@ -95,7 +95,7 @@ agent 干活期间（忙线）也可以直接发消息 = **插话**：消息立�
 输入框支持多行：`Enter` 发送 · `Ctrl+J` / `Shift+Enter` 换行 · 行尾 `\` + `Enter` 续行 · 粘贴多行原样保留
 （`/` 开头且无换行才走命令；多行最高 8 行自适应高度，再多内部滚动）。
 顶栏右上角实时显示当前回合计时（`✳ 思考 12s → ✳ 输出 35s`，结束或等用户输入时清空）；
-`/settings` 里打开 `team` 时顶栏同区显示 `agent team` 标记（关掉清空）。
+顶栏 `#mode` 当前模式：`通用` / `⚑ CTF`，有协作时追加 ` · 团队` 或 ` · 蜂群×N`（`/settings` 开 team、`/team on`、`/multi N`、`/ctf on` 即时更新；合并原 team/ctf 两个徽标）。
 快捷键：`enter` 发送 · `↑↓` 历史/候选（多行时光标先走，到首/末行才翻历史）· `Tab` 补全 ·
 `esc` 中断（空闲连按两次退出）· `Ctrl+Q` 退出 · `Ctrl+C` 复制选中文字（`Ctrl+A` 全选或鼠标拖选后用）。
 
@@ -204,6 +204,6 @@ AgentUI(backend=MyBackend()).run()
 python -m pytest tests/ -q
 ```
 
-当前 144 条（protocol 19 + adapters 18 + pilot 冒烟 58 + update 8 + commands 13 + envfile 5 + menus 8 + multiline 5 + timer 3 + perf 7）。
+当前 150 条（protocol 20 + adapters 19 + pilot 冒烟 62 + update 8 + commands 13 + envfile 5 + menus 8 + multiline 5 + timer 3 + perf 7）。
 
 License: MIT，见仓库根 [LICENSE](../LICENSE)。

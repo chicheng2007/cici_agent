@@ -138,6 +138,10 @@ def encode_tools(names: list[str]) -> str:
                       ensure_ascii=False) + "\n"
 
 
+def encode_ctf(on: bool) -> str:
+    return json.dumps({"type": "ctf", "on": bool(on)}, ensure_ascii=False) + "\n"
+
+
 def encode_team(role: str = "", task: str = "", action: str = "spawn") -> str:
     return json.dumps({"type": "team", "action": action, "role": role,
                        "task": task}, ensure_ascii=False) + "\n"

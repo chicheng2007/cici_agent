@@ -153,6 +153,7 @@
 | `0.51.0` | 主 agent 自主分派队友：`team_spawn` 描述改主动使用；`/team on` 向 kernel inbox 注入队长职责 `TEAM_MODE_HINT`；文案改为「已进入团队模式：主 agent 会自己分派队友」；TUI 去掉手动 spawn（协议保留兼容）；AgentUI v0.24.3 `/team` 只留 on/off/status/cancel + 用法提示 |
 | `0.52.1` | 性能：`record.py` 流式改造——`Recorder` 启动只扫 meta/epoch/seq 高水位（`_scan_metadata`），`read_events` 逐行流式，`load_state` 的 `_meta_of` 只算一次；行为等价；新增 test_record_scan 3 条 |
 | `0.52.0` | 主 agent 真正自主分派：`Kernel.set_system_suffix` 运行中追加/撤销系统规则；`TEAM_SYSTEM_RULES` 进 system prompt（取代 inbox 提示）；`/settings` 开 Agent Team 即进入团队模式（设置即模式）；队友上限 8 + `CICI_TEAM_MAX`；AgentUI v0.24.4 设置/READY 同步 `_team_mode` |
+| `0.53.0` | TUI `/ctf` 模式开关：`Kernel.set_system`（运行中替换 system）+ bridge stdin `ctf`；CTF 模式切回既有 CTF 提示词/工具集(`py,elf_evidence,skills`)/`annotate_tool_result`/CTF 摘要 prompt；`--check` 判据不变；AgentUI v0.25.0 `/ctf` 命令 + `⚑ ctf` 徽标 |
 | `0.52.3` | 通用工作区会话（`drivers/general.py`）：提示词 / 压缩摘要 / `--check` 回答标记判定只认本轮助手回答正文；`chat` 与单 agent `bridge` 默认工具改 `files,py`；旧会话按系统提示自动识别沿用；`run` 流程不变 |
 | `0.52.2` | 单遍恢复会话、复用记录水位、回收进程资源（ChatGPT 6.3 Astra）；AgentUI v0.24.5 减少重绘和历史读取；补测 7+7 条（ctf 586 / agentui 144） |
 

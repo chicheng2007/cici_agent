@@ -22,7 +22,8 @@ from ...skills import SkillBook, load_skills
 from ...tools import build
 from .. import multi, runner
 from . import protocol, workspace
-from .tools import ALL_TOOLS, TEAM_SYSTEM_RULES, ToolRuntime, clean_tools, handle_setting
+from .tools import (ALL_TOOLS, CTF_DEFAULT_TOOLS, GENERAL_DEFAULT_TOOLS, TEAM_SYSTEM_RULES,
+                    ToolRuntime, clean_tools, handle_setting)
 
 _ORIG_EMIT = protocol._emit
 
@@ -56,7 +57,7 @@ class Session:
         self.state = {
             "multi": max(0, int(getattr(args, "multi", 0) or 0)),
             "cancel": threading.Event(), "kernel": None, "pending_resume": None,
-            "team_mode": False,
+            "team_mode": False, "ctf_mode": False,
             "tools": [], "settings": {"self_tools": False, "team": False,
                                       "computer_use": False}, "model": self.model,
         }
@@ -136,13 +137,13 @@ class Session:
         self.state.update({
             "multi": max(0, int(getattr(args, "multi", 0) or 0)),
             "kernel": None, "pending_resume": None,
-            "team_mode": False,
+            "team_mode": False, "ctf_mode": False,
             "tools": [], "settings": {"self_tools": False, "team": False,
                                       "computer_use": False}, "model": model,
         })
         raw_tools = getattr(args, "tools", None)
         if raw_tools is None:
-            raw_tools = "files,py"
+            raw_tools = GENERAL_DEFAULT_TOOLS
         initial_sel = clean_tools(raw_tools)
         self.initial_sel = initial_sel
         self.tool_rt = ToolRuntime(specs_all, dispatch_all, self.state, _emit,
@@ -283,17 +284,47 @@ class Session:
             return
         _emit({"kind": kind, "step": step, "data": data})
 
+    def _ctf_system(self) -> str:
+        """CTF 模式系统提示（仓库既有的 drivers.ctf.system_prompt，与 cici run 同一函数）。"""
+        _, specs = self.tool_rt.specs_for(self.state["tools"])
+        return system_prompt(self.ws, has_skills=bool(len(self.skill_book)),
+                             tools=specs, model=self.model, provider=self.provider,
+                             wsl=(os.name == "nt"))
+
+    def _general_system(self) -> str:
+        _, specs = self.tool_rt.specs_for(self.state["tools"])
+        return general.system_prompt(self.ws, tools=specs, wsl=(os.name == "nt"))
+
+    def on_ctf(self, on: bool) -> None:
+        """stdin {"type":"ctf","on":bool}：切换 CTF 模式（CTF 提示词 + CTF 默认工具集）。"""
+        on = bool(on)
+        self.state["ctf_mode"] = on
+        self.state["tools"] = clean_tools(CTF_DEFAULT_TOOLS if on else GENERAL_DEFAULT_TOOLS)
+        k = self.state.get("kernel")
+        if k is not None:
+            if hasattr(k, "set_system"):
+                k.set_system(self._ctf_system() if on else self._general_system())
+            k.after_dispatch = annotate_tool_result if on else None
+        comp = self.state.get("compactor")
+        if comp is not None:
+            comp.general_chat = not on
+        self.tool_rt.apply(self.state["tools"], k, notify=True)
+        _emit({"kind": "status", "data": {"text": (
+            "已进入 CTF 模式：CTF 提示词 + 工具 py/elf_evidence/skills（/ctf off 退出）" if on
+            else "已切回通用模式（files,py）")}})
+
     def make_kernel(self, sel=None):
         if sel is None:
             sel = self.state["tools"]
         rec = Recorder(self.run_dir / "transcript.jsonl", model=self.model)
-        _, prompt_specs = self.tool_rt.specs_for(sel)
+        ctf = bool(self.state.get("ctf_mode"))
         k, hooks = assemble.build_kernel(
             llm=self.llm, dispatch=self.tool_rt.dispatch, tools=[],
-            system=general.system_prompt(self.ws, tools=prompt_specs, wsl=(os.name == "nt")),
+            system=self._ctf_system() if ctf else self._general_system(),
             recorder=rec, on_event=self.forward_event, inbox=self.inbox, interactive=True,
             opts=assemble.Assemble(model=self.model, ws=self.ws, facts_cwd=str(self.ws),
-                                   general_chat=True),
+                                   general_chat=not ctf,
+                                   after_dispatch=annotate_tool_result if ctf else None),
         )
         self.state["hooks"] = hooks
         self.state["compactor"] = hooks["compactor"]
@@ -445,6 +476,7 @@ class Session:
                             state=r.get("resume_state"))
         _, prompt_specs = self.tool_rt.specs_for(self.state["tools"])
         general_chat = general.is_general_prompt(r["system"])
+        self.state["ctf_mode"] = not general_chat
         self.kernel, hooks = assemble.build_kernel(
             llm=self.llm, dispatch=self.tool_rt.dispatch, tools=[],
             system=r["system"] or system_prompt(
@@ -605,12 +637,13 @@ class Session:
                "model": self.state["model"], "engine": "cici",
                "engine_version": cici_version,
                "settings": dict(self.state["settings"]), "tools": list(self.state["tools"]),
+               "ctf_mode": bool(self.state.get("ctf_mode")),
                "transcript": str(self.run_dir / "transcript.jsonl")})
         threading.Thread(target=protocol._stdin_reader,
                          args=(self.inbox, self.on_cancel, self.on_budget,
                                self.on_multi, self.on_resume, self.on_setting,
                                self.on_tools, self.on_model, self.on_mcp,
-                               self.on_team),
+                               self.on_team, self.on_ctf),
                          daemon=True).start()
         self.before = workspace._snapshot(self.ws)
         self.instruction = (self.args.task or "").strip()

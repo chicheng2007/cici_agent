@@ -117,6 +117,9 @@ class SubprocessJsonlBackend(Backend):
     def team_off(self) -> None:
         self._write(protocol.encode_team(action="off"))
 
+    def set_ctf(self, on: bool) -> None:
+        self._write(protocol.encode_ctf(on))
+
     def team_mode(self, on: bool) -> None:
         self._write(protocol.encode_team(action="on" if on else "off"))
 

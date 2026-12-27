@@ -25,13 +25,13 @@ from cici.skills import MAX_BODY, SkillBook, load_skills
 class TestStdinReader(unittest.TestCase):
     def _feed(self, text, on_cancel=None, on_budget=None, on_multi=None,
               on_resume=None, on_setting=None, on_tools=None, on_model=None,
-              on_mcp=None, on_team=None):
+              on_mcp=None, on_team=None, on_ctf=None):
         q: queue.Queue = queue.Queue()
         orig = sys.stdin
         sys.stdin = io.StringIO(text)
         try:
             _stdin_reader(q, on_cancel, on_budget, on_multi, on_resume,
-                          on_setting, on_tools, on_model, on_mcp, on_team)
+                          on_setting, on_tools, on_model, on_mcp, on_team, on_ctf)
         finally:
             sys.stdin = orig
         items = []
@@ -101,6 +101,26 @@ class TestStdinReader(unittest.TestCase):
         q: queue.Queue = queue.Queue()
         orig = sys.stdin
         sys.stdin = io.StringIO('{"type":"team","action":"status"}\n')
+        try:
+            _stdin_reader(q, None, None, None, None, None, None, None)
+        finally:
+            sys.stdin = orig
+        self.assertEqual(q.get_nowait(), None)
+
+    def test_ctf_calls_callback(self):
+        got = []
+        items = self._feed(
+            '{"type":"ctf","on":true}\n'
+            '{"type":"ctf","on":false}\n'
+            '{"type":"ctf"}\n'
+            '{"type":"user","text":"hi"}\n',
+            on_ctf=got.append)
+        self.assertEqual(got, [True, False, True])
+        self.assertEqual(items, ["hi", None])
+        # 老参数（不传 on_ctf）不炸
+        q: queue.Queue = queue.Queue()
+        orig = sys.stdin
+        sys.stdin = io.StringIO('{"type":"ctf","on":true}\n')
         try:
             _stdin_reader(q, None, None, None, None, None, None, None)
         finally:

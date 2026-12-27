@@ -56,6 +56,9 @@ class Backend(ABC):
     def team_off(self) -> None:
         """软停所有在跑队友（默认 no-op）。"""
 
+    def set_ctf(self, on: bool) -> None:
+        """切换 CTF 模式（CTF 提示词 + 工具集；默认 no-op，支持的后端覆盖）。"""
+
     def team_mode(self, on: bool) -> None:
         """进入/退出团队群聊模式（默认 no-op）。"""
 

@@ -17,6 +17,8 @@
     stdin  <- {"type":"mcp"} → 查询 MCP 状态（回一条 status：配置文件 / server / 工具 / 是否已挂出 / 错误）
     stdin  <- {"type":"team","action":"spawn","role":"recon","task":"…"}   → 派队友（回 status：已派出 / 结果）
     stdin  <- {"type":"team","action":"status"} | {"type":"team","action":"off"}
+    stdin  <- {"type":"ctf","on":true|false} → 切换 CTF 模式（CTF 提示词 + 工具 py/elf_evidence/skills；
+                                          回一条 status；默认通用模式）
     stdin  <- {"type":"resume","tag":"chat-…"} → 切到 runs/<tag> 续跑（tag 是 runs/ 下目录名，不带路径）；
                                           被切走的会话不 emit finished，改发 loaded status。
                                           /resume <tag> = 用那条历史接着跑（kernel.resume 会立刻调
@@ -76,7 +78,7 @@ def _emit(obj: dict) -> None:
 
 def _stdin_reader(inbox: "queue.Queue[str | None]", on_cancel=None, on_budget=None,
                   on_multi=None, on_resume=None, on_setting=None, on_tools=None,
-                  on_model=None, on_mcp=None, on_team=None) -> None:
+                  on_model=None, on_mcp=None, on_team=None, on_ctf=None) -> None:
     """把 stdin 的 JSON 行翻译成 inbox 消息。"""
     for line in sys.stdin:
         line = line.strip()
@@ -122,6 +124,10 @@ def _stdin_reader(inbox: "queue.Queue[str | None]", on_cancel=None, on_budget=No
         if kind == "team":
             if on_team is not None:
                 on_team(obj)
+            continue
+        if kind == "ctf":
+            if on_ctf is not None:
+                on_ctf(bool(obj.get("on", True)))
             continue
         if kind == "setting":
             if on_setting is not None:

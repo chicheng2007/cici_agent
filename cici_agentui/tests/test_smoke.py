@@ -70,6 +70,7 @@ class ScriptedBackend(Backend):
         self.team_status_calls = 0
         self.team_off_calls = 0
         self.team_modes: list[bool] = []
+        self.ctfs: list[bool] = []
         self.team_cancel_calls = 0
         self.shutdowns = 0
 
@@ -122,6 +123,9 @@ class ScriptedBackend(Backend):
 
     def team_mode(self, on: bool) -> None:
         self.team_modes.append(on)
+
+    def set_ctf(self, on: bool) -> None:
+        self.ctfs.append(on)
 
     def team_cancel(self) -> None:
         self.team_cancel_calls += 1
@@ -794,7 +798,9 @@ def test_team_badge_empty_by_default(tmp_path, monkeypatch):
     async def run():
         async with app.run_test(size=(100, 30)) as pilot:
             await pilot.pause()
-            assert str(app.query_one("#team", Static).content) == ""
+            mode = str(app.query_one("#mode", Static).content)
+            assert "通用" in mode
+            assert "团队" not in mode and "CTF" not in mode and "蜂群" not in mode
 
     _run(run())
 
@@ -810,10 +816,12 @@ def test_team_badge_toggles_with_setting(tmp_path, monkeypatch):
             await pilot.pause()
             app._toggle_setting("team")
             await pilot.pause()
-            assert "agent team" in str(app.query_one("#team", Static).content)
+            mode = str(app.query_one("#mode", Static).content)
+            assert "通用" in mode and "团队" in mode
             app._toggle_setting("team")
             await pilot.pause()
-            assert str(app.query_one("#team", Static).content) == ""
+            mode = str(app.query_one("#mode", Static).content)
+            assert "通用" in mode and "团队" not in mode
 
     _run(run())
 
@@ -823,23 +831,22 @@ def test_team_badge_refreshes_on_ready(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "SETTINGS_PATH", tmp_path / "settings.json")
     backend = ScriptedBackend()
     app = AgentUI(backend=backend)
+    app._settings["team"] = False
+    app._team_mode = True
+    app._ctf_mode = True
+    app._multi = 3
 
     async def run():
         async with app.run_test(size=(100, 30)) as pilot:
             await pilot.pause()
-            app._settings["team"] = True
-            await app._route({"kind": protocol.READY, "data": {
-                "label": "mock",
-                "settings": {"self_tools": False, "team": True, "computer_use": False}}})
-            await pilot.pause()
-            assert "agent team" in str(app.query_one("#team", Static).content)
-
-            app._settings["team"] = False
             await app._route({"kind": protocol.READY, "data": {
                 "label": "mock",
                 "settings": {"self_tools": False, "team": False, "computer_use": False}}})
             await pilot.pause()
-            assert str(app.query_one("#team", Static).content) == ""
+            mode = str(app.query_one("#mode", Static).content)
+            assert "通用" in mode
+            assert "团队" not in mode and "CTF" not in mode and "蜂群" not in mode
+            assert app._multi == 0 and app._ctf_mode is False
 
     _run(run())
 
@@ -857,6 +864,141 @@ def test_team_speaker_tool_line(tmp_path, monkeypatch):
             await pilot.pause()
             texts = [str(s.content) for s in app.query(Static)]
             assert any("recon#0" in t and "exec" in t and "ls" in t for t in texts)
+
+    _run(run())
+
+
+def test_ctf_toggle_on_off_badge_and_ready(tmp_path, monkeypatch):
+    from agentui import settings
+    monkeypatch.setattr(settings, "SETTINGS_PATH", tmp_path / "settings.json")
+    backend = ScriptedBackend()
+    app = AgentUI(backend=backend)
+
+    async def run():
+        async with app.run_test(size=(100, 30)) as pilot:
+            await pilot.pause()
+            mode = app.query_one("#mode", Static)
+            assert "通用" in str(mode.content) and "CTF" not in str(mode.content)
+            entry = app.query_one("#entry", ChatInput)
+
+            entry.value = "/ctf"
+            await pilot.press("enter")
+            await pilot.pause()
+            assert backend.ctfs == [True]
+            assert app._ctf_mode is True
+            assert "CTF" in str(mode.content) and "⚑" in str(mode.content)
+            texts = [str(s.content) for s in app.query(Static)]
+            assert any("已进入 CTF 模式" in t for t in texts)
+
+            entry.value = "/ctf off"
+            await pilot.press("enter")
+            await pilot.pause()
+            assert backend.ctfs == [True, False]
+            assert app._ctf_mode is False
+            assert "通用" in str(mode.content) and "CTF" not in str(mode.content)
+
+            entry.value = "/ctf on"
+            await pilot.press("enter")
+            await pilot.pause()
+            assert backend.ctfs == [True, False, True]
+            assert app._ctf_mode is True
+
+            entry.value = "/ctf xyz"
+            await pilot.press("enter")
+            await pilot.pause()
+            assert backend.ctfs == [True, False, True]     # 无效参数不发请求
+            texts = [str(s.content) for s in app.query(Static)]
+            assert any("用法" in t for t in texts)
+
+            # READY 带 ctf_mode 时同步本地状态与顶栏
+            await app._route({"kind": protocol.READY, "data": {
+                "label": "mock", "ctf_mode": True,
+                "settings": {"self_tools": False, "team": False, "computer_use": False}}})
+            await pilot.pause()
+            assert app._ctf_mode is True
+            assert "⚑ CTF" in str(mode.content)
+            await app._route({"kind": protocol.READY, "data": {
+                "label": "mock",
+                "settings": {"self_tools": False, "team": False, "computer_use": False}}})
+            await pilot.pause()
+            assert app._ctf_mode is False
+            assert "通用" in str(mode.content)
+
+    _run(run())
+
+
+def test_mode_badge_multi(tmp_path, monkeypatch):
+    from agentui import settings
+    monkeypatch.setattr(settings, "SETTINGS_PATH", tmp_path / "settings.json")
+    backend = ScriptedBackend()
+    app = AgentUI(backend=backend)
+
+    async def run():
+        async with app.run_test(size=(100, 30)) as pilot:
+            await pilot.pause()
+            entry = app.query_one("#entry", ChatInput)
+            mode = app.query_one("#mode", Static)
+            entry.value = "/multi 3"
+            await pilot.press("enter")
+            await pilot.pause()
+            assert app._multi == 3
+            assert "通用" in str(mode.content) and "蜂群×3" in str(mode.content)
+            entry.value = "/multi off"
+            await pilot.press("enter")
+            await pilot.pause()
+            assert app._multi == 0
+            assert "蜂群" not in str(mode.content)
+            assert "通用" in str(mode.content)
+
+    _run(run())
+
+
+def test_mode_badge_combines_ctf_and_team(tmp_path, monkeypatch):
+    from agentui import settings
+    monkeypatch.setattr(settings, "SETTINGS_PATH", tmp_path / "settings.json")
+    backend = ScriptedBackend()
+    app = AgentUI(backend=backend)
+
+    async def run():
+        async with app.run_test(size=(100, 30)) as pilot:
+            await pilot.pause()
+            app._toggle_setting("team")
+            await pilot.pause()
+            entry = app.query_one("#entry", ChatInput)
+            entry.value = "/ctf on"
+            await pilot.press("enter")
+            await pilot.pause()
+            content = str(app.query_one("#mode", Static).content)
+            assert "⚑ CTF" in content and "团队" in content
+            assert " · " in content
+            assert content.index("CTF") < content.index("团队")
+            assert "通用" not in content
+
+    _run(run())
+
+
+def test_mode_badge_updates_on_team_command(tmp_path, monkeypatch):
+    from agentui import settings
+    monkeypatch.setattr(settings, "SETTINGS_PATH", tmp_path / "settings.json")
+    backend = ScriptedBackend()
+    app = AgentUI(backend=backend)
+    app._settings["team"] = True
+
+    async def run():
+        async with app.run_test(size=(100, 30)) as pilot:
+            await pilot.pause()
+            entry = app.query_one("#entry", ChatInput)
+            mode = app.query_one("#mode", Static)
+            entry.value = "/team on"
+            await pilot.press("enter")
+            await pilot.pause()
+            assert app._team_mode is True
+            assert "通用" in str(mode.content) and "团队" in str(mode.content)
+            entry.value = "/team off"
+            await pilot.press("enter")
+            await pilot.pause()
+            assert app._team_mode is False
+            assert "通用" in str(mode.content) and "团队" not in str(mode.content)
 
     _run(run())
 

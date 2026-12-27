@@ -1,8 +1,8 @@
 # Cici 内核文档
 
-> 版本：ctf v0.52.3（2026-12-27）
+> 版本：ctf v0.53.0（2026-12-27）
 > 对应代码：`cici/core/kernel.py`、`cici/core/context.py`、`cici/core/guards.py`、`cici/core/llm.py`、`cici/core/events.py`、`cici/core/record.py`
-> 测试：`tests/ctf/unit`（595 用例，其中 `unit/core` 160；`cd ctf && python3 -m unittest discover -s ../tests/ctf/unit`）
+> 测试：`tests/ctf/unit`（603 用例，其中 `unit/core` 164；`cd ctf && python3 -m unittest discover -s ../tests/ctf/unit`）
 
 **0.4.3 相对 0.4.2**：代码审核（`Cici内核v0.4.2代码审核.md`）的 F1–F4。三条都是上一轮 fix 只覆盖主路径：
 合成 id 跨进程撞名、`<tool_call>` / `Action:` 两条语法把 envelope 当参数、同一段多孤儿顺序颠倒。
@@ -260,6 +260,8 @@ while budget.steps is None or step < budget.steps:   # 每轮重读；运行时�
 `steps`/`budget` 结束但 `answer` 为收尾文本。只做一次（`_wrapped`），交互式（带 `inbox`）不做；
 `budget_wrapup=False` 可关；收尾调用抛 `LLMError` 不影响退出并 emit
 `budget(limit="wrapup_failed")`。
+
+**运行中替换基础系统提示（`set_system(text)`，v0.53.0）**：把 `msgs[0]`（system）的 base 换成新文本（`self.system = text`、`_sys_base = text`、`_sys_suffix_applied = None` 强制下次重写），与 `set_system_suffix` 叠加成 `新 base + "\n\n" + suffix`；供 TUI `/ctf` 在通用提示与 CTF 提示间切换。
 
 **运行中系统规则（`set_system_suffix(extra)`，v0.52.0）**：系统提示词在会话开始时固定，
 但某些模式（如团队模式队长职责）需要在运行中切换。`kernel.set_system_suffix(extra)` 只记录
@@ -579,7 +581,7 @@ kernel.resume(path, task=None, instruction=None, strict=None) -> Result
 
 ---
 
-## 12. 测试覆盖（160 用例）
+## 12. 测试覆盖（164 用例）
 
 `tests/ctf/unit/core/`（`cd ctf && python3 -m unittest discover -s ../tests/ctf/unit/core`）：
 
@@ -598,6 +600,7 @@ tests/ctf/unit/core/test_state_facts.py             3 条：压缩后注入宿�
 tests/ctf/unit/core/test_system_suffix.py           4 条：set_system_suffix 运行中追加/撤销/resume（v0.52.0）
 tests/ctf/unit/core/test_record_scan.py             3 条：_scan_metadata 与全量一致 / 缺文件与 _safe_int / Recorder 续写继承高水位（v0.52.1）
 tests/ctf/unit/drivers/test_general.py              9 条：通用提示词/is_general_prompt/answer_check（用户输入与工具输出不算）/SUMMARY_PROMPT（v0.52.3）
+tests/ctf/unit/core/test_set_system.py              4 条：set_system 运行中替换基础系统提示 / 空串忽略 / 与 suffix 叠加（v0.53.0）
 ```
 
 其余内核相关测试分布在 `tests/ctf/unit/`（kernel 薄委托 / assembly / compact / bridge / chat 等）

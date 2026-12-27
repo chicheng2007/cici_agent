@@ -750,6 +750,19 @@ class Kernel:
         """
         self.system_suffix = str(extra or "").strip()
 
+    def set_system(self, text: str) -> None:
+        """运行中替换基础系统提示（通用 ↔ CTF 模式）；下一步生效。
+
+        与 set_system_suffix 叠加：msgs[0]["content"] = 新 base + suffix。
+        只在切换时改写一次前缀（缓存失效一次，可接受）。
+        """
+        text = str(text or "")
+        if not text:
+            return
+        self.system = text
+        self._sys_base = text
+        self._sys_suffix_applied = None      # 强制下次 _sync_system_suffix 重写
+
     def _sync_system_suffix(self, msgs: list[dict]) -> None:
         if self.system_suffix == self._sys_suffix_applied:
             return

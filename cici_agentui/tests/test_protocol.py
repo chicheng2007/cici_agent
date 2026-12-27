@@ -98,6 +98,12 @@ def test_encode_mcp():
     assert json.loads(protocol.encode_mcp()) == {"type": "mcp"}
 
 
+def test_encode_ctf():
+    assert protocol.encode_ctf(True) == '{"type": "ctf", "on": true}\n'
+    assert protocol.encode_ctf(False) == '{"type": "ctf", "on": false}\n'
+    assert json.loads(protocol.encode_ctf(True)) == {"type": "ctf", "on": True}
+
+
 def test_encode_team():
     assert protocol.encode_team("recon", "x") == (
         '{"type": "team", "action": "spawn", "role": "recon", "task": "x"}\n')

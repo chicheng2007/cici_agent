@@ -52,10 +52,11 @@
 | `0.2.0` | 2026-12-08 | 内核评审（Cici内核评审意见与可行方案.md）落地。骨架未动，只修正确性、返回顺序、 |
 | `0.1.0` | 2026-12-08 | - 内核 cici/core/kernel.py：单线程多轮循环，run(Task) / resume(path) / request_stop() 三个入口。 |
 
-## CTF 版 Cici（agent 线，当前 v0.52.3）
+## CTF 版 Cici（agent 线，当前 v0.53.0）
 
 | 版本 | 日期 | 更新说明 |
 |---|---|---|
+| `0.53.0` | 2026-12-27 | TUI `/ctf` 模式开关（ctf 手写实现，ChatGPT 拒做）：`Kernel.set_system` 运行中替换基础 system；bridge stdin `{"type":"ctf","on":bool}` + `ready.ctf_mode`；CTF 模式切回既有 CTF 提示词（`drivers/ctf.system_prompt`）/ 工具集 `py,elf_evidence,skills` / `annotate_tool_result` / CTF 压缩摘要；`--check` 判据不变；`/resume` 按历史提示识别；不新增工具、不改 `tools/` 与 `drivers/ctf.py`。AgentUI v0.25.0：`/ctf [on|off]` 命令 + 顶栏 `#mode` 当前模式（合并原 team/ctf 徽标：通用/⚑ CTF + 团队/蜂群×N）。补测 ctf +8 / agentui +6；测试 ctf 603 / agentui 150。 |
 | `0.52.3` | 2026-12-27 | 通用工作区会话（`drivers/general.py`）：`chat` 与单智能体 `bridge` 新会话改用通用提示词（任务类型分流：编程/算法/数据分析/写作；简单问题直接答；区分事实·推断·未验证）与通用压缩摘要（保留用户约束/关键决策/实际进展）；不再对工具输出追加专项注记；默认工具 `files,py`（+ 基础 `exec`）；`--check` 改为只匹配本轮助手回答正文的字面标记（用户输入/工具输出/带 tool_calls/上一轮都不算，不执行命令）；旧会话按系统提示自动识别沿用原模式；`run` 流程不变。补测 `test_general.py` 9 条；测试 586 → 595。 |
 | `0.52.2` | 2026-12-27 | 性能/稳健性（ChatGPT 6.3 Astra 改）：会话恢复单遍读取并复用记录水位（`resume_state` 贯穿 `Kernel.resume` / `context.initial_messages` / `Recorder(state=)`）；`read_events` 流式迭代 `_iter_events`、`load_meta` 找到身份行即返回；`run_once` 主线程 SIGINT 软停（`request_stop`）+ 落盘后抛 KeyboardInterrupt 交 CLI 转 130；不再把 `CICI_FLAG` 写进宿主 env；pty 走 `clean_env`；回收子进程管道 / HTTP 错误响应 / MCP 握手失败关闭。测试 579 → 586（+7 `test_perf_0522.py`）。 |
 | `0.52.1` | 2026-12-25 | perf(core)：`record.py` 流式改造（外部提交收编）—— `Recorder` 启动只扫 meta/epoch/seq 高水位（`_scan_metadata`），`read_events` 逐行流式，`load_state` 的 `_meta_of` 只算一次；行为等价；新增 `test_record_scan.py` 3 条；测试 579。 |
@@ -170,10 +171,11 @@
 | `0.2.0` | 2026-12-08 | 内核评审（Cici内核评审意见与可行方案.md）落地。骨架未动，只修正确性、返回顺序、 |
 | `0.1.0` | 2026-12-08 | - 内核 cici/core/kernel.py：单线程多轮循环，run(Task) / resume(path) / request_stop() 三个入口。 |
 
-## AgentUI（TUI 线，当前 v0.24.5）
+## AgentUI（TUI 线，当前 v0.25.0）
 
 | 版本 | 日期 | 更新说明 |
 |---|---|---|
+| `0.25.0` | 2026-12-27 | `/ctf [on|off]` 命令（发 `{"type":"ctf","on":bool}`；无参切换）、顶栏 `#mode` 当前模式（合并原 team/ctf 徽标：`通用` / `⚑ CTF`，协作时追加 ` · 团队` / ` · 蜂群×N`）、`READY.ctf_mode` 同步本地状态；`protocol.encode_ctf` / `backend.set_ctf` / subprocess_jsonl 写行；测试 144 → 150。 |
 | `0.24.5` | 2026-12-27 | 性能（ChatGPT 6.3 Astra 改）：`parse_event` 单次解码；流式分片 50ms 合并刷新 + `_end_stream`；spin timer 空闲暂停；滚动跟底判定；`Ctrl+End` 回底部；`runs_list` scandir + 按需读 JSON；输入历史去重/上限 200/草稿恢复。测试 137 → 144（+7 `test_perf_0245.py`）。 |
 | `0.24.4` | 2026-12-24 | `/settings` 开 Agent Team 即进入团队模式：`_toggle_setting("team")` 与 READY 同步 `_team_mode = bool(settings.team)`（顶栏 badge 照旧）；settings 项说明改「打开即进入团队模式（= /team on）…最多 8 个」；`/team` 无参照旧切换；测试 135 → 137。 |
 | `0.24.3` | 2026-12-24 | `/team` 去掉手动派发：只留无参切换 / `on` / `off` / `status` / `cancel`，其他参数只显示用法提示（不发 `team` spawn 请求）；COMMANDS/settings 文案改「主 agent 自己分派队友」；删 `TEAM_ROLES`；`backend.team_spawn` / `encode_team` 保留协议兼容；测试 133 → 135。 |
@@ -228,7 +230,7 @@
 | `core/Cici-core-v2.0.0/` | Cici-core v2.0.0（自主维护，对齐 Pi 风格；原版 v1.7.1 不动） |
 | `ctf/` | CTF 版 Cici（当前 v0.52.2） |
 | `forensics-kit/` | 取证版工程包（MCP 工具层 + 提示词 + 校验器） |
-| `cici_agentui/` | 通用终端聊天前端（Textual，当前 v0.24.5） |
+| `cici_agentui/` | 通用终端聊天前端（Textual，当前 v0.25.0） |
 | `scripts/` | 一键准备 / 启动 TUI（`setup.ps1` / `start-tui.ps1` / `setup.sh`） |
 | `tests/` | ctf 测试（586 unittest + 373 pytest）+ fuzz + 出题脚本 |
 | `docs/` | 工程文档（KERNEL / TOOLS / CLI / CHANGELOG / GAPS / 观察 / 报告） |

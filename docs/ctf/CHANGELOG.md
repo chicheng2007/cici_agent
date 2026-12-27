@@ -2,6 +2,11 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本约定见 `VERSIONING.md`。
 
+## [0.53.0] - 2026-12-27
+
+**feat(bridge)：TUI `/ctf` 模式开关** —— 普通单智能体会话（v0.52.3 起默认通用模式）可在 TUI 里 `/ctf [on|off]` 切回 CTF 专项配置：系统提示换成既有的 `drivers/ctf.py::system_prompt`（与 `cici run` 同一函数）、默认工具切回 `py,elf_evidence,skills`、`after_dispatch=annotate_tool_result`、压缩摘要走 CTF 原 prompt（`Compactor.general_chat=False`）；`--check` 判据保持通用 `general.answer_check` 不变；不新增工具、不改 `tools/` 与 `drivers/ctf.py`。`Kernel.set_system(text)` 运行中替换基础系统提示（与 `set_system_suffix` 叠加，改写 `msgs[0]` 一次）；bridge stdin `{"type":"ctf","on":bool}`（`_stdin_reader` 第 11 个可选回调 `on_ctf`）；`ready` 加可选 `ctf_mode`；`/resume` 按历史系统提示定位模式；agentui v0.25.0 `/ctf` 命令 + 顶栏 `⚑ ctf` 标记。
+测试 ctf 595 → 603（+8：`test_set_system.py` 4、`_stdin_reader` ctf 1、`Session.on_ctf` 3）、agentui 144 → 147（+3：`encode_ctf`、`set_ctf` 写行、`/ctf` 切换与徽标/READY）；pytest 373、Cici-core v2.0.0 277（+11 subtests）不变。
+
 ## [0.52.3] - 2026-12-27
 
 - `chat` 与单智能体 `bridge` 新会话改用独立的通用提示词和摘要规则，区分建议、修改与验证结果；不再对工具输出追加专项提示。历史记录沿用原系统提示，`run` 不变。

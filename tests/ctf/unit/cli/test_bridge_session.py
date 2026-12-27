@@ -6,10 +6,12 @@ import io
 import json
 import threading
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
 from cici.cli import bridge as bridge_mod
+from cici.drivers import general
 
 
 def _args(**kw):
@@ -211,6 +213,78 @@ class TestBridgeSession(unittest.TestCase):
         self.assertIs(s.state["team_mode"], False)
         k.set_system_suffix.assert_called_once_with("")
         inbox.put.assert_not_called()
+
+    def test_on_ctf_switches_prompt_tools_and_flags(self):
+        s = bridge_mod.Session(_args())
+        s.tool_rt = mock.Mock()
+        s.tool_rt.specs_for.return_value = ([], [])
+        s.skill_book = ["skill-a"]
+        k = SimpleNamespace(set_system=mock.Mock(), after_dispatch=None,
+                            tools=[], tool_names=set())
+        comp = SimpleNamespace(general_chat=True)
+        s.state["kernel"] = k
+        s.state["compactor"] = comp
+        s.ws = Path(".")
+
+        with mock.patch.object(bridge_mod.session, "_emit") as emit:
+            s.on_ctf(True)
+        self.assertIs(s.state["ctf_mode"], True)
+        self.assertEqual(s.state["tools"], ["py", "elf_evidence", "skills"])
+        k.set_system.assert_called_once()
+        ctf_prompt = k.set_system.call_args[0][0]
+        self.assertFalse(general.is_general_prompt(ctf_prompt))
+        self.assertIs(k.after_dispatch, bridge_mod.session.annotate_tool_result)
+        self.assertIs(comp.general_chat, False)
+        self.assertIn("CTF 模式", emit.call_args[0][0]["data"]["text"])
+        s.tool_rt.apply.assert_called_once_with(
+            ["py", "elf_evidence", "skills"], k, notify=True)
+
+        # 关回去：工具回 files,py、system 换回通用提示、after_dispatch 清空
+        k.set_system.reset_mock()
+        with mock.patch.object(bridge_mod.session, "_emit"):
+            s.on_ctf(False)
+        self.assertIs(s.state["ctf_mode"], False)
+        self.assertEqual(s.state["tools"], ["files", "py"])
+        self.assertTrue(general.is_general_prompt(k.set_system.call_args[0][0]))
+        self.assertIsNone(k.after_dispatch)
+        self.assertIs(comp.general_chat, True)
+
+    def test_on_ctf_without_kernel_only_updates_state(self):
+        s = bridge_mod.Session(_args())
+        s.tool_rt = mock.Mock()
+        s.tool_rt.specs_for.return_value = ([], [])
+        s.state["kernel"] = None
+        with mock.patch.object(bridge_mod.session, "_emit"):
+            s.on_ctf(True)
+        self.assertIs(s.state["ctf_mode"], True)
+        self.assertEqual(s.state["tools"], ["py", "elf_evidence", "skills"])
+        s.tool_rt.apply.assert_called_once_with(
+            ["py", "elf_evidence", "skills"], None, notify=True)
+
+    def test_make_kernel_uses_ctf_prompt_in_ctf_mode(self):
+        s = bridge_mod.Session(_args())
+        s.tool_rt = mock.Mock()
+        s.tool_rt.specs_for.return_value = ([], [])
+        s.skill_book = ["skill-a"]
+        s.ws = Path(".")
+        s.run_dir = Path(".")
+        s.model, s.provider = "deepseek-flash", "deepseek"
+        captured = {}
+
+        def fake_build_kernel(**kw):
+            captured.update(kw)
+            return SimpleNamespace(set_system_suffix=lambda x: None), {
+                "compactor": None, "opts": kw.get("opts")}
+
+        with mock.patch.object(bridge_mod.assemble, "build_kernel", fake_build_kernel), \
+             mock.patch.object(bridge_mod.session, "Recorder", lambda *a, **k: mock.Mock()):
+            s.state["ctf_mode"] = True
+            s.make_kernel(["py"])
+        sys_prompt = captured["system"]
+        self.assertFalse(general.is_general_prompt(sys_prompt))
+        self.assertIs(captured["opts"].after_dispatch,
+                      bridge_mod.session.annotate_tool_result)
+        self.assertIs(captured["opts"].general_chat, False)
 
     def test_on_team_suffix_gated_by_setting_and_kernel(self):
         s = bridge_mod.Session(_args())

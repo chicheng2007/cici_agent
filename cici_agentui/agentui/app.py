@@ -69,6 +69,7 @@ COMMANDS = [
     ("step", "<N|off>", "临时设步数上限（本会话）"),
     ("multi", "<N|off>", "多 solver 并行（off = 关，默认关）"),
     ("team", "[on|off|status|cancel]", "团队模式（开/关/status/cancel）—— 主 agent 自己分派队友（需 /settings 开 Agent Team）"),
+    ("ctf", "[on|off]", "切换 CTF 模式：CTF 提示词 + 工具 py/elf_evidence/skills（无参=开/关；需 bridge ≥ v0.53.0）"),
     ("model", "[名字]", "切换本会话的模型（无参：菜单；如 /model qwen4-max）"),
     ("mcp", "", "查看 MCP 服务器与工具（配置/挂载状态）"),
     ("settings", "", "设置（↑↓ 选 · Enter/数字 切换 · q 退出）"),
@@ -207,6 +208,8 @@ class AgentUI(App):
         self._skip_suggest_once = False
         self._login: Optional[dict] = None
         self._team_mode: bool = False
+        self._ctf_mode: bool = False
+        self._multi: int = 0
         self._menu: Optional[Menu] = None
         self._settings = load_settings()
         self._tools: list[str] = []
@@ -220,7 +223,7 @@ class AgentUI(App):
             yield Static(f"{LOGO_SMALL}\n[b]{self._title}[/b]", classes="brand")
             yield Static(f"v{__version__}", classes="ver")
             yield Static("", id="engine", classes="engine")
-            yield Static("", id="team", classes="teambadge")
+            yield Static("", id="mode", classes="mode")
             yield Static("", id="upd", classes="upd")
             yield Static("connecting…", id="status", classes="status")
             yield Static("", id="timer", classes="timer")
@@ -247,7 +250,7 @@ class AgentUI(App):
             self.backend.start(self._post_evt)
         except Exception as exc:  # 启动失败也要给用户看到
             self._sys(f"后端启动失败: {exc}", ERR)
-        self._refresh_team_badge()
+        self._refresh_mode()
         self._entry().focus()
         threading.Thread(target=self._check_update, daemon=True).start()
 
@@ -264,6 +267,8 @@ class AgentUI(App):
         data = evt.get("data") or {}
         if kind == protocol.READY:
             self._team_mode = False
+            self._ctf_mode = bool(data.get("ctf_mode", False))
+            self._multi = 0
             label = data.get("label") or self.backend.label
             self._model = str(data.get("model") or "").strip()
             eng_name = str(data.get("engine") or "").strip()
@@ -303,7 +308,7 @@ class AgentUI(App):
                     except Exception:
                         pass
             self._team_mode = bool(self._settings.get("team"))
-            self._refresh_team_badge()
+            self._refresh_mode()
         elif kind == protocol.TOOLS:
             names = [str(x) for x in (data.get("tools") or [])]
             self._tools = names
@@ -606,6 +611,8 @@ class AgentUI(App):
             self._cmd_multi(arg.strip())
         elif name == "team":
             self._cmd_team(arg.strip())
+        elif name == "ctf":
+            self._cmd_ctf(arg.strip())
         elif name == "model":
             self._cmd_model(arg.strip())
         elif name == "mcp":
@@ -636,11 +643,16 @@ class AgentUI(App):
         except Exception:
             pass
 
-    def _refresh_team_badge(self) -> None:
-        """顶栏右上角：/settings 里 team 打开时显示 agent team，关掉清空。"""
+    def _refresh_mode(self) -> None:
+        """顶栏当前模式：工作模式（通用/CTF）+ 协作模式（团队/蜂群×N）。"""
+        work = "[#f0c674]⚑ CTF[/]" if self._ctf_mode else f"[{DIM}]通用[/]"
+        parts = [work]
+        if self._team_mode:
+            parts.append(f"[{PURPLE}]团队[/]")
+        if self._multi >= 2:
+            parts.append(f"[{BLUE}]蜂群×{self._multi}[/]")
         try:
-            self.query_one("#team", Static).update(
-                f"[{PURPLE}]agent team[/]" if self._settings.get("team") else "")
+            self.query_one("#mode", Static).update(" · ".join(parts))
         except Exception:
             pass
 
@@ -803,7 +815,10 @@ class AgentUI(App):
             except ValueError:
                 self._sys("用法：/multi <N|off>", ERR)
                 return
-        self.backend.set_multi(max(0, n))
+        n = max(0, n)
+        self.backend.set_multi(n)
+        self._multi = n
+        self._refresh_mode()
         self._sys(f"[{DIM}]· 多 solver 并行：{'关' if n < 2 else f'{n} 个'}[/]")
 
     # ---------- /model 菜单 ----------
@@ -883,6 +898,7 @@ class AgentUI(App):
             on = (not self._team_mode) if low == "" else (low == "on")
             self.backend.team_mode(on)
             self._team_mode = on
+            self._refresh_mode()
             self._sys(f"[{DIM}]· {'已进入' if on else '已退出'}团队群聊模式[/]")
             return
         if low == "status":
@@ -895,6 +911,21 @@ class AgentUI(App):
             return
         self._sys(f"[{DIM}]用法：/team（开/关）· /team on|off · /team status · /team cancel"
                   " —— 队友由主 agent 自己分派，不用你指定角色[/]")
+
+    def _cmd_ctf(self, arg: str) -> None:
+        low = arg.strip().lower()
+        if low in ("", "on", "off"):
+            on = (not self._ctf_mode) if low == "" else (low == "on")
+            try:
+                self.backend.set_ctf(on)
+            except Exception as exc:
+                self._sys(f"[{ERR}]切换 CTF 模式失败: {escape(str(exc))}[/]", ERR, "sys-err")
+                return
+            self._ctf_mode = on
+            self._refresh_mode()
+            self._sys(f"[{DIM}]· {'已进入 CTF 模式' if on else '已切回通用模式'}[/]")
+            return
+        self._sys(f"[{DIM}]用法：/ctf（开/关）· /ctf on · /ctf off[/]")
 
     def _cmd_mcp(self) -> None:
         self._sys(f"[{DIM}]· 查询 MCP …[/]")
@@ -927,7 +958,7 @@ class AgentUI(App):
         self._sys(f"[{DIM}]· {key} = {'开' if self._settings[key] else '关'}[/]")
         if key == "team":
             self._team_mode = bool(self._settings.get("team"))
-            self._refresh_team_badge()
+            self._refresh_mode()
 
     # ---------- /login ----------
     # /login 是多阶段向导（pick → key → c_url → c_key → c_model），不走 Menu。

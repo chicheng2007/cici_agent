@@ -23,6 +23,10 @@ def _emit(obj: dict) -> None:
 
 
 ALL_TOOLS = ["files", "py", "elf_evidence", "disasm", "http", "pty", "skills", "mcp"]
+#: CTF 模式默认工具（v0.52.3 之前的 TUI 默认；`/ctf` 打开时用）
+CTF_DEFAULT_TOOLS = "py,elf_evidence,skills"
+#: 通用模式默认工具（v0.52.3 起）
+GENERAL_DEFAULT_TOOLS = "files,py"
 TOOL_NAMES = {
     "files": {"read_file", "write_file", "list_dir"},
     "pty": {"session"},

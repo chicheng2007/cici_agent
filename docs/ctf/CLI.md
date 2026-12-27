@@ -1,6 +1,6 @@
 # Cici CLI
 
-> 版本：ctf v0.52.3
+> 版本：ctf v0.53.0
 > 入口：`python3 -m cici <子命令>`（`tests/ctf/scripts/run_task.py` / `tests/ctf/scripts/probe.py` 保留为兼容包装）
 
 ---
@@ -107,7 +107,7 @@ python3 -m cici bridge --workdir ./work --model deepseek-flash [--multi 3] [--to
 - stdin `{"type":"resume","tag":"chat-…"}`：切到已有 `runs/<tag>` 续跑（`tag` 是 `runs/` 下的目录名，
   不带路径）；被切走的会话不 emit `finished`（改发 `已载入 runs/<tag>（N 条历史），继续。` status）；
   `kernel.resume` 会立刻调一次模型（同 `cici resume` 语义）；tag 不存在时发 fatal 但进程不退出。
-- `--tools <逗号分隔>`：初始工具开关（默认 `files,py`；
+- `--tools <逗号分隔>`：初始工具开关（默认 `files,py`；TUI `/ctf on` 后切 `py,elf_evidence,skills`；
   可选 `files,py,elf_evidence,disasm,http,pty,skills,mcp`；`exec` 永远在）。
 - MCP：`--mcp-config <path>` 指定配置（`.yaml` / `.yml` / `.json`，默认读 `ctf/mcp_servers.yaml`）；
   当前工具集含 `mcp`（如 `--tools py,mcp` 或运行中切换工具集）才挂出 `mcp__<server>__<tool>`；
@@ -140,6 +140,9 @@ python3 -m cici bridge --workdir ./work --model deepseek-flash [--multi 3] [--to
   （不再注入 inbox user 消息）；status 文案为「已进入团队模式：主 agent 会自己分派队友（/team off 退出）」/
   「已退出团队模式」。`{"type":"team","action":"cancel"}` 软停所有在跑队友（模式保持）；
   `{"type":"team","action":"status"}` 查成员状态；`{"type":"team","action":"spawn","role":"recon","task":"…"}`
+- stdin `{"type":"ctf","on":true|false}`：切换 CTF 模式（CTF 提示词 + 工具 `py,elf_evidence,skills` +
+  `annotate_tool_result` + CTF 摘要 prompt；回一条 status；默认通用模式；TUI `/ctf` 发这个）。
+- `ready` 事件含可选字段 `"ctf_mode": false`（后端当前是否 CTF 模式）。
   手动直派队友（后台线程，保留向后兼容，TUI 已不再发送）。队友 = 独立 kernel，共享 workspace 与黑板
   `ws/.cici-team/board.md`，上限默认 8（`CICI_TEAM_MAX` 可覆盖）、默认 12 步；
   成员表写 `runs/<tag>-team.json`；群聊 `assistant` / `tool` 事件 data 带可选 `speaker`（如 `recon#0`），
