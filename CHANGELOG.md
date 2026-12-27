@@ -1,6 +1,6 @@
 # 版本索引（全版本一览）
 
-三条版本线：**Cici-core**（Python 内核，`core/`）、**CTF 版 Cici**（`ctf/`）与 **AgentUI**（`cici_agentui/`）。
+四条版本线：**Cici-core**（Python 内核，`core/`）、**CTF 版 Cici**（`ctf/`）、**AgentUI**（`cici_agentui/`）与 **Sandbox**（`cici_sandbox/`）。
 每个版本的完整更新说明见对应变更日志：
 
 - core：[`core/Cici-core-v1.7.1/CHANGELOG.md`](core/Cici-core-v1.7.1/CHANGELOG.md)（收录 0.1.0 → 1.7.1 全部条目）
@@ -8,6 +8,7 @@
   Cici-core v2.0.0：[`core/Cici-core-v2.0.0/CHANGELOG.md`](core/Cici-core-v2.0.0/CHANGELOG.md)（自主维护，对齐 Pi 风格）
 - ctf：[`docs/ctf/CHANGELOG.md`](docs/ctf/CHANGELOG.md)；版本约定见 [`docs/ctf/VERSIONING.md`](docs/ctf/VERSIONING.md)
 - agentui：[`cici_agentui/README.md`](cici_agentui/README.md)；版本号在 `cici_agentui/pyproject.toml` 与 `agentui/__init__.py`
+- sandbox：[`cici_sandbox/CHANGELOG.md`](cici_sandbox/CHANGELOG.md)；版本号在 `cici_sandbox/__init__.py`，tag `sandbox-vX.Y.Z`
 
 本文件只列每个版本的一句话摘要，细节以变更日志为准。
 
@@ -227,6 +228,14 @@
 
 ---
 
+## 沙箱 Sandbox（cici_sandbox 线，当前 v0.1.0）
+
+| 版本 | 日期 | 更新说明 |
+|---|---|---|
+| `0.1.0` | 2026-12-27 | 独立通用 Docker 任务沙箱（新版本线）：一次性运行 Shell/Python（`python -m cici_sandbox build|run` 或 `from cici_sandbox import run_once`）；断网 `--network=none`、只读 rootfs、`--cap-drop=ALL`、`no-new-privileges`、pids/memory/cpu/ulimit 限制、`/work`+`/tmp` tmpfs 不挂宿主目录；输入只从 `input/` 显式选取（`--file`），只在零退出时把清单里的普通文件导出到 `output/<run_id>/`；worker 用 `dir_fd`+`O_NOFOLLOW` 落盘，JSON 协议有界（8MB 输入 / 4MB 导出 / 128KB 流 / 0.1–60s）；宿主仅依赖标准库 + Docker CLI，不导入 Cici；`cici_sandbox/tests` 13 条（12 纯函数 + 1 Docker 集成 skip）。 |
+
+---
+
 ## 仓库结构（2026-12-17 重组）
 
 仓库根即 `ccagent/`（`.git` 迁入）；项目按目录分。
@@ -237,7 +246,8 @@
 | `core/Cici-core-v2.0.0/` | Cici-core v2.0.0（自主维护，对齐 Pi 风格；原版 v1.7.1 不动） |
 | `ctf/` | CTF 版 Cici（当前 v0.55.0） |
 | `forensics-kit/` | 取证版工程包（MCP 工具层 + 提示词 + 校验器） |
-| `cici_agentui/` | 通用终端聊天前端（Textual，当前 v0.27.1） |
+| `cici_agentui/` | 通用终端聊天前端（Textual，当前 v0.27.2） |
+| `cici_sandbox/` | 独立通用任务沙箱（Docker，当前 v0.1.0） |
 | `scripts/` | 一键准备 / 启动 TUI（`setup.ps1` / `start-tui.ps1` / `setup.sh`） |
 | `tests/` | ctf 测试（624 unittest + 373 pytest）+ fuzz + 出题脚本 |
 | `docs/` | 工程文档（KERNEL / TOOLS / CLI / CHANGELOG / GAPS / 观察 / 报告） |

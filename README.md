@@ -15,6 +15,7 @@
 | `ctf/` | **CTF 版 Cici**：完整解题 agent —— `cici/`（内核 + 工具 + 驱动/装配 + 供应商 + CLI）+ 14 道题（11 misc + web1 + 2 crypto）+ 技能（内置 `ctf/skills/` + 用户/agent 自写 `~/.cici/skills/`，同名优先）+ MCP 接线；`--multi N` 多 solver 并行（默认关）、`update_tools` / `save_skill`（`/settings` 的 `self_tools` 打开后才挂）、bridge `/model` 运行中换模型、单智能体 bridge/chat 通用工作区对话与自动摘要、TUI `/ctf` 切回 CTF 提示词与工具集（`Kernel.set_system`）、`/settings` 开发者模式 `provider` 工具（拉模型列表 / 写 `.env` 并立即换模型）+ 放开全部权限（`tools/policy.py`：文件可越界/读写 `.env`、子进程继承完整环境变量，仅 TUI 单 agent bridge，默认关）、内核拆 `context.py` / `guards.py`、bridge 拆包 `cli/bridge/`、文档全量勘误、bridge/chat 接 MCP（`--mcp-config` YAML/JSON）、TUI `/mcp` 查询 MCP 状态、TUI `/team` 团队模式（`/settings` 开 Agent Team 即进入；团队规则经 `Kernel.set_system_suffix` 进 system prompt，主 agent 自主用 team_spawn 分派队友，上限 8 + `CICI_TEAM_MAX`）、Computer Use（`window` 工具：常驻 PowerShell UIA 后端 + 树预算/折叠 + 动作后 delta 校验，`/settings` 开关默认关、仅 Windows） | **v0.55.0** |
 | `forensics-kit/` | **取证版 Cici 用的工程包**（美亚杯 / 数证杯电子取证赛道）：MCP 工具层（6 profile / 31 工具）+ 四角色提示词 + 答案格式校验器（安装默认不含） | — |
 | `cici_agentui/` | **通用终端聊天前端**（Textual，淡蓝×淡紫）：协议 v1 / Backend 接口 / 适配器（demo、通用 JSONL、cici bridge）/ app / menus / update / widgets；命令 `/settings` `/resume` `/multi` `/team` `/ctf` `/model` `/mcp` `/login` `/update` `/reload`；忙线中可插话（下一步生效）；设置存 `~/.cici_tui_settings.json`（self_tools / team / computer_use / dev / tips）；`/login` 填 URL+key 后自动拉模型清单弹菜单（失败才手输）；输入支持多行（Enter 发送 / Shift+Enter 换行 / 行尾 `\` 续行）；顶栏右上角实时显示思考/输出计时 + 顶栏 `#mode` 当前模式：通用/⚑ CTF（+ 团队/蜂群×N，dev 开时追加 ⚠ 开发者模式）；群聊 `◆ 队友` 发言；图标在 `assets/` | v0.27.2 |
+| [`cici_sandbox/`](cici_sandbox/README.md) | **独立通用沙箱**：一次性 Linux 容器运行 Shell / Python，显式传入文件、按任务导出结果；提供 CLI 与 Python API（可选，不接管 Agent） | v0.1.0 |
 | `scripts/` | **一键准备 / 启动 TUI / 单行安装器**：`setup.ps1` / `setup.sh` / `start-tui.ps1` / `install.ps1` / `install.sh`；桌面快捷方式 `Cici TUI.lnk` 带 cici 图标，`start-tui.ps1` 自动切进 Windows Terminal（失败降级，`-NoWt` 关） | — |
 | `tests/` | **ctf 的测试工具**：624 unittest + 373 pytest + fuzz + 出题/验收脚本 + bench 基线（安装默认不含） | — |
 | `docs/` | **工程文档**：CTF 版 Cici 的 KERNEL / TOOLS / CLI / CHANGELOG / 观察 / 报告 / 审核（安装默认不含） | — |
@@ -25,10 +26,11 @@
 ├── ctf/             CTF 版 Cici（完整 agent，可直接跑）
 ├── forensics-kit/   取证版 Cici 的工具层 + 提示词层
 ├── cici_agentui/    通用终端聊天前端（Textual）
+├── cici_sandbox/    独立通用任务沙箱（Python 标准库 + Docker）
 ├── scripts/         一键准备 / 启动 TUI / 单行安装器（setup.ps1 / setup.sh / start-tui.ps1 / install.ps1 / install.sh）
 ├── tests/           ctf 的测试工具
 ├── docs/            工程文档
-└── CHANGELOG.md     三条版本线的全版本索引
+└── CHANGELOG.md     四条版本线的全版本索引
 ```
 
 ## 一键准备（可选）
@@ -152,6 +154,17 @@ python3 -m cici chat --workdir /tmp/work  # 交互式
 命令：`run / chat / bridge / batch / compare / report / resume / bench / probe`。
 常用参数：`--multi N`（多 solver 并行，默认关）、`--steps 0`（不限步数）、`--reasoning-effort low|high|max`、`--temperature <值>`。
 详细：[`ctf/README.md`](ctf/README.md)。
+
+## cici_sandbox/ —— 独立通用沙箱
+
+在仓库根执行，需 Python ≥ 3.10 和使用 Linux 容器的 Docker。精简安装若没有此目录，可用 `git sparse-checkout add cici_sandbox` 补齐。
+
+```bash
+python -m cici_sandbox build
+python -m cici_sandbox run --command "echo hello > result.txt" --export result.txt
+```
+
+每次启动一个断网容器，成功后只将指定文件写到 `cici_sandbox/output/<run_id>/`。沙箱独立运行，不会自动隔离现有 Agent 或 TUI。详见[快速开始与 Python API](cici_sandbox/README.md)和[隔离与资源限制](cici_sandbox/docs/SECURITY.md)。
 
 ## forensics-kit/ —— 取证版 Cici 的工程包
 
