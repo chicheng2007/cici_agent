@@ -4,21 +4,25 @@ from __future__ import annotations
 import base64
 import json
 import os
-import signal
 import stat
-import subprocess
 import sys
-import threading
 from pathlib import PurePosixPath
 
 if __package__:
     from . import limits
+    from .process import run_bounded
 else:
     import limits
+    from process import run_bounded
 
 WORK = '/work'
 _DIR = os.O_RDONLY | getattr(os, 'O_DIRECTORY', 0) | getattr(os, 'O_NOFOLLOW', 0)
 _FILE = os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_NONBLOCK', 0)
+
+
+_RESERVED = {'CON', 'PRN', 'AUX', 'NUL', 'CONIN$', 'CONOUT$'} | {
+    stem + n for stem in ('COM', 'LPT') for n in '0123456789¹²³'
+}
 
 
 def _name(raw: str) -> str:
@@ -26,8 +30,12 @@ def _name(raw: str) -> str:
             or raw.startswith('/') or len(raw.encode('utf-8')) > 512):
         raise ValueError('invalid relative path')
     parts = raw.split('/')
-    if any(not p or p in ('.', '..') or len(p.encode('utf-8')) > 255 for p in parts):
-        raise ValueError('invalid relative path')
+    for part in parts:
+        if (not part or part in ('.', '..') or part.endswith((' ', '.'))
+                or len(part.encode('utf-8')) > 255
+                or any(c in '<>:"|?*' or ord(c) < 32 for c in part)
+                or part.split('.', 1)[0].rstrip().upper() in _RESERVED):
+            raise ValueError('invalid relative path')
     return str(PurePosixPath(*parts))
 
 
@@ -78,23 +86,19 @@ def _write_inputs(files: object) -> None:
             os.close(parent)
 
 
-def _drain(stream, out: bytearray) -> None:
-    with stream:
-        while chunk := stream.read(16 * 1024):
-            remaining = limits.STREAM_BYTES + 1 - len(out)
-            if remaining > 0:
-                out.extend(chunk[:remaining])
-
-
 def _collect(names: object) -> dict[str, str]:
     if not isinstance(names, list) or len(names) > limits.MAX_FILES:
         raise ValueError('invalid export file list')
     files: dict[str, str] = {}
+    keys: set[str] = set()
     total = 0
     for raw in names:
         name = _name(raw)
-        if name in files:
-            raise ValueError('duplicate export path')
+        key = name.casefold()
+        if (key in keys or any(key.startswith(old + '/') or old.startswith(key + '/')
+                               for old in keys)):
+            raise ValueError('duplicate or conflicting export path')
+        keys.add(key)
         parent, leaf = _parent_fd(name, create=False)
         try:
             fd = os.open(leaf, _FILE, dir_fd=parent)
@@ -126,37 +130,17 @@ def run(job: object) -> dict:
 
     os.umask(0o077)
     _write_inputs(job.get('files', {}))
-    proc = subprocess.Popen(argv, cwd=WORK, stdin=subprocess.DEVNULL,
-                            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                            start_new_session=True, close_fds=True)
-    streams = [bytearray(), bytearray()]
-    threads = [threading.Thread(target=_drain, args=(pipe, buf), daemon=True)
-               for pipe, buf in zip((proc.stdout, proc.stderr), streams)]
-    for t in threads:
-        t.start()
-    timed_out = False
-    try:
-        proc.wait(timeout=float(timeout))
-    except subprocess.TimeoutExpired:
-        timed_out = True
-    finally:
-        try:
-            os.killpg(proc.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
-        proc.wait(timeout=2)
-    for t in threads:
-        t.join(timeout=1)
+    proc = run_bounded(argv, cwd=WORK, timeout=timeout,
+                       stdout_limit=limits.STREAM_BYTES, stderr_limit=limits.STREAM_BYTES)
     result = {
         'exit_code': proc.returncode,
-        'timed_out': timed_out,
-        'truncated': any(len(b) > limits.STREAM_BYTES for b in streams)
-                     or any(t.is_alive() for t in threads),
-        'stdout': streams[0][:limits.STREAM_BYTES].decode('utf-8', 'replace'),
-        'stderr': streams[1][:limits.STREAM_BYTES].decode('utf-8', 'replace'),
+        'timed_out': proc.timed_out,
+        'truncated': proc.stdout_truncated or proc.stderr_truncated,
+        'stdout': proc.stdout,
+        'stderr': proc.stderr,
         'files': {},
     }
-    if not timed_out and proc.returncode == 0:
+    if not proc.timed_out and proc.returncode == 0:
         try:
             result['files'] = _collect(exports)
         except (ValueError, OSError) as exc:
@@ -169,7 +153,10 @@ def run(job: object) -> dict:
 
 def main() -> int:
     try:
-        reply = run(json.load(sys.stdin))
+        data = sys.stdin.buffer.read(limits.REQUEST_BYTES + 1)
+        if len(data) > limits.REQUEST_BYTES:
+            raise ValueError('request limit exceeded')
+        reply = run(json.loads(data))
     except Exception as exc:
         reply = {'error': f'{type(exc).__name__}: {exc}'}
     sys.stdout.write(json.dumps(reply, ensure_ascii=False, separators=(',', ':')) + '\n')

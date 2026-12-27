@@ -64,19 +64,32 @@ class TestEngineArgv(unittest.TestCase):
         for flag in ("--rm", "--interactive", "--network=none", "--read-only",
                      "--cap-drop=ALL", "--security-opt=no-new-privileges",
                      "--pids-limit=64", "--memory=512m", "--memory-swap=512m",
-                     "--cpus=1", "type=tmpfs,destination=/work"):
+                     "--cpus=1", "--pull=never", "--user=65534:65534", "--log-driver=local",
+                     "--log-opt=max-size=1m", "--log-opt=max-file=1", "--init",
+                     "--tmpfs=/work:rw,noexec,nosuid,nodev", "--tmpfs=/tmp:rw,noexec,nosuid,nodev"):
             self.assertIn(flag, joined)
         self.assertIn("--ulimit=nofile=64:64", joined)
         self.assertNotIn("type=bind", joined)        # 不挂宿主目录
         self.assertNotIn("-v", argv)
+        for key in ("HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy",
+                    "ALL_PROXY", "all_proxy", "NO_PROXY", "no_proxy"):
+            self.assertIn(f"--env={key}=", argv)
 
     def test_run_job_requires_image(self):
         cfg = DockerConfig()
-        with mock.patch.object(engine, "_docker",
-                               return_value=mock.Mock(returncode=1)):
+        with mock.patch.object(engine, "image_exists", return_value=False):
             with self.assertRaises(RuntimeError) as cm:
                 engine.run_job(cfg, {"argv": ["x"]}, timeout=1)
         self.assertIn("--build", str(cm.exception))
+
+    def test_docker_config_rejects_unsafe_tags_and_limits(self):
+        for image in ('--privileged', '/tmp/image', 'repo/../../name', 'repo:latest:tag'):
+            with self.subTest(image=image), self.assertRaises(ValueError):
+                DockerConfig(image=image)
+        with self.assertRaises(ValueError):
+            DockerConfig(memory='99999g')
+        with self.assertRaises(ValueError):
+            DockerConfig(work_bytes=-1)
 
 
 class TestRunnerValidation(unittest.TestCase):

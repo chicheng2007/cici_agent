@@ -53,18 +53,59 @@ def _plain(path: Path) -> os.stat_result:
     return info
 
 
+def _identity(info: os.stat_result) -> tuple[int, int]:
+    return int(info.st_dev), int(info.st_ino)
+
+
+def _open_regular_input(name: str) -> int:
+    parts = relative_name(name, what='输入').split('/')
+    if os.name != 'nt' and hasattr(os, 'O_NOFOLLOW') and hasattr(os, 'O_DIRECTORY'):
+        dirs: list[int] = []
+        try:
+            parent = os.open(INPUT, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            dirs.append(parent)
+            for component in parts[:-1]:
+                parent = os.open(component, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
+                                 dir_fd=parent)
+                dirs.append(parent)
+            fd = os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
+                         dir_fd=parent)
+        finally:
+            for dir_fd in reversed(dirs):
+                os.close(dir_fd)
+    else:
+        root = INPUT
+        if not stat.S_ISDIR(_plain(root).st_mode):
+            raise ValueError('input/ 必须是普通目录')
+        path = root
+        for component in parts:
+            path /= component
+            before = _plain(path)
+        if not stat.S_ISREG(before.st_mode) or before.st_nlink != 1:
+            raise ValueError('输入必须是独立普通文件：' + name)
+        fd = os.open(path, os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0)
+                     | getattr(os, 'O_BINARY', 0) | getattr(os, 'O_NONBLOCK', 0))
+        try:
+            opened = os.fstat(fd)
+            current = _plain(path)
+            if not (_identity(before) == _identity(opened) == _identity(current)):
+                raise ValueError('读取期间输入文件发生变化：' + name)
+        except BaseException:
+            os.close(fd)
+            raise
+    info = os.fstat(fd)
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+        os.close(fd)
+        raise ValueError('输入必须是独立普通文件：' + name)
+    return fd
+
+
 def read_inputs(names: list[str]) -> dict[str, bytes]:
-    result = {}
+    result: dict[str, bytes] = {}
     left = INPUT_BYTES
     for name in names:
-        _plain(INPUT)
-        path = INPUT
-        for component in name.split('/'):
-            path /= component
-            info = _plain(path)
-        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
-            raise ValueError('输入必须是独立普通文件：' + name)
-        with path.open('rb') as stream:
+        fd = _open_regular_input(name)
+        with os.fdopen(fd, 'rb') as stream:
             data = stream.read(left + 1)
         left -= len(data)
         if left < 0:

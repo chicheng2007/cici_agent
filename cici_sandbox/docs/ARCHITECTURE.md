@@ -7,6 +7,7 @@ CLI / Python API
 ├── command.py   shell/Python argv 和超时校验
 ├── paths.py     输入路径、读取与导出发布
 ├── engine.py    Docker CLI、镜像和容器资源限制
+├── process.py   宿主 Docker CLI 与容器内任务共用的管道读写、截断和超时回收
 └── worker.py    容器内 JSON worker、任务子进程和输出采集
     └── limits.py  宿主/worker 共用协议上限
 ```

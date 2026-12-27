@@ -1,6 +1,6 @@
 # Cici Sandbox
 
-**当前版本 v0.1.0** · [架构](docs/ARCHITECTURE.md) · [隔离与资源限制](docs/SECURITY.md) · [变更日志](CHANGELOG.md) · [返回仓库](../README.md)
+**当前版本 v0.2.0** · [架构](docs/ARCHITECTURE.md) · [隔离与资源限制](docs/SECURITY.md) · [变更日志](CHANGELOG.md) · [返回仓库](../README.md)
 
 独立的通用任务执行器。一次调用启动一个 Linux 容器，运行 Shell 命令或 Python 脚本，返回退出状态、文本输出和指定文件。它不导入 Cici，不读取模型配置，不接管 Agent 或 AgentUI 的工具调用。
 
@@ -13,7 +13,7 @@ python -m cici_sandbox build
 python -m cici_sandbox run --command "echo hello > result.txt" --export result.txt
 ```
 
-首次构建可能需要下载 `python:3.12-slim`。任务运行使用本地镜像，不联网。成功后查看 JSON 中的 `exports`，实际文件位于 `cici_sandbox/output/<run_id>/result.txt`。不传 `--export` 时，仅返回文本和状态，不创建结果目录。
+从 v0.1.0 升级后请重新执行 `python -m cici_sandbox build`，让容器使用新版 worker 和共享进程模块。首次构建可能需要下载 `python:3.12-slim`。任务运行使用本地镜像，不联网。成功后查看 JSON 中的 `exports`，实际文件位于 `cici_sandbox/output/<run_id>/result.txt`。不传 `--export` 时，仅返回文本和状态，不创建结果目录。
 
 ### 执行 Python 文件
 
@@ -72,7 +72,7 @@ else:
 python3 -m pytest cici_sandbox/tests -q      # 或在仓库根：python3 -m unittest discover -s cici_sandbox/tests -t .
 ```
 
-不依赖 Docker（纯函数与 mock）；装了 Docker 时会多跑一条真实 `build` + `run` 集成用例，没有就 skip。
+共 32 条测试，含 1 条 Docker 集成用例。其余测试使用临时目录、模拟响应或本机 Python 子进程。未找到 Docker CLI 时跳过集成用例；如已安装 CLI，需启动 Docker 引擎并确保能构建镜像。
 
 ## 目录
 
@@ -83,6 +83,7 @@ cici_sandbox/
 ├── runner.py                  任务编排与返回对象
 ├── command.py / paths.py      命令校验、输入输出边界
 ├── engine.py                  Docker 构建和容器生命周期
+├── process.py                 有界进程管道与超时清理
 ├── worker.py / limits.py      容器内执行、共享限额
 ├── Dockerfile / .dockerignore 镜像和构建上下文
 ├── input/                     手动放置输入，不提交数据
