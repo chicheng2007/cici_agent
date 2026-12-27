@@ -21,7 +21,7 @@ cd ctf
 python3 -m unittest discover -s ../tests/ctf/unit    # 603 用例（unit/core 164）
 python3 -m pytest ../tests/ctf/legacy -q            # 373 用例
 
-# AgentUI（TUI）：152 用例
+# AgentUI（TUI）：154 用例
 cd ../cici_agentui && python3 -m pytest tests -q
 
 # Cici-core v2.0.0：277 + 11 subtests

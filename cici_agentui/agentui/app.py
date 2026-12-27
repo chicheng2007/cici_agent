@@ -70,6 +70,7 @@ SETTINGS_ITEMS = [
     ("self_tools", "Agent 自己改工具", "打开后 agent 可调用 update_tools / save_skill 自己改工具与技能（默认关）"),
     ("team", "Agent Team（/team）", "打开即进入团队模式（= /team on）：主 agent 自己用 team_spawn 分派队友（共享黑板 .cici-team/board.md，最多 8 个、默认 12 步；默认关）"),
     ("computer_use", "Computer Use（窗口操控）", "打开后 agent 可用 window 工具：列窗口 / 读控件树 / 触发控件 / 输入 / 按键 / 剪贴板（仅 Windows，会动鼠标键盘；默认关）"),
+    ("tips", "提示轮播", "输入框上方轮播功能提示（/ctf、/team、/multi…）；关掉后不显示（默认开）"),
 ]
 
 # (name, args, 说明)
@@ -247,11 +248,11 @@ class AgentUI(App):
         yield Static("", id="tip", classes="tip")
         with Horizontal(id="composer"):
             yield Static("❯", id="glyph")
-            yield ChatInput(placeholder="输入消息，Enter 发送 · Ctrl+J 换行", id="entry")
+            yield ChatInput(placeholder="输入消息，Enter 发送 · Shift+Enter 换行", id="entry")
             yield HistoryInput(placeholder="粘贴 key…", password=True, id="secret")
         with Horizontal(id="footer"):
             yield Static(
-                "Enter 发送 · Ctrl+J 换行 · ↑↓ 历史 · Ctrl+End 最新 · Esc 中断 · /help",
+                "Enter 发送 · Shift+Enter 换行 · ↑↓ 历史 · Ctrl+End 最新 · Esc 中断 · /help",
                 id="hints", classes="hints",
             )
 
@@ -321,6 +322,8 @@ class AgentUI(App):
                         except Exception:
                             pass
                     continue
+                if k == "tips":
+                    continue                # 纯 TUI 设置，bridge 不认
                 if bridge_settings.get(k) != v:
                     try:
                         self.backend.set_setting(k, v)
@@ -680,9 +683,21 @@ class AgentUI(App):
             pass
 
     def _refresh_tip(self) -> None:
+        on = bool(self._settings.get("tips", True))
         try:
-            tip = FEATURE_TIPS[self._tip_idx % len(FEATURE_TIPS)]
-            self.query_one("#tip", Static).update(f"[{DIM}]💡 {escape(tip)}[/]")
+            w = self.query_one("#tip", Static)
+            if not on:
+                w.update("")
+            else:
+                tip = FEATURE_TIPS[self._tip_idx % len(FEATURE_TIPS)]
+                w.update(f"[{DIM}]💡 {escape(tip)}[/]")
+        except Exception:
+            pass
+        try:
+            if on:
+                self._tip_timer.resume()
+            else:
+                self._tip_timer.pause()
         except Exception:
             pass
 
@@ -993,6 +1008,8 @@ class AgentUI(App):
         if key == "team":
             self._team_mode = bool(self._settings.get("team"))
             self._refresh_mode()
+        if key == "tips":
+            self._refresh_tip()
 
     # ---------- /login ----------
     # /login 是多阶段向导（pick → key → c_url → c_key → c_model），不走 Menu。

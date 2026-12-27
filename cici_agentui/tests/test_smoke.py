@@ -1914,3 +1914,34 @@ def test_settings_row_renders_computer_use(tmp_path, monkeypatch):
     assert "computer_use" in row
     assert "Computer Use" in row
     assert "[关]" in row
+
+
+def test_tips_setting_can_disable_rotation(tmp_path, monkeypatch):
+    from agentui import settings
+    from agentui.app import SETTINGS_ITEMS
+    monkeypatch.setattr(settings, "SETTINGS_PATH", tmp_path / "settings.json")
+    assert settings.DEFAULTS["tips"] is True
+    item = next(it for it in SETTINGS_ITEMS if it[0] == "tips")
+    assert "提示轮播" in item[1]
+    app = AgentUI(backend=ScriptedBackend())
+
+    async def run():
+        async with app.run_test(size=(100, 30)) as pilot:
+            await pilot.pause()
+            tip = app.query_one("#tip", Static)
+            assert "💡" in str(tip.content)
+            row = app._settings_row(3, "tips", True)
+            assert "提示轮播" in row
+            # 关掉：清空
+            app._toggle_setting("tips")
+            await pilot.pause()
+            assert str(tip.content) == ""
+            assert app._settings["tips"] is False
+            app._tick_tip()                      # 关着时 tick 也不出字
+            assert str(tip.content) == ""
+            # 再开：恢复轮播
+            app._toggle_setting("tips")
+            await pilot.pause()
+            assert "💡" in str(tip.content)
+
+    _run(run())

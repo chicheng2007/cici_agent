@@ -7,7 +7,7 @@ from pathlib import Path
 
 SETTINGS_PATH = Path.home() / ".cici_tui_settings.json"
 DEFAULTS = {"self_tools": False, "team": False, "computer_use": False,
-            "tools": None}   # tools=None → 跟 bridge 默认（files,py）
+            "tips": True, "tools": None}   # tools=None → 跟 bridge 默认（files,py）
 
 
 def _resolve(path: Path | None) -> Path:

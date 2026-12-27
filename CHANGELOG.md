@@ -175,7 +175,7 @@
 
 | 版本 | 日期 | 更新说明 |
 |---|---|---|
-| `0.25.1` | 2026-12-27 | 命令候选 `Enter` 直接执行当前高亮项（`/he` + Enter → `/help`；`/` + ↓ + Enter → `/clear`）；输入框上方新增 `#tip` 功能提示行每 6 秒轮播一条（`FEATURE_TIPS`：/ctf、/team、/multi、/model、/mcp、/resume、/settings、/step、/login、/reload）；测试 150 → 152。 |
+| `0.25.1` | 2026-12-27 | 命令候选 `Enter` 直接执行当前高亮项（`/he` + Enter → `/help`；`/` + ↓ + Enter → `/clear`）；输入框上方新增 `#tip` 功能提示行每 6 秒轮播一条（`FEATURE_TIPS`：/ctf、/team、/multi、/model、/mcp、/resume、/settings、/step、/login、/reload）；`/settings` 加第四项 `tips` 提示轮播（默认开，关掉清空 #tip 并暂停定时器，纯 TUI 设置不同步给 bridge）；去掉 Ctrl+J 换行（与 Shift+Enter 重复，Ctrl+J 不再插换行）；测试 150 → 154。 |
 | `0.25.0` | 2026-12-27 | `/ctf [on|off]` 命令（发 `{"type":"ctf","on":bool}`；无参切换）、顶栏 `#mode` 当前模式（合并原 team/ctf 徽标：`通用` / `⚑ CTF`，协作时追加 ` · 团队` / ` · 蜂群×N`）、`READY.ctf_mode` 同步本地状态；`protocol.encode_ctf` / `backend.set_ctf` / subprocess_jsonl 写行；测试 144 → 150。 |
 | `0.24.5` | 2026-12-27 | 性能（ChatGPT 6.3 Astra 改）：`parse_event` 单次解码；流式分片 50ms 合并刷新 + `_end_stream`；spin timer 空闲暂停；滚动跟底判定；`Ctrl+End` 回底部；`runs_list` scandir + 按需读 JSON；输入历史去重/上限 200/草稿恢复。测试 137 → 144（+7 `test_perf_0245.py`）。 |
 | `0.24.4` | 2026-12-24 | `/settings` 开 Agent Team 即进入团队模式：`_toggle_setting("team")` 与 READY 同步 `_team_mode = bool(settings.team)`（顶栏 badge 照旧）；settings 项说明改「打开即进入团队模式（= /team on）…最多 8 个」；`/team` 无参照旧切换；测试 135 → 137。 |

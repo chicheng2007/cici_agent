@@ -102,7 +102,7 @@ def test_load_settings_defaults_bad_and_unknown(tmp_path):
                  encoding="utf-8")
     assert settings.load_settings(p) == {
         "self_tools": True, "team": False, "computer_use": False,
-        "tools": ["py"], "future": 7}
+        "tips": True, "tools": ["py"], "future": 7}
 
 
 def test_save_settings_preserves_unknown_and_no_tmp(tmp_path):

@@ -54,7 +54,7 @@ def test_multiline_value_height_and_max_lines():
     asyncio.run(run())
 
 
-def test_ctrl_j_newline_then_enter_sends_multiline():
+def test_shift_enter_newline_then_enter_sends_multiline():
     backend = ScriptedBackend()
     app = AgentUI(backend=backend)
 
@@ -65,13 +65,31 @@ def test_ctrl_j_newline_then_enter_sends_multiline():
             entry.focus()
             entry.value = ""
             await pilot.press("h", "i")
-            await pilot.press("ctrl+j")
+            await pilot.press("shift+enter")
             await pilot.press("t", "h", "e", "r", "e")
             assert entry.text == "hi\nthere"
             await pilot.press("enter")
             await pilot.pause()
             assert backend.sent == ["hi\nthere"]
             assert entry.value == ""
+
+    asyncio.run(run())
+
+
+def test_ctrl_j_no_longer_inserts_newline():
+    app = AgentUI(backend=ScriptedBackend())
+
+    async def run():
+        async with app.run_test(size=(100, 30)) as pilot:
+            await pilot.pause()
+            entry = app.query_one("#entry", ChatInput)
+            entry.focus()
+            entry.value = ""
+            await pilot.press("h", "i")
+            await pilot.press("ctrl+j")
+            await pilot.pause()
+            # 不再插换行（按实测行为断言：要么没反应、要么同 Enter 提交，但绝不是 "hi\n"）
+            assert "\n" not in entry.text
 
     asyncio.run(run())
 

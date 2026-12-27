@@ -66,7 +66,7 @@ class HistoryInput(Input):
 class ChatInput(TextArea):
     """多行聊天输入框。
 
-    Enter 发送 · Ctrl+J / Shift+Enter 换行 · 行尾 `\\` + Enter 续行 · 粘贴多行原样保留
+    Enter 发送 · Shift+Enter 换行 · 行尾 `\\` + Enter 续行 · 粘贴多行原样保留
     ↑↓：菜单/登录菜单/补全/历史（多行时光标先走，到首/末行才翻历史）
     高度随行数长到 MAX_LINES 行。
     """
@@ -155,7 +155,7 @@ class ChatInput(TextArea):
             event.prevent_default()
             self.action_submit()
             return
-        if event.key in ("ctrl+j", "shift+enter"):
+        if event.key == "shift+enter":
             event.stop()
             event.prevent_default()
             self.action_newline()
