@@ -19,7 +19,7 @@ from ...drivers import general
 from ...drivers.team import TeamManager
 from ...mcp import McpHub, load_config
 from ...skills import SkillBook, load_skills
-from ...tools import build
+from ...tools import build, policy
 from .. import multi, runner
 from . import protocol, workspace
 from .tools import (ALL_TOOLS, CTF_DEFAULT_TOOLS, GENERAL_DEFAULT_TOOLS, TEAM_SYSTEM_RULES,
@@ -142,6 +142,7 @@ class Session:
                                       "computer_use": False, "dev": False}, "model": model,
         })
         self.state["provider_fn"] = self.on_provider
+        policy.set_dev(bool(self.state["settings"].get("dev")))
         raw_tools = getattr(args, "tools", None)
         if raw_tools is None:
             raw_tools = GENERAL_DEFAULT_TOOLS
@@ -382,7 +383,11 @@ class Session:
         elif key == "computer_use":
             self._refresh_tools()
         elif key == "dev":
+            policy.set_dev(bool(on))
             self._refresh_tools()
+            _emit({"kind": "status", "data": {"text": (
+                "开发者模式已开启：文件可越界/读写 .env 密钥、子进程继承完整环境变量（含 key）；谨慎"
+                if on else "开发者模式已关闭：权限恢复默认限制")}})
 
     def on_tools(self, names: list[str]) -> None:
         k = self.state.get("kernel")
@@ -753,6 +758,7 @@ class Session:
                     pass
             if self.team is not None:
                 self.team.stop_all()
+            policy.set_dev(False)
             cleanup = getattr(self.dispatch_all, "cleanup", None)
             if cleanup is not None:
                 try:

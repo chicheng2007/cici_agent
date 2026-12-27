@@ -9,6 +9,8 @@ import os
 from pathlib import Path
 from typing import Callable
 
+from .policy import is_dev
+
 #: 单次命令留在内存里的上限，超过就 kill（防 yes / cat /dev/urandom 打爆内存）
 MAX_MEM_BYTES = 2 * 1024 * 1024
 #: 返回给模型的头 / 尾**字符数**。尾很重要：traceback、编译错误、最终结果都在尾部
@@ -56,6 +58,8 @@ def clean_env(env: dict[str, str], *, passthrough: bool | None = None) -> dict[s
     打进 JSONL 和上下文。黑名单不可靠：新供应商的变量名永远在你的名单之外。
     需要调试时设 `CICI_ENV_PASSTHROUGH=1`。
     """
+    if passthrough is None and is_dev():
+        return dict(env)          # dev 模式：原样继承（含 CICI_* / 密钥变量）
     if passthrough is None:
         passthrough = env.get("CICI_ENV_PASSTHROUGH") == "1"
     if passthrough:

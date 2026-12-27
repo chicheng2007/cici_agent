@@ -1,6 +1,6 @@
 # Cici 工具层设计
 
-> 对应 ctf v0.54.0（2026-12-27），**已实现**（`cici/tools/`；工具层单测 `tests/ctf/unit/tools/`）
+> 对应 ctf v0.55.0（2026-12-27），**已实现**（`cici/tools/`；工具层单测 `tests/ctf/unit/tools/`）
 > 关联：`KERNEL.md`（内核契约）、`PLAN.md`（产品方案）
 > 目标：四个工具足够 CTF，输出格式保证国模能读懂且不会撑爆上下文。
 
@@ -81,11 +81,19 @@ body（非空、≤ 32KB），写 frontmatter（name/when/tags）+ 正文到用�
 - 上限默认 8 个队友（`CICI_TEAM_MAX` 正整数可覆盖，显式 `max_members=0` 仍禁用）、默认 12 步；产物：
   `runs/<tag>-team.json`（成员/状态/步数/花费/摘要）与 `runs/<tag>-t{i}/transcript.jsonl`。
 
-### 开发者模式（`provider` 工具，v0.54.0）
+### 开发者模式（`provider` 工具 + 放开全部权限，v0.54.0 / v0.55.0）
 
 - **默认关**：TUI `/settings` 打开 `dev`「开发者模式」（`{"type":"setting","key":"dev","on":true}`）；
-  bridge `_handle_setting` 写 `settings.dev` 并回 `dev = 开/关`，`on_setting("dev")` 重算 kernel 工具；
+  bridge `_handle_setting` 写 `settings.dev` 并回 `dev = 开/关`，`on_setting("dev")` 调 `policy.set_dev` 并重算 kernel 工具；
   `ToolRuntime.specs_for` 在 `settings.dev` 为真时追加 `provider` spec；READY 的 `settings` 带 `dev: false`。
+- **放开全部权限（v0.55.0）**：`cici/tools/policy.py` 进程级开关（`set_dev` / `is_dev`），关掉即恢复：
+  - `clean_env`（`output.py`）：dev 时原样继承宿主环境（含 `CICI_*` / `*_API_KEY` / `*_TOKEN` 等），
+    子进程（`exec` / `py` / PTY / disasm 等）都能拿到完整环境变量；
+  - `files.resolve`（`files.py`）：dev 时绕过拒绝名单（`.env` / `.ssh` 等）与工作区边界，允许 `..` 越界与绝对路径；
+  - `write_file` 落盘提示：路径在工作区外时显示解析后的绝对路径（不因 `relative_to` 抛错）；
+  - `Session.prepare` 按 `settings.dev` 设开关；`on_setting("dev")` 即时切换并回
+    「开发者模式已开启：…谨慎」/「开发者模式已关闭：权限恢复默认限制」status；`run()` finally 重置为关。
+  - 只影响当前 bridge 进程（TUI 单 agent 会话）；`run` / `batch` / `chat` 不读 TUI 设置，始终走默认限制。
 - **工具**：`provider(action, base_url?, api_key?, model?)`
   - `action=models`：用传入 `base_url`/`api_key`（缺省取当前 `.env`/provider 配置）调
     `providers.list_models`（GET `{base}/models` Bearer；默认过滤 embed/embedding/tts/asr/rerank/whisper/
@@ -390,6 +398,11 @@ exit=0 | 8 ms | 共 512 字节（二进制）
 | 超时 | 默认 120s，上限 600s | 爆破类需要，但要防挂死 |
 | 落盘位置 | `runs/<run_id>/artifacts/` | 与 JSONL 同处，不污染题目目录 |
 
+**开发者模式（`/settings` → `dev`，默认关，v0.55.0）**：打开后 `tools/policy.py` 的进程级开关放行上述两条限制——
+`files.resolve` 绕过拒绝名单与工作区边界（可读写 `.env` / 密钥 / 工作区外路径），`clean_env` 不再过滤（子进程继承完整
+环境变量，含 API key 等）。开关由 bridge `on_setting("dev")` 即时切换、`prepare` 按 `settings.dev` 设置、`run()` finally
+复位为关；只影响当前 TUI 单 agent 的 bridge 进程，`run` / `batch` / `chat` 不读该设置。
+
 ### 5.1 环境变量白名单实现
 
 ```python
@@ -400,7 +413,11 @@ ENV_ALLOW_PREFIX = ("PATH", "HOME", "LANG", "LC_ALL", "TERM", "USER", "USERNAME"
 
 
 def clean_env(env, *, passthrough=None):
-    if passthrough if passthrough is not None else env.get("CICI_ENV_PASSTHROUGH") == "1":
+    if passthrough is None and is_dev():   # v0.55.0 开发者模式：原样继承
+        return dict(env)
+    if passthrough is None:
+        passthrough = env.get("CICI_ENV_PASSTHROUGH") == "1"
+    if passthrough:
         return {k: v for k, v in env.items() if not k.upper().startswith("CICI_")}
     return {k: v for k, v in env.items()
             if not k.upper().startswith("CICI_")
@@ -505,7 +522,8 @@ kernel = Kernel(llm=llm, dispatch=dispatch, tools=specs, ...)
 | `cici/tools/__init__.py` | `build(workspace, artifacts_dir) -> (specs, dispatch)`，中文 schema |
 | `cici/tools/output.py` | 截断（头 50KB + 尾 10KB，2000 行上限，env `CICI_TOOL_HEAD_CHARS/TAIL_CHARS` 可调）、二进制 hexdump、环境脱敏、渲染格式 |
 | `cici/tools/shell.py` | `exec`：逐块读、2MB 上限 kill、超时 kill、artifacts 落盘；`win_to_wsl` + Windows `wsl: true`（v0.22.0） |
-| `cici/tools/files.py` | `read_file` / `write_file` / `list_dir`，路径越界拒绝 |
+| `cici/tools/files.py` | `read_file` / `write_file` / `list_dir`，路径越界拒绝（v0.55.0 开发者模式放开拒绝名单/边界，`write_file` 越界路径安全显示） |
+| `cici/tools/policy.py` | 进程级开发者模式开关 `set_dev` / `is_dev`（v0.55.0，由 bridge `/settings` 的 `dev` 驱动，默认关） |
 | `cici/tools/registry.py` | 注册表 + `BuildContext`（workspace/deny/dump），`exec` 在此注册 |
 | `cici/tools/py_session.py` | `py`：子进程常驻解释器，跨调用保状态，超时 kill 自动重启（v0.11.0） |
 | `cici/tools/evidence.py` | `elf_evidence`：薄封装，入参走 `files.resolve`，超 48KB 落盘 artifact 只回摘要（v0.12.0） |
@@ -515,7 +533,7 @@ kernel = Kernel(llm=llm, dispatch=dispatch, tools=specs, ...)
 | `cici/tools/win_uia_host.ps1` | 纯 ASCII PowerShell 5.1 UIA 宿主：JSON 行协议 + list/focus/tree/invoke/setval/type/keys/clip/click/shot；树预算/折叠/q 过滤/模态标记（v0.50.0） |
 | `cici/tools/window_tool.py` | `window` 工具：9 动作、树/列表渲染、invoke/click/type/key 后 delta 校验、剪贴板恢复、6KB 截断（v0.50.0，仅 Windows，`/settings` computer_use 门控） |
 
-测试：全量在 `tests/ctf/`（unittest 616 + pytest 373 = 989 passed；agentui 168 另算；PTY 仅 POSIX）；
+测试：全量在 `tests/ctf/`（unittest 624 + pytest 373 = 997 passed；agentui 168 另算；PTY 仅 POSIX）；
 工具层单测在 `tests/ctf/unit/tools/`（含 `test_win_host.py` 假进程注入、`test_window_tool.py` 假 host），
 不经内核、直接调 dispatch。
 演示：`python3 tests/ctf/scripts/demo_tools.py`。

@@ -887,6 +887,7 @@ def test_dev_setting_in_settings_menu(tmp_path, monkeypatch):
             idx = next(i for i, it in enumerate(SETTINGS_ITEMS) if it[0] == "dev")
             row = app._settings_row(idx, "dev", True)
             assert "开发者模式" in row and "provider" in row
+            assert "放开全部限制" in row
             app._toggle_setting("dev")
             await pilot.pause()
             assert app._settings["dev"] is True

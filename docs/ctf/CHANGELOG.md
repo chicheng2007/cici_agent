@@ -2,6 +2,21 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本约定见 `VERSIONING.md`。
 
+## [0.55.0] - 2026-12-27
+
+**feat(dev)：开发者模式放开全部权限** —— 新增 `ctf/cici/tools/policy.py` 进程级开关 `set_dev` / `is_dev`（默认关）；`output.clean_env` 在 dev 且未显式 passthrough 时原样继承完整 env（`CICI_*` / `*_API_KEY` 等也传给子进程）；`files.resolve` 在 dev 下绕过拒绝名单与工作区边界（`.env` / `.ssh` 等与 `..` / 绝对路径越界放行），`write_file` 落盘提示对工作区外路径安全显示（`relative_to` 失败回退解析后的绝对路径）；bridge `Session.prepare` 按 `settings.dev` 设开关、`on_setting("dev")` 即时切换并额外回「开发者模式已开启：文件可越界/读写 .env 密钥、子进程继承完整环境变量（含 key）；谨慎」/「开发者模式已关闭：权限恢复默认限制」status、`run()` finally 复位为关；AgentUI v0.27.1 `/settings` 开发者模式文案说明放开全部限制（provider 工具、敏感文件、越界路径、完整环境变量、key 进对话记录）。只影响 TUI 单 agent 的 bridge 进程，`run` / `batch` / `chat` 不读该设置。
+ctf unittest 616 → 624（+8：test_policy_dev 6 + test_bridge_session 2），agentui 168（test_smoke 文案断言加强，条数不变），pytest 373、Cici-core v2.0.0 277（+11 subtests）不变。
+
+### 新能力
+
+- `ctf/cici/tools/policy.py`：`set_dev(on)` / `is_dev()` 进程级开发者模式开关（默认关）
+- `ctf/cici/tools/output.py`：`clean_env` dev 时（`passthrough is None`）原样返回 `dict(env)`，先于 `CICI_ENV_PASSTHROUGH` 判定
+- `ctf/cici/tools/files.py`：`resolve` dev 时绕过 `DEFAULT_DENY` 与工作区边界（相对路径拼 workspace，绝对路径直接解析）；`write_file` 提示用 `relative_to` 包 `try/except ValueError` 回退绝对路径
+- `ctf/cici/cli/bridge/session.py`：`prepare` 在注入 provider_fn 后 `policy.set_dev(bool(settings.dev))`；`on_setting("dev")` 设开关 + 刷新工具 + 详细 status；`run()` finally 中 `policy.set_dev(False)`
+- `cici_agentui` v0.27.1（仅文案）：`/settings` 开发者模式说明改为「放开全部限制：允许 agent 配置供应商（provider 工具）、读写 .env / 密钥等敏感文件、访问工作区外路径、子进程继承完整环境变量（含 API key）；key 会进对话记录，默认关」
+- 测试：`tests/ctf/unit/tools/test_policy_dev.py` 6 条（clean_env 开关、dev 下 `resolve` 越界绝对路径、dev 读 `.env`、`write_file` 工作区外绝对路径、`read_file` 工作区外、关闭后恢复限制）；`test_bridge_session.py` +2（`on_setting("dev")` 切换 policy/工具/文案、`run()` finally 复位）；agentui smoke 断言含「放开全部限制」
+- 文档：TOOLS.md 开发者模式节 + §5 安全边界 + §10 文件表；CLI.md dev 说明；CHANGELOG / VERSIONING；根 README/CHANGELOG、tests/README、ctf/README、KERNEL/GAPS、cici_agentui README 文案同步（ctf 624 / agentui 168 / 0.55.0 / 0.27.1）
+
 ## [0.54.0] - 2026-12-27
 
 **feat(provider)：`/login` 自动拉模型 + `/settings` 开发者模式 `provider` 工具 —— `providers.list_models(base_url, api_key, chat_only=True)`（GET `{base}/models` Bearer，容忍 `data[].id` 与 `models[].id/name`，过滤 embed/tts/rerank/whisper/wanx/cosyvoice/dall-e 等非聊天模型；401/403 → key 无效或无权限、404 → 端点不支持 /models、超时/坏 JSON → `ProviderError`）；新增 `ctf/cici/envfile.py`（parse/set_var/write_var/read_configured，默认 `ROOT/.env`，保留注释顺序、tmp+replace 原子写）；bridge 新增 `SPEC_PROVIDER` 工具（`settings.dev` 门控，`action=models` 拉模型清单 / `action=set` 写 `.env` 的 CICI_BASE_URL/CICI_API_KEY/CICI_MODEL 并立即 `_reload_llm` swap kernel+compactor，返回 key 只回显前4+****+后4；只给 url/key 时清 CICI_MODEL 并回模型清单）；`_handle_setting` 认 `dev`（写 settings + `dev = 开/关`）；Session `on_provider` / `_reload_llm` / `_mask_key`，`on_setting("dev")` 刷新工具，READY settings 带 `dev:false`。AgentUI v0.27.0：新增 `models_fetch.fetch_models`；`/login` 自定义端点填完 URL+key 后后台拉模型清单弹菜单选默认（失败退回手输 CICI_MODEL），预设平台保存 key 后也试拉（失败维持现状）；`/settings` 第五项「开发者模式」（默认关，打开后 bridge 挂 provider 工具）。**

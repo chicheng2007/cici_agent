@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Callable
 
 from .output import is_binary, render
+from .policy import is_dev
 
 DEFAULT_READ_LINES = 200
 MAX_READ_LINES = 2000
@@ -60,7 +61,12 @@ def resolve(workspace: Path, rel: str, *, deny: tuple[str, ...] = DEFAULT_DENY) 
 
     拒绝名单按**路径段**匹配，不只是 basename：`.env/creds.txt`、`.aws/credentials`
     这类目录型密钥包必须整段拦下——只判文件名会让它们整个绕过。
+    开发者模式（policy.is_dev()）下放行全部路径（含 ../、绝对路径与拒绝名单）。
     """
+    if is_dev():
+        raw = (rel or ".").strip()
+        p = Path(raw)
+        return p.resolve() if p.is_absolute() else (workspace / raw).resolve()
     workspace = workspace.resolve()
     raw = (rel or ".").strip()
     p = (workspace / raw).resolve()
@@ -166,7 +172,11 @@ def write_file(
     p.parent.mkdir(parents=True, exist_ok=True)
     with p.open("ab" if m == "a" else "wb") as fh:
         fh.write(data)
-    body = f"已{'追加' if m == 'a' else '写入'} {p.relative_to(workspace.resolve())}（{len(data)} 字节）"
+    try:
+        shown = p.relative_to(workspace.resolve())
+    except ValueError:
+        shown = p
+    body = f"已{'追加' if m == 'a' else '写入'} {shown}（{len(data)} 字节）"
     return render(tool="write_file", call=path, data=body.encode(), exit_code=0)
 
 

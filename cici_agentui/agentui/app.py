@@ -71,7 +71,7 @@ SETTINGS_ITEMS = [
     ("team", "Agent Team（/team）", "打开即进入团队模式（= /team on）：主 agent 自己用 team_spawn 分派队友（共享黑板 .cici-team/board.md，最多 8 个、默认 12 步；默认关）"),
     ("computer_use", "Computer Use（窗口操控）", "打开后 agent 可用 window 工具：列窗口 / 读控件树 / 触发控件 / 输入 / 按键 / 剪贴板（仅 Windows，会动鼠标键盘；默认关）"),
     ("tips", "提示轮播", "输入框上方轮播功能提示（/ctf、/team、/multi…）；关掉后不显示（默认开）"),
-    ("dev", "开发者模式", "允许 agent 自己配置模型供应商（provider 工具：填 URL + key、拉模型列表并切换）；key 会进对话记录，默认关"),
+    ("dev", "开发者模式", "放开全部限制：允许 agent 配置供应商（provider 工具）、读写 .env / 密钥等敏感文件、访问工作区外路径、子进程继承完整环境变量（含 API key）；key 会进对话记录，默认关"),
 ]
 
 # (name, args, 说明)

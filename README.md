@@ -12,11 +12,11 @@
 |---|---|---|
 | **`core/`** | **Cici-core：Python 内核**（engine / providers / storage / tools / runtime，277 用例；`history/` 20 个历史版本、`patches/` 20 个补丁、`docs/` 设计说明与 19 份审核；开发者向 · 一行安装默认不含（`--with-core` 或 `git sparse-checkout add core`）） | **v1.7.1** |
 | `core/Cici-core-v2.0.0/` | **Cici-core v2.0.0（自主维护，对齐 Pi 风格）**（thinking 回传 / `bash`·`read`·`write`·`edit` / 输出 50KB·2000 行 / 分段 prompt；原版 v1.7.1 不动；开发者向 · 一行安装默认不含（`--with-core` 或 `git sparse-checkout add core`）） | **v2.0.0** |
-| `ctf/` | **CTF 版 Cici**：完整解题 agent —— `cici/`（内核 + 工具 + 驱动/装配 + 供应商 + CLI）+ 14 道题（11 misc + web1 + 2 crypto）+ 技能（内置 `ctf/skills/` + 用户/agent 自写 `~/.cici/skills/`，同名优先）+ MCP 接线；`--multi N` 多 solver 并行（默认关）、`update_tools` / `save_skill`（`/settings` 的 `self_tools` 打开后才挂）、bridge `/model` 运行中换模型、单智能体 bridge/chat 通用工作区对话与自动摘要、TUI `/ctf` 切回 CTF 提示词与工具集（`Kernel.set_system`）、`/settings` 开发者模式 `provider` 工具（拉模型列表 / 写 `.env` 并立即换模型）、内核拆 `context.py` / `guards.py`、bridge 拆包 `cli/bridge/`、文档全量勘误、bridge/chat 接 MCP（`--mcp-config` YAML/JSON）、TUI `/mcp` 查询 MCP 状态、TUI `/team` 团队模式（`/settings` 开 Agent Team 即进入；团队规则经 `Kernel.set_system_suffix` 进 system prompt，主 agent 自主用 team_spawn 分派队友，上限 8 + `CICI_TEAM_MAX`）、Computer Use（`window` 工具：常驻 PowerShell UIA 后端 + 树预算/折叠 + 动作后 delta 校验，`/settings` 开关默认关、仅 Windows） | **v0.54.0** |
+| `ctf/` | **CTF 版 Cici**：完整解题 agent —— `cici/`（内核 + 工具 + 驱动/装配 + 供应商 + CLI）+ 14 道题（11 misc + web1 + 2 crypto）+ 技能（内置 `ctf/skills/` + 用户/agent 自写 `~/.cici/skills/`，同名优先）+ MCP 接线；`--multi N` 多 solver 并行（默认关）、`update_tools` / `save_skill`（`/settings` 的 `self_tools` 打开后才挂）、bridge `/model` 运行中换模型、单智能体 bridge/chat 通用工作区对话与自动摘要、TUI `/ctf` 切回 CTF 提示词与工具集（`Kernel.set_system`）、`/settings` 开发者模式 `provider` 工具（拉模型列表 / 写 `.env` 并立即换模型）+ 放开全部权限（`tools/policy.py`：文件可越界/读写 `.env`、子进程继承完整环境变量，仅 TUI 单 agent bridge，默认关）、内核拆 `context.py` / `guards.py`、bridge 拆包 `cli/bridge/`、文档全量勘误、bridge/chat 接 MCP（`--mcp-config` YAML/JSON）、TUI `/mcp` 查询 MCP 状态、TUI `/team` 团队模式（`/settings` 开 Agent Team 即进入；团队规则经 `Kernel.set_system_suffix` 进 system prompt，主 agent 自主用 team_spawn 分派队友，上限 8 + `CICI_TEAM_MAX`）、Computer Use（`window` 工具：常驻 PowerShell UIA 后端 + 树预算/折叠 + 动作后 delta 校验，`/settings` 开关默认关、仅 Windows） | **v0.55.0** |
 | `forensics-kit/` | **取证版 Cici 用的工程包**（美亚杯 / 数证杯电子取证赛道）：MCP 工具层（6 profile / 31 工具）+ 四角色提示词 + 答案格式校验器（安装默认不含） | — |
-| `cici_agentui/` | **通用终端聊天前端**（Textual，淡蓝×淡紫）：协议 v1 / Backend 接口 / 适配器（demo、通用 JSONL、cici bridge）/ app / menus / update / widgets；命令 `/settings` `/resume` `/multi` `/team` `/ctf` `/model` `/mcp` `/login` `/update` `/reload`；忙线中可插话（下一步生效）；设置存 `~/.cici_tui_settings.json`（self_tools / team / computer_use / dev / tips）；`/login` 填 URL+key 后自动拉模型清单弹菜单（失败才手输）；输入支持多行（Enter 发送 / Shift+Enter 换行 / 行尾 `\` 续行）；顶栏右上角实时显示思考/输出计时 + 顶栏 `#mode` 当前模式：通用/⚑ CTF（+ 团队/蜂群×N）；群聊 `◆ 队友` 发言；图标在 `assets/` | v0.27.0 |
+| `cici_agentui/` | **通用终端聊天前端**（Textual，淡蓝×淡紫）：协议 v1 / Backend 接口 / 适配器（demo、通用 JSONL、cici bridge）/ app / menus / update / widgets；命令 `/settings` `/resume` `/multi` `/team` `/ctf` `/model` `/mcp` `/login` `/update` `/reload`；忙线中可插话（下一步生效）；设置存 `~/.cici_tui_settings.json`（self_tools / team / computer_use / dev / tips）；`/login` 填 URL+key 后自动拉模型清单弹菜单（失败才手输）；输入支持多行（Enter 发送 / Shift+Enter 换行 / 行尾 `\` 续行）；顶栏右上角实时显示思考/输出计时 + 顶栏 `#mode` 当前模式：通用/⚑ CTF（+ 团队/蜂群×N）；群聊 `◆ 队友` 发言；图标在 `assets/` | v0.27.1 |
 | `scripts/` | **一键准备 / 启动 TUI / 单行安装器**：`setup.ps1` / `setup.sh` / `start-tui.ps1` / `install.ps1` / `install.sh`；桌面快捷方式 `Cici TUI.lnk` 带 cici 图标，`start-tui.ps1` 自动切进 Windows Terminal（失败降级，`-NoWt` 关） | — |
-| `tests/` | **ctf 的测试工具**：616 unittest + 373 pytest + fuzz + 出题/验收脚本 + bench 基线（安装默认不含） | — |
+| `tests/` | **ctf 的测试工具**：624 unittest + 373 pytest + fuzz + 出题/验收脚本 + bench 基线（安装默认不含） | — |
 | `docs/` | **工程文档**：CTF 版 Cici 的 KERNEL / TOOLS / CLI / CHANGELOG / 观察 / 报告 / 审核（安装默认不含） | — |
 
 ```
@@ -68,7 +68,7 @@ bash scripts/setup.sh                 # 默认不跑测试；有 tests/ 时加 -
 - `/team [on|off|status|cancel]`：团队模式（默认关；`/settings` 开 `team` 即进入团队模式，`/team` 无参切换或 `on/off`、`status`、`cancel`；主 agent 自己用 `team_spawn` 分派队友，团队规则经 kernel system suffix 进 system prompt，不必你指定角色，结论作为工具结果回到主上下文；其他参数只显示用法提示）；队友独立 kernel、共享 workspace 与黑板 `.cici-team/board.md`，上限默认 8（`CICI_TEAM_MAX` 可覆盖）、默认 12 步，产物 `runs/<tag>-team.json`，群聊发言显示 `◆ recon#0`；
 - `/resume [tag]`：无参弹会话选择菜单（`ctf/runs/` 下所有 run，`↑↓`/数字/Enter，`q` 取消）；
 - `/multi <N|off>`：多 solver 并行下注（默认关；每 solver 一个方向卡 + 独立工作区/别名，先出 flag 即软停其余）；
-- `/settings`：开关项（`self_tools`：打开后 agent 可调 `update_tools` / `save_skill` 自己改工具与技能；`team`（Agent Team）：**打开即进入团队模式（= /team on）**，主 agent 自己分派队友，顶栏 `#mode` 显示 `· 团队`；`computer_use`（Computer Use）：打开后 agent 可用 `window` 工具操控 Windows 窗口——列窗口 / 读控件树 / 触发控件 / 点击 / 输入 / 按键 / 剪贴板 / 截图，仅 Windows，会真实移动鼠标键盘；`tips`（提示轮播）：输入框上方轮播功能提示，默认开，关掉后不显示；`dev`（开发者模式）：打开后 agent 可用 `provider` 工具配 URL/key 拉模型并切换（key 会进对话记录，默认关）；前三项默认关；设置存 `~/.cici_tui_settings.json`，不随 git 更新丢失）；
+- `/settings`：开关项（`self_tools`：打开后 agent 可调 `update_tools` / `save_skill` 自己改工具与技能；`team`（Agent Team）：**打开即进入团队模式（= /team on）**，主 agent 自己分派队友，顶栏 `#mode` 显示 `· 团队`；`computer_use`（Computer Use）：打开后 agent 可用 `window` 工具操控 Windows 窗口——列窗口 / 读控件树 / 触发控件 / 点击 / 输入 / 按键 / 剪贴板 / 截图，仅 Windows，会真实移动鼠标键盘；`tips`（提示轮播）：输入框上方轮播功能提示，默认开，关掉后不显示；`dev`（开发者模式）：**放开全部权限**——打开后 agent 可用 `provider` 工具配 URL/key 拉模型并切换、可读写 `.env`/密钥等敏感文件与工作区外路径、子进程继承完整环境变量（含 API key），key 会进对话记录，默认关，仅 TUI 单 agent 会话生效；前三项默认关；设置存 `~/.cici_tui_settings.json`，不随 git 更新丢失）；
 - `/update`：手动自升级（`git pull --ff-only`；更新后输入 `/reload` 原地生效，不用 `/quit` 再开，需要 git）；
 - 启动时后台检查新版本：落后 → `⬆` 提示 + 顶栏 `⬆` 标记；检查失败（无 git / 不是 git 仓库 / 网络超时）→ 一行 `⚠` 提示；非 git 用远端版本号兜底；`AGENTUI_NO_UPDATE_CHECK=1` 关闭。
 
@@ -99,7 +99,7 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1
    - Windows PowerShell：`powershell -ExecutionPolicy Bypass -File scripts\setup.ps1`
    - 要跑测试加 `--test` / `-Test`（sparse 安装默认不带 `tests/`，`--test` 会提示跳过；要跑先 `git sparse-checkout add tests`）
    - 通过判据（退出码 0；sparse 安装跳过测试属正常）：
-     - Linux / WSL：unittest `616 OK`、legacy `373 passed`、agentui `168 passed`
+     - Linux / WSL：unittest `624 OK`、legacy `373 passed`、agentui `168 passed`
      - Windows：unittest 允许若干 skipped（PTY 类只在 POSIX 跑）、legacy `373 passed`、agentui `168 passed`
    - 之后一律用 `.venv` 里的 python：`.venv/bin/python`（WSL）/ `.venv\Scripts\python.exe`（Windows）
 
@@ -183,7 +183,7 @@ Textual TUI（淡蓝 × 淡紫）。核心只认 protocol 规范化事件，后�
 ```bash
 pip install pytest
 cd ctf
-python3 -m unittest discover -s ../tests/ctf/unit    # 616 用例
+python3 -m unittest discover -s ../tests/ctf/unit    # 624 用例
 python3 -m pytest ../tests/ctf/legacy -q            # 373 用例
 ```
 

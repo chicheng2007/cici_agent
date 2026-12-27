@@ -554,6 +554,61 @@ class TestBridgeSession(unittest.TestCase):
         self.assertIn("已保存 base_url/key", out)
         self.assertIn("可用模型：a、b", out)
 
+    def test_on_setting_dev_toggles_policy_and_tools_status(self):
+        from cici.tools import policy
+        policy.set_dev(False)
+        self.addCleanup(policy.set_dev, False)
+        s = bridge_mod.Session(_args())
+        k = mock.Mock()
+        s.state["kernel"] = k
+        s.tool_rt = mock.Mock()
+        with mock.patch.object(bridge_mod.session, "_emit") as emit:
+            s.on_setting("dev", True)
+        self.assertIs(s.state["settings"]["dev"], True)
+        self.assertIs(policy.is_dev(), True)
+        s.tool_rt.apply.assert_called_once_with(s.state["tools"], k, notify=False)
+        texts = [c[0][0]["data"]["text"] for c in emit.call_args_list]
+        self.assertTrue(any("开发者模式已开启" in t for t in texts), texts)
+        s.tool_rt.apply.reset_mock()
+        with mock.patch.object(bridge_mod.session, "_emit") as emit2:
+            s.on_setting("dev", False)
+        self.assertIs(s.state["settings"]["dev"], False)
+        self.assertIs(policy.is_dev(), False)
+        s.tool_rt.apply.assert_called_once_with(s.state["tools"], k, notify=False)
+        texts2 = [c[0][0]["data"]["text"] for c in emit2.call_args_list]
+        self.assertTrue(any("开发者模式已关闭" in t for t in texts2), texts2)
+
+    def test_run_finally_resets_dev_policy(self):
+        from cici.tools import policy
+        import tempfile
+        from pathlib import Path
+        td = tempfile.TemporaryDirectory()
+        self.addCleanup(td.cleanup)
+        policy.set_dev(True)
+        self.addCleanup(policy.set_dev, False)
+        s = bridge_mod.Session(_args())
+        s.tag = "t"
+        s.run_dir = Path(td.name)
+        s.ws = Path(td.name)
+        s.initial_sel = []
+        s.state["tools"] = []
+        s.tool_rt = mock.Mock()
+        fake_k = mock.Mock()
+        fake_k.tools = []
+        fake_k.tool_names = set()
+        s.make_kernel = mock.Mock(return_value=(fake_k, mock.Mock()))
+
+        def fake_reader(inbox, *a, **k):
+            inbox.put(None)
+
+        with mock.patch.object(sess, "_emit"), \
+             mock.patch.object(sess.workspace, "_snapshot", return_value={}), \
+             mock.patch.object(sess.protocol, "_stdin_reader", fake_reader):
+            rc = s.run()
+        self.assertEqual(rc, 0)
+        self.assertIs(policy.is_dev(), False)
+        fake_k.close.assert_called_once()
+
     def test_finished_interrupted(self):
         s = bridge_mod.Session(_args())
         s.tag = "chat-x"

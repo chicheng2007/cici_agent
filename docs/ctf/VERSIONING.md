@@ -155,6 +155,7 @@
 | `0.52.0` | 主 agent 真正自主分派：`Kernel.set_system_suffix` 运行中追加/撤销系统规则；`TEAM_SYSTEM_RULES` 进 system prompt（取代 inbox 提示）；`/settings` 开 Agent Team 即进入团队模式（设置即模式）；队友上限 8 + `CICI_TEAM_MAX`；AgentUI v0.24.4 设置/READY 同步 `_team_mode` |
 | `0.53.0` | TUI `/ctf` 模式开关：`Kernel.set_system`（运行中替换 system）+ bridge stdin `ctf`；CTF 模式切回既有 CTF 提示词/工具集(`py,elf_evidence,skills`)/`annotate_tool_result`/CTF 摘要 prompt；`--check` 判据不变；AgentUI v0.25.0 `/ctf` 命令 + `⚑ ctf` 徽标 |
 | `0.54.0` | `/login` 自动拉模型 + `/settings` 开发者模式：`providers.list_models`（GET /models + 过滤 + `ProviderError`）；`cici/envfile.py`（原子写 `.env`）；bridge `provider` 工具（`settings.dev` 门控；`action=models` 拉列表 / `action=set` 写 `.env` 并立即 `_reload_llm` 切换，key 只回显前后 4 位）；`_handle_setting` 认 `dev`；AgentUI v0.27.0 `models_fetch.fetch_models`、`/login` 自动拉模型菜单/失败回退手输、`/settings` 第五项开发者模式 |
+| `0.55.0` | 开发者模式放开全部权限：`tools/policy.py` 进程级开关；`clean_env` dev 原样继承完整 env；`files.resolve` dev 绕过拒绝名单与工作区边界、`write_file` 越界提示安全显示；bridge `prepare` 按 `settings.dev` 设置、`on_setting("dev")` 即时切换 + 详细文案、`run()` finally 复位；AgentUI v0.27.1 开发者模式设置文案说明放开全部限制 |
 | `0.52.3` | 通用工作区会话（`drivers/general.py`）：提示词 / 压缩摘要 / `--check` 回答标记判定只认本轮助手回答正文；`chat` 与单 agent `bridge` 默认工具改 `files,py`；旧会话按系统提示自动识别沿用；`run` 流程不变 |
 | `0.52.2` | 单遍恢复会话、复用记录水位、回收进程资源（ChatGPT 6.3 Astra）；AgentUI v0.24.5 减少重绘和历史读取；补测 7+7 条（ctf 586 / agentui 144） |
 
