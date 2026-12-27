@@ -600,7 +600,8 @@ class OpenAILLM:
                     return self._read_stream(r)
                 data = json.loads(r.read().decode("utf-8"))
         except urllib.error.HTTPError as e:
-            body = e.read().decode("utf-8", "replace")[:800]
+            with e:
+                body = e.read(3200).decode("utf-8", "replace")[:800]
             if self.stream and e.code == 400:
                 # 端点不认 stream / stream_options：降级非流式重试一次（后续调用也不再流式）
                 self.stream = False

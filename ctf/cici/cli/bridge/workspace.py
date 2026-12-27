@@ -67,7 +67,7 @@ def _load_resume(tag: str):
     except (OSError, json.JSONDecodeError):
         summary = {}
     try:
-        st = load_state(tp)
+        st = load_state(tp, include_internal=True)
     except Exception as e:
         _emit({"kind": "fatal",
                "data": {"error": f"读取 runs/{tag}/transcript.jsonl 失败：{type(e).__name__}: {e}"}})
@@ -83,4 +83,4 @@ def _load_resume(tag: str):
               if msgs[0].get("role") == "system" else None)
     return {"ws": ws, "transcript": tp, "model": model, "system": system,
             "expect": summary.get("expect") or "", "hint": summary.get("hint"),
-            "n_msgs": len(msgs)}
+            "resume_state": st, "n_msgs": len(msgs)}

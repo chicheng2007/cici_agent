@@ -17,7 +17,7 @@ from pathlib import Path
 
 from .. import __version__
 from .. import providers
-from ..core import OpenAILLM, Recorder, Task, Budget
+from ..core import OpenAILLM, Recorder, Task, Budget, load_state
 from ..drivers import annotate_tool_result, assemble, make_check, system_prompt, write_writeup
 from ..tools import build
 from . import bridge, chat, config, multi, runner
@@ -249,6 +249,14 @@ def cmd_resume(args) -> int:
         print(f"{provider} 没有 key")
         return 2
     ws = run_dir / "workspace"
+    try:
+        resume_state = load_state(run_dir / "transcript.jsonl", include_internal=True)
+    except Exception as e:
+        print(f"读取 transcript 失败：{type(e).__name__}: {e}", file=sys.stderr)
+        return 2
+    if not resume_state["messages"]:
+        print("没有可恢复的会话记录。", file=sys.stderr)
+        return 2
     tools: list[str] = []
     ch_path = runner.ROOT / "challenges" / str(s.get("challenge") or "")
     if (ch_path / "challenge.yaml").exists():
@@ -259,7 +267,7 @@ def cmd_resume(args) -> int:
     specs, dispatch = build(ws, run_dir / "artifacts", tools=tools)
     llm = OpenAILLM(base_url=providers.base_url_for(provider, env), api_key=key, model=model,
                     timeout=300, thinking=providers.thinking_supported(provider))
-    rec = Recorder(run_dir / "transcript.jsonl", model=model)
+    rec = Recorder(run_dir / "transcript.jsonl", model=model, state=resume_state)
     kernel, _hooks = assemble.build_kernel(
         llm=llm, dispatch=dispatch, tools=specs,
         system=system_prompt(ws, s.get("hint"), model=model, provider=provider,
@@ -268,14 +276,20 @@ def cmd_resume(args) -> int:
         opts=assemble.Assemble(model=model, ws=ws, facts_cwd=str(ws),
                                after_dispatch=annotate_tool_result),
     )
-    result = kernel.resume(
-        run_dir / "transcript.jsonl",
-        Task(instruction="", success=make_check(s.get("expect")),
-             budget=Budget(steps=(args.steps if (args.steps or 0) > 0 else None),
-                           cost=args.cost,
-                           **providers.MODEL_PRICES.get(model, providers.FALLBACK_PRICE))),
-    )
-    kernel.close()
+    try:
+        result = kernel.resume(
+            run_dir / "transcript.jsonl",
+            Task(instruction="", success=make_check(s.get("expect")),
+                 budget=Budget(steps=(args.steps if (args.steps or 0) > 0 else None),
+                               cost=args.cost,
+                               **providers.MODEL_PRICES.get(model, providers.FALLBACK_PRICE))),
+            resume_state=resume_state,
+        )
+    finally:
+        kernel.close()
+        cleanup = getattr(dispatch, "cleanup", None)
+        if cleanup:
+            cleanup()
     print(f"续跑结果：{result.reason} 步={result.steps} cost={result.cost:.4f}")
     return 0
 
@@ -451,6 +465,9 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
         return args.func(args)
+    except KeyboardInterrupt:
+        print("已中断。", file=sys.stderr)
+        return 130
     except (config.ConfigError, runner.RunnerError) as e:
         print(f"错误：{e}", file=sys.stderr)
         return 2

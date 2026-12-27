@@ -180,10 +180,14 @@ def check_rewrite(
 
 
 def initial_messages(system: str, instruction: str, *, resume_from=None,
-                     record=None) -> list[dict]:
-    """原 Kernel._initial_messages：resume_from 有历史就复用（缺 system 补一条），否则 system+instruction。"""
+                     resume_state: dict | None = None, record=None) -> list[dict]:
+    """resume_from 有历史就复用（缺 system 补一条），否则 system+instruction。
+
+    resume_state 允许上层把已经读出的状态传入，避免为同一 transcript 再扫一遍。
+    """
     if resume_from:
-        msgs = load_state(resume_from)["messages"]
+        state = resume_state if isinstance(resume_state, dict) else load_state(resume_from)
+        msgs = state["messages"]
         if msgs:
             # JSONL 即真相：不再重复插 system；只在老格式缺 system 时补一条
             if msgs[0].get("role") != "system":

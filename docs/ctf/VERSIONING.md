@@ -152,6 +152,7 @@
 | `0.51.0` | 主 agent 自主分派队友：`team_spawn` 描述改主动使用；`/team on` 向 kernel inbox 注入队长职责 `TEAM_MODE_HINT`；文案改为「已进入团队模式：主 agent 会自己分派队友」；TUI 去掉手动 spawn（协议保留兼容）；AgentUI v0.24.3 `/team` 只留 on/off/status/cancel + 用法提示 |
 | `0.52.1` | 性能：`record.py` 流式改造——`Recorder` 启动只扫 meta/epoch/seq 高水位（`_scan_metadata`），`read_events` 逐行流式，`load_state` 的 `_meta_of` 只算一次；行为等价；新增 test_record_scan 3 条 |
 | `0.52.0` | 主 agent 真正自主分派：`Kernel.set_system_suffix` 运行中追加/撤销系统规则；`TEAM_SYSTEM_RULES` 进 system prompt（取代 inbox 提示）；`/settings` 开 Agent Team 即进入团队模式（设置即模式）；队友上限 8 + `CICI_TEAM_MAX`；AgentUI v0.24.4 设置/READY 同步 `_team_mode` |
+| `0.52.2` | 单遍恢复会话、复用记录水位、回收进程资源（ChatGPT 6.3 Astra）；AgentUI v0.24.5 减少重绘和历史读取；补测 7+7 条（ctf 586 / agentui 144） |
 
 **未来工作不预分配版本号。** 下一版叫什么、是 MINOR 还是 PATCH，等做完、看它到底动了什么再定。
 预先写 `0.x.0` 会让文档出现一堆实际不存在的版本，对着它核对只会误导。

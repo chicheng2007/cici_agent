@@ -442,7 +442,8 @@ class Session:
         self.llm = OpenAILLM(base_url=providers.base_url_for(self.provider, self.env),
                              api_key=self.key, model=self.model, timeout=300,
                              thinking=providers.thinking_supported(self.provider))
-        self.rec = Recorder(r["transcript"], model=self.model)
+        self.rec = Recorder(r["transcript"], model=self.model,
+                            state=r.get("resume_state"))
         _, prompt_specs = self.tool_rt.specs_for(self.state["tools"])
         self.kernel, hooks = assemble.build_kernel(
             llm=self.llm, dispatch=self.tool_rt.dispatch, tools=[],
@@ -468,7 +469,8 @@ class Session:
         try:
             result = self.kernel.resume(
                 r["transcript"],
-                Task(instruction="", success=make_check(r["expect"] or None)))
+                Task(instruction="", success=make_check(r["expect"] or None)),
+                resume_state=r.get("resume_state"))
         except Exception as e:
             _emit({"kind": "fatal", "data": {
                 "error": f"{type(e).__name__}: {e}"}})

@@ -94,6 +94,7 @@ class McpServer:
     # -- 生命周期 -------------------------------------------------------
     def start(self) -> None:
         env = dict(os.environ)
+        env.pop("CICI_FLAG", None)
         env.update(self.cfg.env)
         try:
             self.proc = subprocess.Popen(
@@ -109,29 +110,32 @@ class McpServer:
         except (OSError, subprocess.SubprocessError) as e:
             raise McpError(f"起不来 {self.cfg.name}：{e}") from e
 
-        threading.Thread(target=self._drain_stderr, daemon=True).start()
+        try:
+            threading.Thread(target=self._drain_stderr, args=(self.proc.stderr,), daemon=True).start()
+            init = self._request("initialize", {
+                "protocolVersion": "2024-11-05",
+                "capabilities": {},
+                "clientInfo": {"name": "cici", "version": "1.0"},
+            }, timeout=STARTUP_TIMEOUT)
+            self.server_info = init.get("serverInfo") or {}
 
-        init = self._request("initialize", {
-            "protocolVersion": "2024-11-05",
-            "capabilities": {},
-            "clientInfo": {"name": "cici", "version": "1.0"},
-        }, timeout=STARTUP_TIMEOUT)
-        self.server_info = init.get("serverInfo") or {}
+            # 握手完成，按协议发一条通知（不需要回复）
+            self._notify("notifications/initialized", {})
 
-        # 握手完成，按协议发一条通知（不需要回复）
-        self._notify("notifications/initialized", {})
-
-        listed = self._request("tools/list", {})
-        for t in listed.get("tools") or []:
-            name = str(t.get("name") or "")
-            if not name:
-                continue
-            self.tools.append(McpTool(
-                server=self.cfg.name,
-                name=name,
-                description=str(t.get("description") or ""),
-                schema=t.get("inputSchema") or {"type": "object", "properties": {}},
-            ))
+            listed = self._request("tools/list", {})
+            for t in listed.get("tools") or []:
+                name = str(t.get("name") or "")
+                if not name:
+                    continue
+                self.tools.append(McpTool(
+                    server=self.cfg.name,
+                    name=name,
+                    description=str(t.get("description") or ""),
+                    schema=t.get("inputSchema") or {"type": "object", "properties": {}},
+                ))
+        except BaseException:
+            self.close()
+            raise
 
     def close(self) -> None:
         if not self.proc:
@@ -143,9 +147,20 @@ class McpServer:
                     self.proc.wait(timeout=3)
                 except subprocess.TimeoutExpired:
                     self.proc.kill()
+                    try:
+                        self.proc.wait(timeout=2)
+                    except subprocess.TimeoutExpired:
+                        pass
         except (OSError, ProcessLookupError):
             pass
+        proc = self.proc
         self.proc = None
+        for pipe in (proc.stdin, proc.stdout, proc.stderr):
+            if pipe is not None:
+                try:
+                    pipe.close()
+                except OSError:
+                    pass
 
     def alive(self) -> bool:
         return bool(self.proc) and self.proc.poll() is None
@@ -170,13 +185,15 @@ class McpServer:
         return text or "（MCP 没有返回内容）"
 
     # -- 协议底层 -------------------------------------------------------
-    def _drain_stderr(self) -> None:
-        if not self.proc or not self.proc.stderr:
-            return
-        for line in self.proc.stderr:
-            self._stderr.append(line.rstrip())
-            if len(self._stderr) > 200:
-                del self._stderr[:100]
+    def _drain_stderr(self, pipe) -> None:
+        # 绑定启动时的管道，旧线程不会读到重启后的进程。
+        try:
+            for line in pipe:
+                self._stderr.append(line.rstrip())
+                if len(self._stderr) > 200:
+                    del self._stderr[:100]
+        except (OSError, ValueError):
+            return  # close() 可能与读取同时发生
 
     def _notify(self, method: str, params: dict) -> None:
         self._write({"jsonrpc": "2.0", "method": method, "params": params})

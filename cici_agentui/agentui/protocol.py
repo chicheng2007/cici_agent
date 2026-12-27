@@ -68,30 +68,27 @@ _KIND_ALIASES = {
 
 
 def normalize_line(line: str) -> Optional[dict]:
-    """后端输出的一行 → 规范化事件 {"kind": ..., "data": {...}}。
+    """规范化事件；空行跳过，无法识别的行降级为 log。"""
+    return parse_event(line)[1]
 
-    纯函数，便于单测。空行返回 None；JSON 解析失败或未知 kind 降级为 log。
-    """
+
+def parse_event(line: str) -> tuple[str, Optional[dict]]:
+    """一次 JSON 解码同时返回原始类型和规范化事件，供适配器区分别名。"""
     line = line.strip()
     if not line:
-        return None
+        return "", None
     try:
         obj = json.loads(line)
-    except (json.JSONDecodeError, ValueError):
-        return {"kind": LOG, "data": {"text": line[:400]}}
+    except ValueError:
+        return "", {"kind": LOG, "data": {"text": line[:400]}}
     if not isinstance(obj, dict):
-        return {"kind": LOG, "data": {"text": str(obj)[:400]}}
-
-    kind = str(obj.get("kind") or obj.get("type") or obj.get("event") or "").strip().lower()
-    kind = _KIND_ALIASES.get(kind, kind)
-    if kind not in KINDS:
-        kind = LOG
-
+        return "", {"kind": LOG, "data": {"text": str(obj)[:400]}}
+    raw = str(obj.get("kind") or obj.get("type") or obj.get("event") or "").strip().lower()
+    kind = _KIND_ALIASES.get(raw, raw)
     data = obj.get("data")
     if not isinstance(data, dict):
-        # 容忍负载直接写在兄弟键上
         data = {k: v for k, v in obj.items() if k not in ("kind", "type", "event", "data")}
-    return {"kind": kind, "data": data}
+    return raw, {"kind": kind if kind in KINDS else LOG, "data": data}
 
 
 # ---------- 输入方向编码 ----------

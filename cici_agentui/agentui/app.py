@@ -32,6 +32,7 @@ from .widgets import ChatInput, HistoryInput
 BLUE = "#7dd3fc"; PURPLE = "#c4b5fd"; DEEP = "#a78bfa"
 DIM = "#6b7290"; TEXT = "#d7e6f5"; ASST = "#ddd6fe"; ERR = "#e88a8a"
 SPINNER = ["✢", "✳", "✶", "✻", "✽"]
+MAX_TRANSCRIPT_WIDGETS = 600
 
 # cici TUI logo（来自 assets/ 的 cici-tui-icon.txt，Rich markup）
 # 大号版：4 行 × 14 列，欢迎页 / 启动画面
@@ -181,6 +182,7 @@ class AgentUI(App):
         Binding("ctrl+q", "force_quit", "quit", priority=True, show=False),
         Binding("tab", "complete", "补全", show=False, priority=True),
         Binding("ctrl+s", "set_default", show=False, priority=True),
+        Binding("ctrl+end", "latest", "回到底部", show=False, priority=True),
     ]
 
     def __init__(self, backend: Backend, title: Optional[str] = None, **kwargs) -> None:
@@ -192,9 +194,13 @@ class AgentUI(App):
         self._step_limit: Optional[int] = None
         self._stream: Optional[Markdown] = None
         self._stream_text = ""
+        self._pending_chunks: list[str] = []
+        self._flush_timer = None
         self._thinking: Optional[Static] = None
         self._t0 = 0.0
         self._spinner_i = 0
+        self._last_timer_text = ""
+        self._trim_pending = False
         self._esc_armed = 0.0
         self._suggestions: list[tuple[str, str, str]] = []
         self._suggest_idx = 0
@@ -227,7 +233,7 @@ class AgentUI(App):
             yield HistoryInput(placeholder="粘贴 key…", password=True, id="secret")
         with Horizontal(id="footer"):
             yield Static(
-                "enter 发送 · ctrl+j 换行 · ↑↓ 历史 · esc 中断 · ctrl+q 退出 · /help 命令",
+                "Enter 发送 · Ctrl+J 换行 · ↑↓ 历史 · Ctrl+End 最新 · Esc 中断 · /help",
                 id="hints", classes="hints",
             )
 
@@ -236,7 +242,7 @@ class AgentUI(App):
         self.query_one("#status", Static).update(
             f"[{DEEP}]{escape(self.backend.label)}[/] · proto v{protocol.PROTOCOL_VERSION}"
         )
-        self.set_interval(0.12, self._spin)
+        self._spin_timer = self.set_interval(0.12, self._spin, pause=True)
         try:
             self.backend.start(self._post_evt)
         except Exception as exc:  # 启动失败也要给用户看到
@@ -301,8 +307,9 @@ class AgentUI(App):
         elif kind == protocol.TOOLS:
             names = [str(x) for x in (data.get("tools") or [])]
             self._tools = names
-            self._settings["tools"] = names
-            save_settings(self._settings)
+            if self._settings.get("tools") != names:
+                self._settings["tools"] = names
+                save_settings(self._settings)
         elif kind == protocol.USER_INPUT:
             text = str(data.get("text") or "").strip()
             if text:
@@ -311,10 +318,13 @@ class AgentUI(App):
             text = str(data.get("text", ""))
             speaker = str(data.get("speaker") or "").strip()
             if speaker:
+                self._end_stream()
                 self._append_member(speaker, text)
             else:
                 await self._append_chunk(text)
         elif kind == protocol.TOOL:
+            # 新工具行分隔两段正文，后续输出无需重排此前的 Markdown。
+            self._end_stream()
             name = str(data.get("name", "?"))
             brief = str(data.get("brief", "")).strip()
             speaker = str(data.get("speaker") or "").strip()
@@ -349,10 +359,36 @@ class AgentUI(App):
                 self._sys(escape(text), DIM)
 
     # ---------- 渲染原语 ----------
-    def _scroll(self, widget) -> None:
+    def _scroll(self, *widgets) -> None:
         vs = self.query_one("#transcript", VerticalScroll)
-        vs.mount(widget)
+        follow = vs.max_scroll_y - vs.scroll_y <= 1
+        vs.mount(*widgets)
+        if follow:
+            self._follow_latest(vs)
+
+    def _follow_latest(self, vs: VerticalScroll) -> None:
+        # 仅在跟随底部时批量回收，避免打断上翻阅读或删掉正在更新的消息。
+        overflow = len(vs.children) - MAX_TRANSCRIPT_WIDGETS
+        if overflow > 0 and not self._trim_pending:
+            self._trim_pending = True
+            self.call_later(self._trim_transcript, vs)
         vs.scroll_end(animate=False)
+
+    async def _trim_transcript(self, vs: VerticalScroll) -> None:
+        # 同一批事件只清理一次，避免重复提交尚未完成卸载的组件。
+        try:
+            overflow = len(vs.children) - MAX_TRANSCRIPT_WIDGETS
+            if overflow <= 0 or vs.max_scroll_y - vs.scroll_y > 1:
+                return
+            old = [w for w in vs.children[:overflow + 32]
+                   if w is not self._stream and w is not self._thinking]
+            if old:
+                await vs.remove_children(old)
+        finally:
+            self._trim_pending = False
+
+    def action_latest(self) -> None:
+        self._follow_latest(self.query_one("#transcript", VerticalScroll))
 
     def _sys(self, markup: str, color: str = DIM, cls: str = "sys-dim") -> None:
         widget = Static(markup, classes=cls)
@@ -370,43 +406,70 @@ class AgentUI(App):
         self._busy = True
         self._awaiting = False
         self._t0 = time.monotonic()
+        self._spinner_i = 0
+        self._spin_timer.resume()
         self._thinking = Static("✳ 思考中…", classes="thinking")
         self._scroll(self._thinking)
         self._update_timer(f"[{BLUE}]{SPINNER[0]} 思考 0s[/]")
 
     async def _append_chunk(self, text: str) -> None:
+        # /resume 和主动推送也能收到正文，不以本地输入的 busy 状态过滤。
         if not text:
             return
+        if self._stream is not None:
+            self._pending_chunks.append(text)
+            if self._flush_timer is None:
+                self._flush_timer = self.set_timer(0.05, self._flush_stream)
+            return
+
         self._drop_thinking()
         vs = self.query_one("#transcript", VerticalScroll)
-        if self._stream is None:
-            self._stream_text = ""
-            stream = Markdown("", classes="asst-msg")
-            self._stream = stream
-            # 等挂载完成再 update：未挂载时 update 会被首次挂载的初始内容覆盖
-            await vs.mount(stream)
-        else:
-            stream = self._stream
-        if self._stream is not stream:
-            return  # 挂载期间回合已结束/重置，丢弃迟到的分片
-        self._stream_text += text
+        follow = vs.max_scroll_y - vs.scroll_y <= 1
+        self._stream_text = text
+        stream = Markdown(text, classes="asst-msg")
+        self._stream = stream
+        await vs.mount(stream)
+        if self._stream is stream and follow:
+            self._follow_latest(vs)
+
+    def _flush_stream(self) -> None:
+        self._flush_timer = None
+        if self._stream is None or not self._pending_chunks:
+            return
+        vs = self.query_one("#transcript", VerticalScroll)
+        follow = vs.max_scroll_y - vs.scroll_y <= 1
+        self._stream_text += "".join(self._pending_chunks)
+        self._pending_chunks.clear()
+        stream = self._stream
         stream.update(self._stream_text)
-        vs.scroll_end(animate=False)
+        if follow:
+            vs.scroll_end(animate=False)
+
+    def _end_stream(self, *, discard: bool = False) -> None:
+        if self._flush_timer is not None:
+            self._flush_timer.stop()
+            self._flush_timer = None
+        if not discard:
+            self._flush_stream()
+        self._pending_chunks.clear()
+        self._stream = None
+        self._stream_text = ""
 
     def _append_member(self, speaker: str, text: str) -> None:
         """群聊发言：队友自己的名字 + 内容（不走 _stream，不污染主回合）。"""
         if not text:
             return
-        self._scroll(Static(f"[{PURPLE}]◆ {escape(speaker)}[/]", classes="member-name"))
-        self._scroll(Markdown(text, classes="member-msg"))
+        self._scroll(Static(f"[{PURPLE}]◆ {escape(speaker)}[/]", classes="member-name"),
+                     Markdown(text, classes="member-msg"))
 
     def _finish_turn(self, reason: str = "done", cost=None) -> None:
         was_busy = self._busy
         self._busy = False
         self._awaiting = False
         self._drop_thinking()
+        self._spin_timer.pause()
         self._update_timer("")
-        self._stream = None
+        self._end_stream()
         if was_busy:
             label = str(reason or "done")
             line = f"· {escape(label)} · {time.monotonic() - self._t0:.1f}s"
@@ -427,14 +490,16 @@ class AgentUI(App):
 
     def _update_timer(self, text: str) -> None:
         """右上角计时：空串 = 清掉。"""
+        if text == self._last_timer_text:
+            return
         try:
             self.query_one("#timer", Static).update(text)
+            self._last_timer_text = text
         except Exception:
             pass
 
     def _spin(self) -> None:
         if not self._busy:
-            self._update_timer("")
             return
         el = time.monotonic() - self._t0
         phase = "思考" if self._thinking is not None else "输出"
@@ -469,7 +534,7 @@ class AgentUI(App):
 
     @on(ChatInput.Submitted)
     async def _submit(self, m: ChatInput.Submitted) -> None:
-        text = (m.input.value or "").strip()
+        text = (m.value or "").strip()
         entry = self._entry()
         if self._login is not None:
             entry.value = ""
@@ -520,8 +585,13 @@ class AgentUI(App):
             self.backend.shutdown()
             self.exit()
         elif name == "clear":
+            self._end_stream(discard=True)
+            self._thinking = None
             await self.query_one("#transcript", VerticalScroll).remove_children()
             self._show_welcome()
+            if self._busy:
+                self._thinking = Static("✳ 等待回复…", classes="thinking")
+                self._scroll(self._thinking)
         elif name == "help":
             self._scroll(Static(HELP_TEXT, classes="sys-help"))
         elif name == "restart":

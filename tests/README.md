@@ -4,7 +4,7 @@
 
 ```
 tests/ctf/
-├── unit/               579 个用例（unittest）—— 原 ctf/tests
+├── unit/               586 个用例（unittest）—— 原 ctf/tests
 ├── legacy/             373 个用例（pytest）—— 原 ctf/tests_legacy（外部分析报告的穷尽测试）
 ├── fuzz/               fuzz_core.py —— 内核 fuzz（可 seed 复现，14 个 target）
 ├── scripts/            出题 / 验收 / 版本 / 备份脚本（原 ctf/scripts，26 个）
@@ -18,10 +18,10 @@ tests/ctf/
 pip install pyyaml pytest
 
 cd ctf
-python3 -m unittest discover -s ../tests/ctf/unit    # 579 用例（unit/core 160）
+python3 -m unittest discover -s ../tests/ctf/unit    # 586 用例（unit/core 160）
 python3 -m pytest ../tests/ctf/legacy -q            # 373 用例
 
-# AgentUI（TUI）：137 用例
+# AgentUI（TUI）：144 用例
 cd ../cici_agentui && python3 -m pytest tests -q
 
 # Cici-core v2.0.0：277 + 11 subtests

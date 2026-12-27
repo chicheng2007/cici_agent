@@ -8,10 +8,12 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import threading
 import time
+from contextlib import ExitStack
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
@@ -350,10 +352,8 @@ def _run_once_impl(spec: RunSpec, on_event=None, lc: _RunLifecycle | None = None
     ws = run_dir / "workspace"
     prepare_workspace(spec.challenge_dir, ws, tuple(spec.secret_files))
     # win() 这类函数的答案只在环境变量里：磁盘上没有 flag 文件可 cat。
-    # exec 用 clean_env 白名单（拿不到）；PTY 子进程继承 os.environ（能拿到）。
+    # 只通过 session_env 显式传给本次 PTY，不写入宿主环境。
     flag_plain = spec.flag or spec.expect
-    if flag_plain:
-        os.environ["CICI_FLAG"] = flag_plain
     leaks = scan_for_leak(ws, flag_plain)
     if leaks:
         raise RunnerError(
@@ -464,8 +464,31 @@ def _run_once_impl(spec: RunSpec, on_event=None, lc: _RunLifecycle | None = None
     # 跑题期间把 challenges/ 和 .env 挪走（同分区 rename，很快）：
     # 模型 cat challenge.yaml / grep 隔壁 transcript 这些顺手动作会落空。
     # 挡不住 `find /`，那由 suspicious 兜底。
-    _lifecycle_acquire_hide(lc)
-    try:
+    interrupted = False
+    previous_sigint = (signal.getsignal(signal.SIGINT)
+                       if threading.current_thread() is threading.main_thread() else None)
+    handle_sigint = previous_sigint is signal.default_int_handler
+
+    def _interrupt(signum, frame):
+        nonlocal interrupted
+        if interrupted:
+            raise KeyboardInterrupt
+        interrupted = True
+        kernel.request_stop()
+
+    # 后注册的清理先执行；即使某一项失败，其余资源也会释放。
+    with ExitStack() as cleanup:
+        cleanup.callback(_lifecycle_release, lc)
+        if alias_on:
+            cleanup.callback(_unlink_alias, alias)
+        close_tools = getattr(dispatch, "cleanup", None)
+        if close_tools:
+            cleanup.callback(close_tools)
+        cleanup.callback(kernel.close)
+        _lifecycle_acquire_hide(lc)
+        if handle_sigint:
+            signal.signal(signal.SIGINT, _interrupt)
+            cleanup.callback(signal.signal, signal.SIGINT, previous_sigint)
         result = kernel.run(Task(
             instruction=instruction,
             workspace=ws,
@@ -473,14 +496,6 @@ def _run_once_impl(spec: RunSpec, on_event=None, lc: _RunLifecycle | None = None
             budget=Budget(steps=spec.steps, cost=spec.cost,
                           seconds=spec.seconds, **MODEL_PRICES.get(spec.model, FALLBACK_PRICE)),
         ))
-    finally:
-        kernel.close()
-        cleanup = getattr(dispatch, "cleanup", None)
-        if cleanup:
-            cleanup()          # 关掉 PTY 会话 / MCP server，别留孤儿进程
-        if alias_on:
-            _unlink_alias(alias)
-        _lifecycle_release(lc)   # 最后一个 solver 结束才收紧隐藏目录；可重入
     elapsed = time.monotonic() - t0
 
     from ..drivers import find_flag
@@ -516,6 +531,8 @@ def _run_once_impl(spec: RunSpec, on_event=None, lc: _RunLifecycle | None = None
         json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
     write_writeup(run_dir, result, challenge=spec.challenge_dir.name,
                   model=spec.model, expect=spec.expect or None)
+    if interrupted:
+        raise KeyboardInterrupt  # 已完成当前步并落盘，不启动下一轮
     return summary
 
 

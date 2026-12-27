@@ -6,6 +6,7 @@ from textual.binding import Binding
 from textual.message import Message
 from textual.widgets import Input, TextArea
 
+MAX_HISTORY = 200
 MAX_LINES = 8          # 输入框最多 8 行，再多内部滚动
 
 
@@ -86,6 +87,8 @@ class ChatInput(TextArea):
     def __init__(self, **kwargs) -> None:
         super().__init__(soft_wrap=True, show_line_numbers=False, **kwargs)
         self._input_history: list[str] = []
+        self._draft = ""
+        self._draft_cursor = (0, 0)
         self._idx = 0
 
     # ---- 兼容旧 Input 的 .value / .cursor_position / push() ----
@@ -116,16 +119,27 @@ class ChatInput(TextArea):
 
     def push(self, text: str) -> None:                       # 原 HistoryInput.push
         text = str(text).rstrip("\n")
-        if text:
+        if text and (not self._input_history or text != self._input_history[-1]):
             self._input_history.append(text)
+            del self._input_history[:-MAX_HISTORY]
         self._idx = len(self._input_history)
+        self._draft = ""
+        self._draft_cursor = (0, 0)
 
     def _recall(self, delta: int) -> None:
-        if not self._input_history:
+        end = len(self._input_history)
+        target = max(0, min(end, self._idx + delta))
+        if target == self._idx:
             return
-        self._idx = max(0, min(len(self._input_history), self._idx + delta))
-        self.value = ("" if self._idx == len(self._input_history)
-                      else self._input_history[self._idx])
+        if self._idx == end:
+            self._draft = self.text
+            self._draft_cursor = self.cursor_location
+        self._idx = target
+        if target == end:
+            self.value = self._draft
+            self.move_cursor(self._draft_cursor)
+        else:
+            self.value = self._input_history[target]
 
     # ---- 高度自适应 ----
     def _autosize(self) -> None:

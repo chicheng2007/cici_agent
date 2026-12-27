@@ -44,6 +44,8 @@ python -m agentui --adapter cici \
 
 ## 命令
 
+上翻阅读时，新消息不会强制把视图拉回底部；按 `Ctrl+End` 回到最新消息。输入历史保留最近 200 条，连续重复项合并；向下翻回当前输入会恢复草稿和光标。首个回复分片直接显示，后续分片按 50 ms 窗口合并刷新，回合结束时立即显示剩余内容。跟随最新消息时，聊天区超过 600 个顶层组件会分批移除最早的显示项；上翻时暂停清理，不影响磁盘上的会话记录。
+
 `/help` · `/clear` · `/restart` · `/reload` · `/quit`；
 `/reload` 在当前进程里原地重启 TUI（`os.execv` 换一份新进程映象：窗口不关、同 pid / 控制台，
 原命令行参数经环境变量 `AGENTUI_RELOAD_ARGS`（JSON）传入，Windows 带引号的 `--backend` 也不会被拆坏；
@@ -202,6 +204,6 @@ AgentUI(backend=MyBackend()).run()
 python -m pytest tests/ -q
 ```
 
-当前 137 条（protocol 19 + adapters 18 + pilot 冒烟 58 + update 8 + commands 13 + envfile 5 + menus 8 + multiline 5 + timer 3）。
+当前 144 条（protocol 19 + adapters 18 + pilot 冒烟 58 + update 8 + commands 13 + envfile 5 + menus 8 + multiline 5 + timer 3 + perf 7）。
 
 License: MIT，见仓库根 [LICENSE](../LICENSE)。

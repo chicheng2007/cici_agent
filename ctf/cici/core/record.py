@@ -20,7 +20,7 @@ import json
 import time
 import uuid
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterable, Iterator
 
 FORMAT_VERSION = 1
 
@@ -37,6 +37,7 @@ class Recorder:
         model: str | None = None,
         epoch: int | None = None,
         fmt_version: int = FORMAT_VERSION,
+        state: dict | None = None,
     ) -> None:
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -46,7 +47,14 @@ class Recorder:
         # Only the metadata and high-water marks are needed while opening a
         # recorder.  Reading every event here made startup scale with the
         # complete transcript and temporarily duplicated its memory usage.
-        meta, max_epoch, max_seq = _scan_metadata(self.path)
+        if isinstance(state, dict) and "_max_epoch" in state and "seq_high" in state:
+            meta = state.get("meta") if isinstance(state.get("meta"), dict) else {}
+            max_epoch = max(_safe_int(state.get("_max_epoch")),
+                            _safe_int(state.get("epoch")),
+                            _safe_int(meta.get("epoch")))
+            max_seq = _safe_int(state.get("seq_high"))
+        else:
+            meta, max_epoch, max_seq = _scan_metadata(self.path)
         # 续写同一个文件时继承 run_id，避免把同一次运行拆成两段
         self.run_id = run_id or meta.get("run_id") or uuid.uuid4().hex[:12]
         if self.model is None:
@@ -104,27 +112,27 @@ class Recorder:
 
 
 # ---------------------------------------------------------------- 读
-def read_events(path: str | Path) -> list[dict]:
-    """读全部记录行（坏行跳过）。"""
-    p = Path(path)
-    if not p.exists():
-        return []
-    out: list[dict] = []
-    # Iterate over the file instead of materialising the complete text first.
-    # This keeps the public function's result unchanged while avoiding a
-    # second large temporary string for long transcripts.
-    with p.open("r", encoding="utf-8") as fh:
+def _iter_events(path: str | Path) -> Iterator[dict]:
+    """逐行解码；缺文件视为空记录，跳过空行、坏 JSON 与非对象。"""
+    try:
+        fh = Path(path).open("r", encoding="utf-8")
+    except FileNotFoundError:
+        return
+    with fh:
         for line in fh:
-            line = line.strip()
-            if not line:
+            if line.isspace():
                 continue
             try:
                 row = json.loads(line)
             except json.JSONDecodeError:
                 continue
             if isinstance(row, dict):
-                out.append(row)
-    return out
+                yield row
+
+
+def read_events(path: str | Path) -> list[dict]:
+    """兼容需要整份记录的调用方。"""
+    return list(_iter_events(path))
 
 
 def _safe_int(value: Any, default: int = 0) -> int:
@@ -136,46 +144,21 @@ def _safe_int(value: Any, default: int = 0) -> int:
 
 
 def _scan_metadata(path: Path) -> tuple[dict, int, int]:
-    """Read only recorder metadata and sequence high-water marks.
-
-    Recorder construction does not need the event payloads.  Keeping this
-    scan separate from ``read_events`` also means resume and inspection retain
-    their existing full-history behaviour.
-    """
-    if not path.exists():
-        return {}, 0, 0
+    """普通追加只保留身份和计数器，不重建对话。"""
     meta: dict = {}
-    max_epoch = 0
-    max_seq = 0
+    max_epoch = max_seq = 0
     try:
-        with path.open("r", encoding="utf-8") as fh:
-            for line in fh:
-                line = line.strip()
-                if not line:
-                    continue
-                try:
-                    row = json.loads(line)
-                except json.JSONDecodeError:
-                    continue
-                if not isinstance(row, dict):
-                    continue
-                if not meta and row.get("run_id"):
-                    meta = {
-                        "v": row.get("v"),
-                        "run_id": row.get("run_id"),
-                        "model": row.get("model"),
-                        "epoch": row.get("epoch", 0),
-                    }
-                max_epoch = max(max_epoch, _safe_int(row.get("epoch")))
-                max_seq = max(max_seq, _safe_int(row.get("seq")))
+        for row in _iter_events(path):
+            if not meta and row.get("run_id"):
+                meta = _meta_of([row])
+            max_epoch = max(max_epoch, _safe_int(row.get("epoch")))
+            max_seq = max(max_seq, _safe_int(row.get("seq")))
     except OSError:
-        # Preserve the previous best-effort behaviour for files that disappear
-        # or become unreadable between the existence check and open().
         return {}, 0, 0
     return meta, max_epoch, max_seq
 
 
-def _meta_of(rows: list[dict]) -> dict:
+def _meta_of(rows: Iterable[dict]) -> dict:
     for r in rows:
         if r.get("run_id"):
             return {
@@ -188,7 +171,8 @@ def _meta_of(rows: list[dict]) -> dict:
 
 
 def load_meta(path: str | Path) -> dict:
-    return _meta_of(read_events(path))
+    """只扫描身份行，避免为取 model/run_id 载入整份 transcript。"""
+    return _meta_of(_iter_events(path))
 
 
 def _check_version(rows: list[dict]) -> None:
@@ -219,27 +203,55 @@ def _rebuild(rows: list[dict]) -> list[dict]:
     return base
 
 
+def _scan_state(path: str | Path) -> dict:
+    """单遍重建历史。每遇到 checkpoint 就替换消息列表，不保留旧快照和旁路事件。"""
+    meta: dict = {}
+    messages: list[dict] = []
+    seq_high = max_epoch = checkpoint_epoch = 0
+    checkpoint_seq: int | None = None
+    for row in _iter_events(path):
+        version = row.get("v")
+        if isinstance(version, int) and version > FORMAT_VERSION:
+            raise FormatError(f"记录格式 v{version} 比内核支持的 v{FORMAT_VERSION} 新，拒绝重建")
+        if not meta and row.get("run_id"):
+            meta = _meta_of([row])
+        seq = _safe_int(row.get("seq"))
+        epoch = _safe_int(row.get("epoch"))
+        seq_high = max(seq_high, seq)
+        max_epoch = max(max_epoch, epoch)
+        kind, data = row.get("kind"), row.get("data")
+        if kind == "checkpoint":
+            snapshot = data.get("msgs") if isinstance(data, dict) else None
+            if not isinstance(snapshot, list):
+                raise FormatError(f"记录中的 checkpoint 缺少消息列表（seq={seq}）")
+            # json.loads 新建的列表仅由此处持有，不需要再复制。
+            messages = snapshot
+            checkpoint_seq, checkpoint_epoch = seq, epoch
+        elif kind == "message" and isinstance(data, dict):
+            if checkpoint_seq is None or seq > checkpoint_seq:
+                messages.append(data)
+    return {
+        "messages": messages,
+        "meta": meta,
+        "seq_high": seq_high,
+        "last_checkpoint_seq": checkpoint_seq or 0,
+        "epoch": checkpoint_epoch or _safe_int(meta.get("epoch")),
+        "_max_epoch": max_epoch,
+    }
+
+
 def load_messages(path: str | Path) -> list[dict]:
     """重建消息历史：最近 checkpoint 的快照 + 其后的 message 行。"""
-    rows = read_events(path)
-    _check_version(rows)
-    return _rebuild(rows)
+    return _scan_state(path)["messages"]
 
 
-def load_state(path: str | Path) -> dict:
-    """resume 需要的全部状态：历史 + 身份 + seq 水位。"""
-    rows = read_events(path)
-    _check_version(rows)
-    last_ckpt = None
-    for r in reversed(rows):
-        if r.get("kind") == "checkpoint":
-            last_ckpt = r
-            break
-    meta = _meta_of(rows)
-    return {
-        "messages": _rebuild(rows),
-        "meta": meta,
-        "seq_high": max((int(r.get("seq") or 0) for r in rows), default=0),
-        "last_checkpoint_seq": int((last_ckpt or {}).get("seq") or 0),
-        "epoch": int((last_ckpt or {}).get("epoch") or (meta.get("epoch") or 0)),
-    }
+def load_state(path: str | Path, *, include_internal: bool = False) -> dict:
+    """单遍重建 resume 状态，不把完整 event 列表同时装进内存。
+
+    include_internal 仅供内核和 bridge 复用扫描结果，不改变默认公开字段。
+    """
+    state = _scan_state(path)
+    if include_internal:
+        return state
+    return {key: state[key] for key in
+            ("messages", "meta", "seq_high", "last_checkpoint_seq", "epoch")}

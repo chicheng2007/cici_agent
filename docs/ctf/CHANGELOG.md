@@ -2,6 +2,14 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本约定见 `VERSIONING.md`。
 
+## [0.52.2] - 2026-12-27
+
+- CLI 和 bridge 恢复会话时共享同一次 JSONL 扫描的消息、身份和计数器；`load_meta` 找到身份行即返回。默认 `load_state()` 的字段不变。
+- 单任务在默认 SIGINT 处理器下请求软停；CLI 中断返回 130。避免在宿主环境写入会话变量，回收子进程管道和 HTTP 错误响应。
+- 配套 AgentUI 0.24.5：减少重复解码、Markdown 重排与空闲刷新，按需读取 `/resume` 条目。
+
+（本轮改动由 ChatGPT 6.3 Astra 完成；补测：`tests/ctf/unit/test_perf_0522.py` 7 条 —— SIGINT 软停/处理器还原/不写 `CICI_FLAG` 进宿主 env、`resume_state` 复用不再扫文件、`load_state` 公共字段不变、MCP 子进程 env 剔除 `CICI_FLAG`；`cici_agentui/tests/test_perf_0245.py` 7 条 —— `parse_event`、`translate_line` finished、`list_runs` 限量/排序/跳过空目录、`ChatInput` 历史去重上限与草稿恢复、流式分片合并刷新。ctf unittest 579 → 586，agentui 137 → 144。）
+
 ## [0.52.1] - 2026-12-25
 
 **perf(core)：`record.py` 流式改造（外部提交收编）** —— `Recorder.__init__` 不再全量 `read_events` 读历史，改 `_scan_metadata(path)` 只扫 meta / epoch / seq 高水位（大 transcript 启动不再随全量增长、不复制内存）；`read_events()` 改逐行流式读（返回值不变）；新增 `_safe_int()`（坏数值不炸）；`load_state()` 的 `_meta_of(rows)` 只算一次。行为等价：`_scan_metadata` 的 meta 字段与 `_meta_of` 一致、epoch/seq 推导一致；仅文件读失败时吞 OSError 返回空（随后 Recorder 的 `open("a")` 仍会报错）。新增 `tests/ctf/unit/core/test_record_scan.py` 3 条（扫描/全量一致、缺文件与 `_safe_int`、Recorder 续写继承 `run_id`/`model`/`epoch`/`seq`）。

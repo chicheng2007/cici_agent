@@ -23,6 +23,7 @@ import subprocess
 import time
 from pathlib import Path
 
+from .output import clean_env
 from .registry import BuildContext, Registry
 
 #: PTY 是 POSIX 的能力。Windows 上 not a tty /  /  都不存在，
@@ -58,16 +59,20 @@ class Session:
             tty.setraw(self.master)
         except Exception:
             pass
-        # env 只给这个子进程：不污染 runner 进程的 os.environ，
-        # 模型读 /proc/<runner>/environ 就拿不到了。
-        child_env = dict(os.environ)
-        if env:
-            child_env.update(env)
-        self.proc = subprocess.Popen(
-            argv, cwd=str(cwd), stdin=slave, stdout=slave, stderr=slave,
-            start_new_session=True, close_fds=True, env=child_env,
-        )
-        os.close(slave)
+        # 只从宿主继承过滤后的环境；额外变量由本次会话显式传入。
+        try:
+            child_env = clean_env(dict(os.environ))
+            if env:
+                child_env.update(env)
+            self.proc = subprocess.Popen(
+                argv, cwd=str(cwd), stdin=slave, stdout=slave, stderr=slave,
+                start_new_session=True, close_fds=True, env=child_env,
+            )
+        except BaseException:
+            os.close(self.master)
+            raise
+        finally:
+            os.close(slave)
         self.argv = argv
         self._closed = False
 

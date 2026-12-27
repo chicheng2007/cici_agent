@@ -52,10 +52,11 @@
 | `0.2.0` | 2026-12-08 | 内核评审（Cici内核评审意见与可行方案.md）落地。骨架未动，只修正确性、返回顺序、 |
 | `0.1.0` | 2026-12-08 | - 内核 cici/core/kernel.py：单线程多轮循环，run(Task) / resume(path) / request_stop() 三个入口。 |
 
-## CTF 版 Cici（agent 线，当前 v0.52.1）
+## CTF 版 Cici（agent 线，当前 v0.52.2）
 
 | 版本 | 日期 | 更新说明 |
 |---|---|---|
+| `0.52.2` | 2026-12-27 | 性能/稳健性（ChatGPT 6.3 Astra 改）：会话恢复单遍读取并复用记录水位（`resume_state` 贯穿 `Kernel.resume` / `context.initial_messages` / `Recorder(state=)`）；`read_events` 流式迭代 `_iter_events`、`load_meta` 找到身份行即返回；`run_once` 主线程 SIGINT 软停（`request_stop`）+ 落盘后抛 KeyboardInterrupt 交 CLI 转 130；不再把 `CICI_FLAG` 写进宿主 env；pty 走 `clean_env`；回收子进程管道 / HTTP 错误响应 / MCP 握手失败关闭。测试 579 → 586（+7 `test_perf_0522.py`）。 |
 | `0.52.1` | 2026-12-25 | perf(core)：`record.py` 流式改造（外部提交收编）—— `Recorder` 启动只扫 meta/epoch/seq 高水位（`_scan_metadata`），`read_events` 逐行流式，`load_state` 的 `_meta_of` 只算一次；行为等价；新增 `test_record_scan.py` 3 条；测试 579。 |
 | `0.52.0` | 2026-12-24 | 主 agent 真正自主分派：`Kernel.set_system_suffix` 运行中追加/撤销系统规则（改写 `msgs[0]`，切换时一次，缓存失效一次可接受）；`TEAM_SYSTEM_RULES` 进 system prompt 取代 inbox 提示（第一步就 team_spawn、点名 N 个起 N 个、结论前必须 verify、别回答没有开 agent 的能力）；`/settings` 开 Agent Team 即进入团队模式（设置即模式）；`/team on/off` 同样设 suffix；`make_kernel`/`do_resume` 补设规则；队友上限默认 4 → 8，`CICI_TEAM_MAX` 可覆盖；AgentUI v0.24.4 设置/READY 同步 `_team_mode`；测试 576。 |
 | `0.51.0` | 2026-12-24 | 主 agent 自主分派队友：`team_spawn` description 改「你是队长，默认主动使用，不必等用户开口」；新增 `TEAM_MODE_HINT`，`/team on` 一次性注入 kernel inbox 下发队长职责（主 agent 回「收到」）；`/team` 文案改为「已进入团队模式：主 agent 会自己分派队友」/「已退出团队模式」；spawn 协议保留兼容；AgentUI v0.24.3 `/team` 只留 on/off/status/cancel + 用法提示（去掉手动派发）；测试 569。 |
@@ -168,10 +169,11 @@
 | `0.2.0` | 2026-12-08 | 内核评审（Cici内核评审意见与可行方案.md）落地。骨架未动，只修正确性、返回顺序、 |
 | `0.1.0` | 2026-12-08 | - 内核 cici/core/kernel.py：单线程多轮循环，run(Task) / resume(path) / request_stop() 三个入口。 |
 
-## AgentUI（TUI 线，当前 v0.24.4）
+## AgentUI（TUI 线，当前 v0.24.5）
 
 | 版本 | 日期 | 更新说明 |
 |---|---|---|
+| `0.24.5` | 2026-12-27 | 性能（ChatGPT 6.3 Astra 改）：`parse_event` 单次解码；流式分片 50ms 合并刷新 + `_end_stream`；spin timer 空闲暂停；滚动跟底判定；`Ctrl+End` 回底部；`runs_list` scandir + 按需读 JSON；输入历史去重/上限 200/草稿恢复。测试 137 → 144（+7 `test_perf_0245.py`）。 |
 | `0.24.4` | 2026-12-24 | `/settings` 开 Agent Team 即进入团队模式：`_toggle_setting("team")` 与 READY 同步 `_team_mode = bool(settings.team)`（顶栏 badge 照旧）；settings 项说明改「打开即进入团队模式（= /team on）…最多 8 个」；`/team` 无参照旧切换；测试 135 → 137。 |
 | `0.24.3` | 2026-12-24 | `/team` 去掉手动派发：只留无参切换 / `on` / `off` / `status` / `cancel`，其他参数只显示用法提示（不发 `team` spawn 请求）；COMMANDS/settings 文案改「主 agent 自己分派队友」；删 `TEAM_ROLES`；`backend.team_spawn` / `encode_team` 保留协议兼容；测试 133 → 135。 |
 | `0.24.2` | 2026-12-23 | 修 Windows `/reload` 失效：`_reexec` 的 `os.execv` argv 固定为 `python -m agentui`（无空格无引号），原参数 JSON 经环境变量 `AGENTUI_RELOAD_ARGS` 传给新进程，`main()` 取出即清并还原 argv（Windows CRT 不再拆坏带引号的 `--backend`）；测试 131 → 133。 |
@@ -223,9 +225,9 @@
 |---|---|
 | `core/` | 内核源码 + 20 个历史版本 + 补丁 + 审核文档 |
 | `core/Cici-core-v2.0.0/` | Cici-core v2.0.0（自主维护，对齐 Pi 风格；原版 v1.7.1 不动） |
-| `ctf/` | CTF 版 Cici（当前 v0.52.1） |
+| `ctf/` | CTF 版 Cici（当前 v0.52.2） |
 | `forensics-kit/` | 取证版工程包（MCP 工具层 + 提示词 + 校验器） |
-| `cici_agentui/` | 通用终端聊天前端（Textual，当前 v0.24.4） |
+| `cici_agentui/` | 通用终端聊天前端（Textual，当前 v0.24.5） |
 | `scripts/` | 一键准备 / 启动 TUI（`setup.ps1` / `start-tui.ps1` / `setup.sh`） |
-| `tests/` | ctf 测试（579 unittest + 373 pytest）+ fuzz + 出题脚本 |
+| `tests/` | ctf 测试（586 unittest + 373 pytest）+ fuzz + 出题脚本 |
 | `docs/` | 工程文档（KERNEL / TOOLS / CLI / CHANGELOG / GAPS / 观察 / 报告） |

@@ -1,8 +1,8 @@
 # Cici 内核文档
 
-> 版本：ctf v0.52.1（2026-12-25）
+> 版本：ctf v0.52.2（2026-12-27）
 > 对应代码：`cici/core/kernel.py`、`cici/core/context.py`、`cici/core/guards.py`、`cici/core/llm.py`、`cici/core/events.py`、`cici/core/record.py`
-> 测试：`tests/ctf/unit`（579 用例，其中 `unit/core` 160；`cd ctf && python3 -m unittest discover -s ../tests/ctf/unit`）
+> 测试：`tests/ctf/unit`（586 用例，其中 `unit/core` 160；`cd ctf && python3 -m unittest discover -s ../tests/ctf/unit`）
 
 **0.4.3 相对 0.4.2**：代码审核（`Cici内核v0.4.2代码审核.md`）的 F1–F4。三条都是上一轮 fix 只覆盖主路径：
 合成 id 跨进程撞名、`<tool_call>` / `Action:` 两条语法把 envelope 当参数、同一段多孤儿顺序颠倒。
@@ -469,6 +469,8 @@ def dispatch(name: str, args: dict) -> str | Any
 
 `checkpoint.data.msgs` 是完整历史快照；`message` 行是增量。
 
+**恢复会话（v0.52.2）**：CLI 与 bridge 通过 `load_state(path, include_internal=True)` 单遍重建消息，同时取得全文件最大 epoch 和 seq。`Recorder` 续写和 `Kernel.resume` 复用此次扫描；`load_state(path)` 默认仍只返回五个字段。`load_meta` 只读到首条带 run_id 的记录。
+
 **打开已有 transcript 只扫高水位（v0.52.1）**：`Recorder` 构造时走 `_scan_metadata(path)` 只取
 meta（第一条带 `run_id` 的行）/ `max(epoch)` / `max(seq)`，不再全量 `read_events`（大 transcript 启动
 不随全量增长）；`read_events()` 本身改为逐行流式读（返回值不变）。
@@ -565,7 +567,7 @@ kernel.resume(path, task=None, instruction=None, strict=None) -> Result
 | 1 | 工具层 | 完成（`cici/tools/`：`exec` 基础 + `files` / `py` / `elf_evidence` / `disasm` / `http` / `session` / `skill` / `get_hint` / MCP 按需） |
 | 2 | 真实模型验证 | 完成（`probe` 覆盖 DeepSeek + 百炼三家；跨模型 resume 已验证） |
 | 3 | CLI 入口 | 完成（9 个子命令：run / chat / bridge / batch / compare / report / resume / bench / probe） |
-| 4 | SIGINT 未接管 | 待做：置标志 + flush；历史侧已由 `_finish` 的 heal 兜住 |
+| 4 | SIGINT | CLI 主线程执行单任务时，默认 Ctrl+C 请求软停，收尾后终止批次（退出码 130）；不覆盖自定义信号处理器 |
 | 5 | 压缩策略 | 完成（`drivers.compact.Compactor` 已接 runner / chat / bridge；`state_facts` 注入） |
 | 6 | 流式 | 完成（默认 SSE 流式，`CICI_STREAM=0` 可关；`CICI_STREAM_IDLE_TIMEOUT` 空闲超时） |
 | 7 | 工具输出截断 | 完成（头 50KB + 尾 10KB，2000 行上限，env `CICI_TOOL_HEAD_CHARS/TAIL_CHARS` 可调，全量落 artifact） |

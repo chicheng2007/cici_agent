@@ -30,16 +30,6 @@ from .subprocess_jsonl import SubprocessJsonlBackend
 _BRIEF_LIMIT = 100
 
 
-def _raw_kind(line: str) -> str:
-    try:
-        obj = json.loads(line)
-    except (json.JSONDecodeError, ValueError):
-        return ""
-    if not isinstance(obj, dict):
-        return ""
-    return str(obj.get("kind") or obj.get("type") or obj.get("event") or "").strip().lower()
-
-
 def _brief(arguments: object, limit: int = _BRIEF_LIMIT) -> str:
     """工具参数 → 单行摘要（给 UI 的 tool 行用）。"""
     if arguments is None:
@@ -61,12 +51,11 @@ def translate_line(line: str) -> Optional[dict]:
     应忽略的行（空行、桥汇总 finished、回显的 user_input、无正文的 assistant
     等）返回 None。
     """
-    evt = protocol.normalize_line(line)
+    raw, evt = protocol.parse_event(line)
     if evt is None:
         return None
     kind = evt["kind"]
     data = evt["data"]
-    raw = _raw_kind(line)
 
     # 桥只发汇总，内核自己的 done 才是回合结束信号
     if raw == "finished":
@@ -165,7 +154,7 @@ class CiciBridgeBackend(SubprocessJsonlBackend):
         evt = translate_line(line)
         if evt is None:
             return None
-        if evt["kind"] == protocol.ASSISTANT:
+        if evt["kind"] == protocol.ASSISTANT and not evt["data"].get("speaker"):
             if self._turn_has_text:
                 evt["data"]["text"] = "\n\n" + evt["data"]["text"]
             self._turn_has_text = True

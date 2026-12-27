@@ -163,11 +163,12 @@ class PySession:
             self.proc.wait(timeout=5)
         except Exception:
             pass
-        try:
-            if self.proc.stdout:
-                self.proc.stdout.close()
-        except Exception:
-            pass
+        for pipe in (self.proc.stdin, self.proc.stdout):
+            if pipe is not None:
+                try:
+                    pipe.close()
+                except OSError:
+                    pass
         self.proc = None
         self._reader = None
 

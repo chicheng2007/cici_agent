@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import time
 from pathlib import Path
 
@@ -38,51 +39,53 @@ def list_runs(runs_dir: Path, limit: int = 15) -> list[dict]:
     summary.json 缺失（bridge 会话）时 reason/steps/cost 为 None、model 从 transcript 里取。
     """
     rd = Path(runs_dir)
-    if not rd.is_dir():
-        return []
-    found: list[tuple[float, str, dict]] = []
+    if limit is not None:
+        limit = max(0, int(limit))
+        if not limit:
+            return []
+
+    # 目录时间决定顺序。先排目录，再按需检查文件，避免为每个旧会话打开 JSON。
+    candidates: list[tuple[float, str]] = []
     try:
-        children = list(rd.iterdir())
+        with os.scandir(rd) as entries:
+            for entry in entries:
+                try:
+                    if entry.is_dir():
+                        candidates.append((entry.stat().st_mtime, entry.name))
+                except OSError:
+                    continue
     except OSError:
         return []
-    for d in children:
+
+    candidates.sort(reverse=True)
+    out = []
+    for mtime, name in candidates:
+        d = rd / name
+        tp = d / "transcript.jsonl"
+        sp = d / "summary.json"
+        summary: dict = {}
         try:
-            if not d.is_dir():
+            if sp.is_file():
+                try:
+                    raw = json.loads(sp.read_text(encoding="utf-8"))
+                    if isinstance(raw, dict):
+                        summary = raw
+                except (OSError, ValueError):
+                    pass
+            elif not tp.is_file():
                 continue
-            tp = d / "transcript.jsonl"
-            sp = d / "summary.json"
-            has_tp, has_sp = tp.exists(), sp.exists()
-            if not (has_tp or has_sp):
-                continue
-            mtime = d.stat().st_mtime
         except OSError:
             continue
-        summary: dict = {}
-        if has_sp:
-            try:
-                raw = json.loads(sp.read_text(encoding="utf-8"))
-                if isinstance(raw, dict):
-                    summary = raw
-            except (OSError, json.JSONDecodeError):
-                summary = {}
-        model = summary.get("model") or (_transcript_model(tp) if has_tp else None) or None
-        row = {
-            "tag": d.name,
+        model = summary.get("model") or _transcript_model(tp)
+        out.append({
+            "tag": name,
             "when": time.strftime("%m-%d %H:%M", time.localtime(mtime)),
             "model": str(model) if model else None,
             "challenge": summary.get("challenge"),
-            "reason": summary.get("reason") if has_sp else None,
-            "steps": summary.get("steps") if has_sp else None,
-            "cost": summary.get("cost") if has_sp else None,
-            "_mtime": mtime,
-        }
-        found.append((mtime, d.name, row))
-    found.sort(key=lambda x: (x[0], x[1]), reverse=True)
-    if limit is not None:
-        found = found[:max(0, int(limit))]
-    out = []
-    for _, _, row in found:
-        row = dict(row)
-        row.pop("_mtime", None)
-        out.append(row)
+            "reason": summary.get("reason"),
+            "steps": summary.get("steps"),
+            "cost": summary.get("cost"),
+        })
+        if limit is not None and len(out) >= limit:
+            break
     return out

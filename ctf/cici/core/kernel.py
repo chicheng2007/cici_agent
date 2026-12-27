@@ -261,6 +261,7 @@ class Kernel:
         self._solved_answer: str | None = None
         self._meter_blind = 0
         self._pending_usage: list[tuple[str, dict]] = []
+        self._resume_state: dict | None = None
 
     # ---------- 兼容属性（外部直接读写的旧字段）
     @property
@@ -692,9 +693,11 @@ class Kernel:
         task: Task | None = None,
         instruction: str | None = None,
         strict: bool | None = None,
+        resume_state: dict | None = None,
     ) -> Result:
         try:
-            state = load_state(path)
+            state = (resume_state if isinstance(resume_state, dict)
+                     else load_state(path, include_internal=True))
         except FormatError as e:
             self._emit("fatal", 0, error=str(e))
             return Result(reason="fatal", answer=None, messages=[], error=str(e))
@@ -706,7 +709,8 @@ class Kernel:
         # 没给 Recorder 就自动建一个：打开已有文件会自动播种 run_id / seq / epoch
         if self.recorder is None:
             try:
-                self.recorder = Recorder(path, model=getattr(self.llm, "model", None))
+                self.recorder = Recorder(path, model=getattr(self.llm, "model", None),
+                                         state=state)
             except Exception as e:
                 err = f"续跑的记录不可写: {type(e).__name__}: {e}"
                 self._emit("fatal", 0, error=err)
@@ -732,6 +736,7 @@ class Kernel:
 
         t = task or Task(instruction="", resume_from=Path(path))
         t.resume_from = Path(path)
+        self._resume_state = state
         self._emit("step_start", 0, resumed_from=str(path), messages=len(msgs))
         return self.run(t)
 
@@ -756,8 +761,11 @@ class Kernel:
                 + ("\n\n" + self.system_suffix if self.system_suffix else ""))
 
     def _initial_messages(self, task: Task) -> list[dict]:
+        state = self._resume_state if task.resume_from else None
+        self._resume_state = None
         return context.initial_messages(self.system, task.instruction,
                                         resume_from=task.resume_from,
+                                        resume_state=state,
                                         record=self._record)
 
     def _as_tool_call(self, c: dict) -> dict:
