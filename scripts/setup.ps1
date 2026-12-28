@@ -82,37 +82,60 @@ if ($Test) {
 }
 # 6) Desktop shortcuts (cici icon; one per installed entry point; -NoShortcut skips)
 if (-not $NoShortcut) {
-    $iconDir = Join-Path $Root 'cici_agentui\assets'
-    $iconDefault = Join-Path $iconDir 'cici-icon.ico'
-    $desk = [Environment]::GetFolderPath('Desktop')
-    $ws = New-Object -ComObject WScript.Shell
-    $ps = Join-Path $PSHOME 'powershell.exe'
-    if (-not (Test-Path $ps)) { $ps = 'powershell.exe' }
-    $entries = @()
-    if (Test-Path "$Root\cici_agentui\agentui\__init__.py") {
-        $entries += @{ Name = 'Cici TUI';  Script = 'start-tui.ps1';  Desc = 'Cici TUI';  Icon = 'cici-icon-tui.ico' }
+    try {
+        $iconDir = Join-Path $Root 'cici_agentui\assets'
+        $iconDefault = Join-Path $iconDir 'cici-icon.ico'
+        # Desktop dir: Desktop -> DesktopDirectory -> %USERPROFILE%\Desktop
+        # (GetFolderPath can return "" -> Join-Path would drop the .lnk into cwd; guard against that)
+        $desk = [Environment]::GetFolderPath('Desktop')
+        if (-not $desk) { $desk = [Environment]::GetFolderPath('DesktopDirectory') }
+        if (-not $desk -and $env:USERPROFILE) { $desk = Join-Path $env:USERPROFILE 'Desktop' }
+        if ($desk -and -not (Test-Path -LiteralPath $desk)) { New-Item -ItemType Directory -Force $desk | Out-Null }
+        if (-not $desk -or -not (Test-Path -LiteralPath $desk)) {
+            Write-Host (_u 'W3hdIOaJvuS4jeWIsOahjOmdouebruW9lSDigJTigJQg5YqgIC1Ob1Nob3J0Y3V0IOi3s+i/h++8jOaIluaJi+WKqOWcqOahjOmdouW7uuW/q+aNt+aWueW8jw==') -ForegroundColor Red
+        } else {
+            $ws = New-Object -ComObject WScript.Shell
+            $ps = Join-Path $PSHOME 'powershell.exe'
+            if (-not (Test-Path -LiteralPath $ps)) { $ps = 'powershell.exe' }
+            $entries = @()
+            if (Test-Path "$Root\cici_agentui\agentui\__init__.py") {
+                $entries += @{ Name = 'Cici TUI';  Script = 'start-tui.ps1';  Desc = 'Cici TUI';  Icon = 'cici-icon-tui.ico' }
+            }
+            if (Test-Path "$Root\cici_lite\__init__.py") {
+                $entries += @{ Name = 'Cici Lite'; Script = 'start-lite.ps1'; Desc = 'Cici Lite'; Icon = 'cici-icon-lite.ico' }
+            }
+            if (Test-Path "$Root\cici_hub\__init__.py") {
+                $entries += @{ Name = 'Cici Hub';  Script = 'start-hub.ps1';  Desc = 'Cici Hub';  Icon = 'cici-icon-hub.ico' }
+            }
+            foreach ($e in $entries) {
+                try {
+                    $lnkPath = Join-Path $desk ($e.Name + '.lnk')
+                    $lnk = $ws.CreateShortcut($lnkPath)
+                    $lnk.TargetPath = $ps
+                    $lnk.Arguments = "-ExecutionPolicy Bypass -NoProfile -File `"$Root\scripts\$($e.Script)`""
+                    $lnk.WorkingDirectory = $Root
+                    $lnk.Description = $e.Desc
+                    $icon = Join-Path $iconDir $e.Icon
+                    if (-not (Test-Path -LiteralPath $icon)) { $icon = $iconDefault }
+                    if (Test-Path -LiteralPath $icon) { $lnk.IconLocation = "$icon,0" }
+                    $lnk.Save()
+                    Write-Host ((_u 'W29rXSDmoYzpnaLlv6vmjbfmlrnlvI/vvJo=') + $lnkPath)
+                } catch {
+                    Write-Host ((_u '[x] ') + $e.Name + (_u 'IOW/q+aNt+aWueW8j+WIm+W7uuWksei0pe+8mg==') + $_.Exception.Message) -ForegroundColor Red
+                    # COM .lnk failed -> fallback: drop a .bat launcher on the desktop
+                    try {
+                        $batPath = Join-Path $desk ($e.Name + '.bat')
+                        $batBody = "@echo off`r`nstart `"$($e.Name)`" `"$ps`" -ExecutionPolicy Bypass -NoProfile -File `"$Root\scripts\$($e.Script)`"`r`n"
+                        Set-Content -LiteralPath $batPath -Value $batBody -Encoding ASCII
+                        Write-Host ((_u '[ok] ') + $batPath + (_u '77yI5bey5pS555So5qGM6Z2iIC5iYXQg5YWc5bqV77yJ')) -ForegroundColor Yellow
+                    } catch { }
+                }
+            }
+            Write-Host (_u '5pen55qEIENpY2kgVFVJLmJhdCDlj6/liKDvvJvoo4XkuoYgY2ljaV9saXRlIC8gY2ljaV9odWIg55qE6K+d5Y+m5pyJIENpY2kgTGl0ZS5sbmsgLyBDaWNpIEh1Yi5sbmvvvIjpg73mjIflkJEgc2NyaXB0c1xzdGFydC0qLnBzMe+8iQ==') -ForegroundColor DarkGray
+        }
+    } catch {
+        Write-Host ((_u 'W3hdIOiHquWKqOW7uuahjOmdouW/q+aNt+aWueW8j+Wksei0pe+8mg==') + $_.Exception.Message) -ForegroundColor Yellow
     }
-    if (Test-Path "$Root\cici_lite\__init__.py") {
-        $entries += @{ Name = 'Cici Lite'; Script = 'start-lite.ps1'; Desc = 'Cici Lite'; Icon = 'cici-icon-lite.ico' }
-    }
-    if (Test-Path "$Root\cici_hub\__init__.py") {
-        $entries += @{ Name = 'Cici Hub';  Script = 'start-hub.ps1';  Desc = 'Cici Hub';  Icon = 'cici-icon-hub.ico' }
-    }
-    foreach ($e in $entries) {
-        $lnkPath = Join-Path $desk ($e.Name + '.lnk')
-        $lnk = $ws.CreateShortcut($lnkPath)
-        $lnk.TargetPath = $ps
-        $lnk.Arguments = "-ExecutionPolicy Bypass -NoProfile -File `"$Root\scripts\$($e.Script)`""
-        $lnk.WorkingDirectory = $Root
-        $lnk.Description = $e.Desc
-        # per-line colour icon (fallback: default blue/purple one)
-        $icon = Join-Path $iconDir $e.Icon
-        if (-not (Test-Path $icon)) { $icon = $iconDefault }
-        if (Test-Path $icon) { $lnk.IconLocation = "$icon,0" }
-        $lnk.Save()
-        Write-Host ((_u 'W29rXSDmoYzpnaLlv6vmjbfmlrnlvI/vvJo=') + $lnkPath)
-    }
-    Write-Host (_u '5pen55qEIENpY2kgVFVJLmJhdCDlj6/liKDvvJvoo4XkuoYgY2ljaV9saXRlIC8gY2ljaV9odWIg55qE6K+d5Y+m5pyJIENpY2kgTGl0ZS5sbmsgLyBDaWNpIEh1Yi5sbmvvvIjpg73mjIflkJEgc2NyaXB0c1xzdGFydC0qLnBzMe+8iQ==') -ForegroundColor DarkGray
 }
 Write-Host ((_u 'CuS4i+S4gOatpe+8mjEpIOWhqyBjdGZcLmVudiDnmoQgREVFUFNFRUtfQVBJX0tFWSAgMikgc2NyaXB0c1xzdGFydC10dWkucHMxICAzKSBjZCBjdGY7IA==') + $run + (_u 'IC1tIGNpY2kgcnVuIGNoYWxsZW5nZXNcbWlzYzEgLS1oaW50IEE='))
 

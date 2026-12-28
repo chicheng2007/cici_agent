@@ -30,20 +30,35 @@ $WtHandoff = $false
 try {
 $Root = Split-Path -Parent $PSScriptRoot
 
-# If not inside Windows Terminal and wt.exe is available -> relaunch via wt; fall back on failure
-if (-not $NoWt -and -not $env:WT_SESSION -and -not $env:CICI_NO_WT) {
-    $wt = Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\wt.exe'
-    if (Test-Path $wt) {
+# Windows Terminal relaunch: if not inside WT and wt.exe is found -> Start-Process a WT window and exit;
+# otherwise (not found / failed / not launched via -File) just run in this window, no error popup.
+# Why Start-Process: on Win10 PowerShell 5.1 the Store app-execution alias wt.exe launched via `& wt`
+# often leaves $LASTEXITCODE unset -> old check misread it as failure and stayed in the classic window.
+function Find-Wt {
+    $cands = @()
+    if ($env:LOCALAPPDATA) { $cands += (Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\wt.exe') }
+    $cmd = Get-Command wt.exe -ErrorAction SilentlyContinue
+    if ($cmd -and $cmd.Source) { $cands += $cmd.Source }
+    if ($env:ProgramFiles) { $cands += (Join-Path $env:ProgramFiles 'WindowsApps\wt.exe') }
+    foreach ($c in $cands) {
+        if ($c -and (Test-Path -LiteralPath $c)) { return $c }
+    }
+    return $null
+}
+if (-not $NoWt -and -not $env:WT_SESSION -and -not $env:WT_PROFILE_ID -and -not $env:CICI_NO_WT -and $PSCommandPath) {
+    $wt = Find-Wt
+    if ($wt) {
         try {
             $psExe = (Get-Process -Id $PID).Path
-            if (-not $psExe) { $psExe = 'powershell.exe' }
-            $argList = @($psExe, '-ExecutionPolicy', 'Bypass', '-NoProfile', '-File', $PSCommandPath,
-                         '-Model', $Model, '-Workdir', $Workdir)
-            if ($Multi -gt 0) { $argList += @('-Multi', "$Multi") }
-            & $wt @argList
-            if ($LASTEXITCODE -eq 0) { $WtHandoff = $true; exit 0 }   # wt took over -> close this classic window
+            if (-not $psExe) { $psExe = Join-Path $PSHOME 'powershell.exe' }
+            $q = { param($x) '"' + ((("$x") -replace '"', '\"')) + '"' }
+            $parts = @((& $q $psExe), '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (& $q $PSCommandPath),
+                       '-Model', (& $q $Model), '-Workdir', (& $q $Workdir))
+            if ($Multi -gt 0) { $parts += @('-Multi', "$Multi") }
+            Start-Process -FilePath $wt -ArgumentList ($parts -join ' ') -WorkingDirectory $Root | Out-Null
+            $WtHandoff = $true
+            exit 0
         } catch { }
-        # wt failed to launch (missing / exception / nonzero) -> continue in this window, no error popup
     }
 }
 

@@ -2,6 +2,15 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本约定见 `VERSIONING.md`。
 
+## [0.56.6] - 2026-12-28
+
+**fix(scripts)：桌面快捷方式兜底 + Win10 上不走 Windows Terminal 的修复**
+
+- `scripts/setup.ps1`（第 6 步重写）：桌面目录三级兜底 —— `[Environment]::GetFolderPath('Desktop')` → `DesktopDirectory` → `%USERPROFILE%\Desktop`（拿不到时旧代码会把 `.lnk` 写到当前目录，看起来就是"没建快捷方式"）；目录不存在就建；快捷方式整块包独立 `try/catch`（不再因为某个卡片/COM 异常把整段 setup 打断）；每个条目单独 `try/catch`，`.lnk` 建失败时在该桌面放同名 `.bat` 启动器兜底（`start "" powershell … -File scripts\start-*.ps1`）；成功 / 失败都逐条打印（失败红字带异常信息）。
+- `scripts/start-tui.ps1`（WT 重开重写）：改用 `Start-Process -FilePath $wt -ArgumentList <带引号整串> -WorkingDirectory $Root`（走 ShellExecute，Store 版 / app execution alias 的 `wt.exe` 在 Win10 PowerShell 5.1 下也能拉起），不再用 `& $wt` + `$LASTEXITCODE` 判定（Win10 PS5.1 对 alias 常拿不到退出码 → 误判失败 → 留在本窗口不走 WT）；`wt.exe` 三处找（`%LOCALAPPDATA%\Microsoft\WindowsApps` → `Get-Command wt.exe` → `%ProgramFiles%\WindowsApps`）；把 `$env:WT_PROFILE_ID` 也算"已在 WT 内"；`$PSCommandPath` 为空（如经 `iex` 执行）时不重开；参数统一加引号（`Start-Process` 传单串，路径带空格也安全）。
+
+测试数不变：ctf 626 / pytest 373 / agentui 177 / cici_lite 30 / cici_hub 37 / hub_tui 7 / Cici Sandbox 42 passed / 6 skipped / Cici-core v2.0.0 277（+11 subtests）。
+
 ## [0.56.5] - 2026-12-28
 
 **docs：同步 cici_hub v0.2 / cici_lite v0.2（含 hub 控制台 hub_tui）** —— hub 批量任务队列 + 治理 + 通知 + 统计 v2 + 独立控制台 `cici_agentui/hub_tui/`、lite `--jsonl` 接入；agentui 本体不变（仍 v0.29.0 / 177 用例），ctf 本体无代码变更，只更文档与计数：`README.md`、`CHANGELOG.md`、`tests/README.md`（cici_lite 27 → 30、cici_hub 15 → 37、新增 hub_tui 7）、`ctf/README.md` 计数行。
