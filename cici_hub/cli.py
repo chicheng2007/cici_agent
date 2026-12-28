@@ -195,7 +195,10 @@ def _cmd_health(args) -> int:
 
 
 def _cmd_list(args) -> int:
-    sessions = _request("GET", "/api/sessions", base=args.hub, token=args.token)
+    path = "/api/sessions"
+    if not getattr(args, "no_external", False):
+        path += "?external=1"
+    sessions = _request("GET", path, base=args.hub, token=args.token)
     if args.json:
         _print(sessions)
         return 0
@@ -203,9 +206,16 @@ def _cmd_list(args) -> int:
         print("（没有会话）")
         return 0
     for s in sessions:
-        print(f"{s.get('id')}  {s.get('state'):5}  {s.get('kind')}  "
-              f"{s.get('tag')}  model={s.get('model') or '-'}  "
+        tag = s.get("tag")
+        mark = "ext" if s.get("external") else "hub"
+        print(f"{s.get('id')}  {s.get('state'):5}  {mark}  {s.get('kind')}  "
+              f"{tag}  model={s.get('model') or '-'}  "
               f"steps={s.get('steps')}  cost={s.get('cost')}")
+    return 0
+
+
+def _cmd_shutdown(args) -> int:
+    _print(_request("POST", "/api/shutdown", {}, base=args.hub, token=args.token))
     return 0
 
 
@@ -340,10 +350,16 @@ def build_parser() -> argparse.ArgumentParser:
     _add_hub_args(sp)
     sp.set_defaults(func=_cmd_health)
 
-    sp = sub.add_parser("list", help="列出会话")
+    sp = sub.add_parser("list", help="列出会话（含外部会话：TUI/CLI 自己开的 ctf、lite）")
     _add_hub_args(sp)
     sp.add_argument("--json", action="store_true", help="输出原始 JSON")
+    sp.add_argument("--no-external", action="store_true",
+                    help="只看 hub 自己管的会话（默认连外部会话一起列，标记 ext）")
     sp.set_defaults(func=_cmd_list)
+
+    sp = sub.add_parser("shutdown", help="让 hub daemon 退出（升级 / 重启用）")
+    _add_hub_args(sp)
+    sp.set_defaults(func=_cmd_shutdown)
 
     sp = sub.add_parser("new", help="新建会话（起 ctf bridge 子进程）")
     _add_hub_args(sp)

@@ -1,5 +1,19 @@
 # 变更日志
 
+## [0.3.1] - 2026-12-28
+
+**fix：外部会话看不到的根因（旧 daemon 不认 `?external=1`）+ 状态页改浅色 + 老 daemon 自动重启**
+
+- **根因**：`start-hub.ps1` 只探活（`/api/health` 200 就复用旧进程）→ 机器上还挂着老版本 daemon（实测 v0.1.0）在 8787；
+  老 daemon 不认 `?external=1`，`/api/sessions?external=1` 只回它自己的会话列表 → 在 ctf TUI 开的新对话在 hub / 控制台一直不显示。
+- `GET /api/health` 增 `features: ["jobs","external","notify","lite"]`；新增 `POST /api/shutdown`（让 daemon 退出，升级 / 重启用）与 CLI `shutdown`。
+- `scripts/start-hub.ps1`：探活改成读 `/api/health` 的 `version`，和本地 `cici_hub.__version__` 不一致（升级过）→ 停掉旧 pid（`Stop-Process`）再起新 daemon；打印带版本号（`Cici Hub 已就绪：http://127.0.0.1:8787 v0.3.1`）。
+- `cici_agentui/hub_tui/` 控制台：顶栏显示 `v<daemon 版本>`；daemon 版本里没有 `external` 能力时明确提示「daemon vX 过旧：看不到外部会话 —— 重启 daemon（cici_hub shutdown，或重跑 start-hub.ps1）」。
+- CLI `cici_hub list` **默认带外部会话**（`ext` 标记，`--no-external` 只看 hub 自己管的）。
+- `web/index.html` 状态页 / 任务看板从纯黑改成**浅色主题**（`#f7f8fb` 底、白卡片、深色字；表头灰、ok 绿 / bad 红 / warn 琥珀）。
+
+测试：`cici_hub/tests` 40 → 41（+ `test_shutdown_endpoint_stops_daemon`；health 断言 features）；`cici_agentui/hub_tui/tests` 8 → 9（+ 旧 daemon 告警；顶栏版本断言）。
+
 ## [0.3.0] - 2026-12-28
 
 **feat：发现外部会话（TUI / CLI 自己起的 ctf、lite 会话也能在 hub 里看到）**

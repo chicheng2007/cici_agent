@@ -228,3 +228,25 @@ def test_external_sessions_in_api(tmp_path, monkeypatch):
         assert code == 200 and all(not i.get("external") for i in plain)
     finally:
         _close(srv)
+
+
+def test_shutdown_endpoint_stops_daemon(tmp_path):
+    srv, reg, base = _hub(tmp_path)
+    stopped = threading.Event()
+    t = threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
+    t.start()
+    try:
+        code, res = _call(base, "POST", "/api/shutdown", {})
+        assert code == 200 and res.get("stopping") is True
+        deadline = time.time() + 5
+        while time.time() < deadline and t.is_alive():
+            time.sleep(0.05)
+        assert not t.is_alive(), "serve_forever 应该已退出"
+        stopped.set()
+    finally:
+        srv.stop_background()
+        try:
+            srv.server_close()
+        except OSError:
+            pass
+    assert stopped.is_set()

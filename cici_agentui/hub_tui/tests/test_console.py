@@ -53,9 +53,13 @@ class FakeHub:
             {"id": "j1", "state": "running", "parallel": 2, "total": 2,
              "counts": {"done": 1, "running": 1}},
         ]
+        self.health = {"ok": True, "version": "0.3.1", "pid": 1, "sessions": 2,
+                       "features": ["jobs", "external", "notify", "lite"]}
 
     def __call__(self, method, path, body=None):
         self.calls.append((method, path, body))
+        if method == "GET" and path == "/api/health":
+            return self.health
         if method == "GET" and path in ("/api/sessions", "/api/sessions?external=1"):
             return self.sessions
         if method == "GET" and path == "/api/external/ctf/chat-9":
@@ -124,7 +128,9 @@ def test_console_lists_sessions_and_jobs(monkeypatch):
             assert app.query_one("#jobs", DataTable).row_count == 1
             top = str(app.query_one("#top", Static).render())
             assert "会话 3" in top and "hub 2" in top and "外部 1" in top and "任务 1" in top
+            assert "v0.3.1" in top
             assert ("GET", "/api/sessions?external=1", None) in fake.calls
+            assert ("GET", "/api/health", None) in fake.calls
 
     asyncio.run(run())
 
@@ -237,5 +243,20 @@ def test_console_external_session_readonly(monkeypatch):
             # 外部会话列表里有 ext· 前缀的状态
             state_cell = table.get_row_at(2)[1]
             assert state_cell == "ext·done"
+
+    asyncio.run(run())
+
+
+def test_console_warns_on_old_daemon(monkeypatch):
+    """daemon 是 v0.2（没有 external 能力）→ 顶栏明确提示要重启 daemon。"""
+    fake = _patch(monkeypatch)
+    fake.health = {"ok": True, "version": "0.2.0", "pid": 1, "sessions": 0}
+    app = HubConsoleApp(HubClient("http://x:1"), refresh_interval=60.0)
+
+    async def run():
+        async with app.run_test(size=(130, 34)) as pilot:
+            await _wait(lambda: "过旧" in str(app.query_one("#top", Static).render()), pilot)
+            top = str(app.query_one("#top", Static).render())
+            assert "v0.2.0" in top and "过旧" in top and "start-hub.ps1" in top
 
     asyncio.run(run())

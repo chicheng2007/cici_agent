@@ -276,6 +276,7 @@ class HubHandler(BaseHTTPRequestHandler):
                     "version": __version__,
                     "pid": os.getpid(),
                     "sessions": len(self.server.registry.sessions),
+                    "features": ["jobs", "external", "notify", "lite"],
                 })
             if parts == ["api", "sessions"]:
                 items = [_session_dict(s) for s in self.server.registry.list()]
@@ -367,6 +368,9 @@ class HubHandler(BaseHTTPRequestHandler):
                 return self._create_session(body)
             if len(parts) == 4 and parts[:2] == ["api", "sessions"]:
                 return self._session_action(parts[2], parts[3], body)
+            if parts == ["api", "shutdown"]:
+                threading.Thread(target=self.server.shutdown, daemon=True).start()
+                return self._send_json(200, {"ok": True, "stopping": True})
             if parts == ["api", "jobs"]:
                 return self._create_job(body)
             if len(parts) == 4 and parts[:2] == ["api", "jobs"] and parts[3] == "cancel":

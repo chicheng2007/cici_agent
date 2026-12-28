@@ -59,6 +59,10 @@ class HubClient:
         except ValueError:
             return {"raw": raw}
 
+    def health(self) -> dict:
+        data = self._req("GET", "/api/health")
+        return data if isinstance(data, dict) else {}
+
     # ---------- 会话 ----------
     def list_sessions(self, include_external: bool = True) -> list:
         path = "/api/sessions?external=1" if include_external else "/api/sessions"

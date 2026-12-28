@@ -109,6 +109,8 @@ class HubConsoleApp(App):
         self._mode: Optional[str] = None        # "new" | "batch"
         self._status = ""
         self._connected = False
+        self._version = ""
+        self._features: list = []
 
     # ---------- 布局 ----------
     def compose(self) -> ComposeResult:
@@ -140,27 +142,37 @@ class HubConsoleApp(App):
 
     async def refresh_data(self) -> None:
         try:
-            sessions, jobs = await asyncio.to_thread(self._fetch)
+            health, sessions, jobs = await asyncio.to_thread(self._fetch)
         except Exception as exc:  # noqa: BLE001
             self._connected = False
             self._status = f"连接失败：{exc}"
             self._render_top()
             return
         self._connected = True
+        self._version = str(health.get("version") or "")
+        feats = health.get("features")
+        self._features = list(feats) if isinstance(feats, list) else []
         self.sessions, self.jobs = sessions, jobs
         self._fill_sessions()
         self._fill_jobs()
+        # daemon 太旧（v0.2 及以前没有 features / external）→ 明确提示要重启
+        if self._version and "external" not in self._features:
+            self._status = (f"daemon v{self._version} 过旧：看不到外部会话 —— 重启 daemon"
+                            f"（cici_hub shutdown，或重跑 start-hub.ps1）")
+        elif self._status.startswith("daemon v"):
+            self._status = ""
         self._render_top()
 
     def _fetch(self):
-        return self.client.list_sessions(), self.client.list_jobs()
+        return self.client.health(), self.client.list_sessions(), self.client.list_jobs()
 
     def _render_top(self) -> None:
         n_run = sum(1 for j in self.jobs if j.get("state") in ("queued", "running"))
         n_ext = sum(1 for s in self.sessions if s.get("external"))
         n_hub = len(self.sessions) - n_ext
         dot = "●" if self._connected else "○"
-        line = (f"{dot} {self.client.base_url} · 会话 {len(self.sessions)}（hub {n_hub} · 外部 {n_ext}）"
+        ver = f" v{self._version}" if self._version else ""
+        line = (f"{dot} {self.client.base_url}{ver} · 会话 {len(self.sessions)}（hub {n_hub} · 外部 {n_ext}）"
                 f" · 任务 {len(self.jobs)}（进行中 {n_run}）· {time.strftime('%H:%M:%S')}")
         if self._status:
             line += f" · {self._status}"

@@ -29,23 +29,42 @@ if (-not (Test-Path $py)) { $py = 'python' }
 $base = "http://127.0.0.1:$Port"
 $headers = @{}
 if ($Token) { $headers['Authorization'] = "Bearer $Token" }
-function Probe-Hub {
+function Get-HubHealth {
     try {
         if ($Token) { $r = Invoke-WebRequest -UseBasicParsing -Uri "$base/api/health" -Headers $headers -TimeoutSec 2 }
         else { $r = Invoke-WebRequest -UseBasicParsing -Uri "$base/api/health" -TimeoutSec 2 }
-        return ($r.StatusCode -eq 200)
-    } catch { return $false }
+        if ($r.StatusCode -ne 200) { return $null }
+        return ($r.Content | ConvertFrom-Json)
+    } catch { return $null }
 }
-if (-not (Probe-Hub)) {
+function Get-LocalHubVersion {
+    try {
+        Push-Location $Root
+        $v = & $py -c "import cici_hub; print(cici_hub.__version__)" 2>$null
+        Pop-Location
+        if ($v) { return "$v".Trim() }
+    } catch { }
+    return ''
+}
+$localVer = Get-LocalHubVersion
+$h = Get-HubHealth
+# existing daemon version != local code version (e.g. upgraded from v0.2): stop the old one, start new
+if ($h -and $localVer -and ("$($h.version)" -ne $localVer)) {
+    Write-Host ((_u '5qOA5rWL5Yiw5pen54mIIGh1YiBkYWVtb24gdg==') + $h.version + (_u '77yI5pys5ZywIHY=') + $localVer + (_u '77yJ4oaSIOmHjeWQryBkYWVtb24=')) -ForegroundColor Yellow
+    try { Stop-Process -Id ([int]$h.pid) -Force -ErrorAction SilentlyContinue } catch { }
+    for ($i = 0; $i -lt 20; $i++) { Start-Sleep -Milliseconds 200; if (-not (Get-HubHealth)) { break } }
+    $h = $null
+}
+if (-not $h) {
     Write-Host (_u '5q2j5Zyo5ZCv5YqoIENpY2kgSHViIOKApg==') -ForegroundColor DarkGray
     $hubArgs = @('-m', 'cici_hub', 'serve', '--port', "$Port")
     if ($Token) { $hubArgs += @('--token', $Token) }
     Start-Process -FilePath $py -ArgumentList $hubArgs -WorkingDirectory $Root -WindowStyle Hidden | Out-Null
-    $ok = $false
-    for ($i = 0; $i -lt 30; $i++) { Start-Sleep -Milliseconds 400; if (Probe-Hub) { $ok = $true; break } }
-    if (-not $ok) { Write-Host (_u 'Q2ljaSBIdWIg5pyq5bCx57uq77yI5ZCv5Yqo5aSx6LSl77yJ4oCU4oCUIOajgOafpSBQeXRob24gLyDnq6/lj6PmmK/lkKbooqvljaDnlKg=') -ForegroundColor Red; exit 1 }
+    for ($i = 0; $i -lt 30; $i++) { Start-Sleep -Milliseconds 400; $h = Get-HubHealth; if ($h) { break } }
+    if (-not $h) { Write-Host (_u 'Q2ljaSBIdWIg5pyq5bCx57uq77yI5ZCv5Yqo5aSx6LSl77yJ4oCU4oCUIOajgOafpSBQeXRob24gLyDnq6/lj6PmmK/lkKbooqvljaDnlKg=') -ForegroundColor Red; exit 1 }
 }
-Write-Host ((_u 'Q2ljaSBIdWIg5bey5bCx57uq77ya') + $base) -ForegroundColor Green
+$verTxt = if ($h -and $h.version) { " v$($h.version)" } else { '' }
+Write-Host ((_u 'Q2ljaSBIdWIg5bey5bCx57uq77ya') + $base + $verTxt) -ForegroundColor Green
 if (-not $NoTui) {
     $tui = @('-m', 'hub_tui', '--hub', $base, '--workspace', $Workdir)
     if ($Token) { $tui += @('--hub-token', $Token) }

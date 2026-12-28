@@ -2,6 +2,12 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本约定见 `VERSIONING.md`。
 
+## [0.56.8] - 2026-12-28
+
+**docs：同步 cici_hub v0.3.1** —— hub 修掉"外部会话看不到"（旧 daemon 不认 `?external=1`：health 加 `features`、`POST /api/shutdown`、`start-hub.ps1` 旧 daemon 自动重启、控制台显示 daemon 版本并提示过旧、CLI `list` 默认带外部会话）+ 状态页改浅色主题；ctf 本体无代码变更，只更计数与说明。
+
+测试数：ctf 626 / pytest 373 / agentui 177 不变；cici_lite 30 / cici_hub 41 / hub_tui 9 / Cici Sandbox 42 passed / 6 skipped / Cici-core v2.0.0 277（+11 subtests）。
+
 ## [0.56.7] - 2026-12-28
 
 **docs：同步 cici_hub v0.3.0（外部会话发现）** —— hub 现在能列出 TUI / CLI 自己起的 ctf、lite 会话（`ext:<kind>:<tag>`，只读）；ctf 本体无代码变更，只更计数与说明：`README.md`（hub 行版本 v0.3.0 + 外部会话）、`CHANGELOG.md`（Hub 段 0.3.0 行 + ctf 行）、`tests/README.md`（cici_hub 37 → 40、hub_tui 7 → 8）、`ctf/README.md` 计数行。

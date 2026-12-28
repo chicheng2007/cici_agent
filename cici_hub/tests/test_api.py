@@ -120,6 +120,8 @@ def test_auth_required_and_health(hub):
     code, body = call(hub["base"], "GET", "/api/health", token="t")
     assert code == 200 and body["ok"] is True
     assert body["sessions"] == 0
+    # v0.3：health 报能力清单（控制台据此判断 daemon 是否过旧）
+    assert "jobs" in body["features"] and "external" in body["features"]
 
 
 def test_create_and_list_session(hub):
