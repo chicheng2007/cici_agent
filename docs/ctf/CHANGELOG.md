@@ -2,6 +2,21 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本约定见 `VERSIONING.md`。
 
+## [0.56.1] - 2026-12-28
+
+**chore(scripts/docs)：安装区分精简 / 全量，组件可自选；文档与测试计数核实** —— 单行安装器（`scripts/install.sh` / `scripts/install.ps1`）**默认精简**只装 `ctf` + `cici_agentui`（TUI）+ `scripts`（启动脚本）三件套（约 6MB，整仓库约 17MB）；其余组件自己挑：`--with a,b`（`-With a,b`）在精简上追加、`--only a,b`（`-Only a,b`）只装列出的（自动补三件套）、`--full`（`-Full`）或 `all` = 全量（整仓库，`sparse-checkout disable`）、`--with-core`（`-WithCore`）等同 `--with core`（只装 `core/Cici-core-v2.0.0`）；可选组件：`cici_lite` / `cici_hub` / `cici_sandbox` / `core` / `docs` / `tests` / `forensics-kit`；未知组件报错退出 2；在终端里直接跑且没给组件参数时打印编号菜单（`[1]` cici_lite … `[7]` forensics-kit）：输入编号（空格 / 逗号分隔如 `1 3 6`）追加安装、`a` = 全量、直接回车 = 默认精简、输错重问。已是稀疏克隆的旧仓库按本次选择重设，非稀疏克隆不动已有文件。`scripts/setup.sh` / `setup.ps1` 的 `--test`/`-Test` 改成「装了哪些就测哪些」：子项目自带测试（agentui / cici_lite / cici_hub / cici_sandbox，目录存在才跑）+ `tests/` 存在时跑 ctf unit/legacy（没有则提示跳过），任一套失败退出 1。新增 `scripts/start-lite.ps1`（Lite REPL；`-Tui` 走 Textual TUI）与 `scripts/start-hub.ps1`（未运行则起 Hub daemon，再以 AgentUI `--adapter hub` 接上；`-NoTui` 只起 daemon）。文档核实：README「安装范围」改为默认精简三件套 + 组件自选，`--test` 判据补 `cici_lite 27` / `cici_hub 15` / `cici_sandbox 42 passed / 6 skipped`，agentui 计数 172 → 177（README、`ctf/README.md`、`docs/ctf/TOOLS.md`），`tests/README.md` 补 sandbox 测试命令。
+
+### 变更
+
+- `scripts/install.sh`：`DEFAULT_SEL` 改 `ctf cici_agentui scripts`；`--with` / `--only` / `--full` / `--all` / `--with-core` / `--help`；终端交互选择；`apply_sparse` 统一稀疏处理
+- `scripts/install.ps1`：`-With` / `-Only` / `-Full` / `-WithCore` / `-Help`；同样的交互提示（纯 ASCII + `_u`）
+- `scripts/setup.sh` / `scripts/setup.ps1`：测试段重排（子项目测试按存在跑 + ctf 测试按 `tests/` 存在跑），失败统一 `exit 1`
+- `scripts/start-lite.ps1`、`scripts/start-hub.ps1`：新增启动脚本（纯 ASCII，无 BOM）
+- `tests/ctf/unit/test_repo_scripts.py`：必需脚本加 `start-lite.ps1` / `start-hub.ps1`，并断言安装器含组件选择参数与精简默认
+- 文档：`README.md`（安装范围 / 判据 / 脚本表 / 目录树 / 版本号）、`ctf/README.md`、`tests/README.md`、`docs/ctf/{KERNEL,CLI,TOOLS,GAPS}.md`
+
+ctf unittest 626（`test_repo_scripts.py` 断言增强，不加条数）、pytest 373、agentui 177、Cici Lite 27、Cici Hub 15、Cici Sandbox 42 passed / 6 skipped、Cici-core v2.0.0 277（+11 subtests）不变。
+
 ## [0.56.0] - 2026-12-28
 
 **feat(events)：回合事件带 usage（TUI 收尾行 tok/s）** —— 内核 `awaiting_input`（交互式模型答完等待下一句，`_await_user`）与 `done`（`_finish`）事件 data 新增可选 `usage`（回合累计：`prompt_tokens` / `completion_tokens` / `cache_hit_tokens` / `cache_miss_tokens` / `reasoning_tokens` / `total_tokens`），只是新增字段不破坏现有事件；bridge `forward_event` 原样转发（无需改）。AgentUI v0.28.0：`protocol` 文档 ask/done data 补可选 `usage`；cici bridge 适配器 `awaiting_input → ask` 时透传 `usage`（`done` 原样保留）；`App._last_usage` 在 ASK/DONE 分支取 usage，`_finish_turn` 收尾行在耗时/费用后追加 `· in N / out N / X.X tok/s`（无 usage 时行格式不变；tok/s = completion_tokens / 回合耗时 `max(0.05, now - _t0)`，含 reasoning token）；`_finish_turn` 结束清空 `_last_usage`。顶栏 `#timer` 不变。

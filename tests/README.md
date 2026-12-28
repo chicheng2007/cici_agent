@@ -32,6 +32,9 @@ cd ../core/Cici-core-v2.0.0 && PYTHONPATH=. python3 -m pytest tests -q
 
 # Cici Lite：27 条离线用例（无 Textual 时 TUI 用例 skip）
 cd ../.. && python3 -m pytest cici_lite/tests -q
+
+# cici_sandbox：42 passed / 6 skipped（Docker 集成用例需本机 Docker 在跑；Windows Python 上 48 passed / 2 skipped）
+python3 -m pytest cici_sandbox/tests -q
 ```
 
 （legacy 那套从仓库根也能跑：`python3 -m pytest tests/ctf/legacy -q`）

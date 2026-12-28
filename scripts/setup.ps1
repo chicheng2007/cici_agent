@@ -34,21 +34,31 @@ if (-not (Test-Path "$Root\ctf\.env")) {
     Write-Host (_u 'WypdIOW3sueUn+aIkCBjdGZcLmVudiDigJTigJQg5aGrIERFRVBTRUVLX0FQSV9LRVnvvIhEZWVwU2VlayDlrpjmlrnvvInmiJYgUVdFTl9BUElfS0VZ77yI55m+54K877yJ77yb6KeBIGN0Zi9SRUFETUUubWTjgIxBUEkga2V5IOiuvue9ruOAjQ==') -ForegroundColor Yellow
 }
 
-# 5) -Test: three test suites (PTY tests skip on Windows; judge by exit code, not counts)
+# 5) -Test: per-project suites + ctf tests/ (PTY tests skip on Windows; judge by exit code, not counts)
 if ($Test) {
     if (-not (Test-Path "$Root\tests\ctf\unit")) {
         & git -C $Root rev-parse --is-inside-work-tree 2>$null | Out-Null
         if ($LASTEXITCODE -eq 0) { & git -C $Root sparse-checkout add tests 2>$null | Out-Null }
     }
-    if (Test-Path "$Root\tests\ctf\unit") {
-        Push-Location "$Root\ctf";            & $run -m unittest discover -s ..\tests\ctf\unit; $a = $LASTEXITCODE; Pop-Location
-        Push-Location $Root;                  & $run -m pytest tests\ctf\legacy -q;             $b = $LASTEXITCODE; Pop-Location
-        Push-Location "$Root\cici_agentui";   & $run -m pytest tests -q;                        $c = $LASTEXITCODE; Pop-Location
-        if ($a -or $b -or $c) { Write-Host (_u 'W3hdIOaciea1i+ivleWksei0pQ==') -ForegroundColor Red; exit 1 }
-        Write-Host (_u 'W29rXSDmtYvor5Xlhajov4c=') -ForegroundColor Green
-    } else {
-        Write-Host (_u 'WypdIOayoeaJvuWIsCB0ZXN0c1zvvIjlronoo4Xpu5jorqTkuI3lkKvmtYvor5XvvInigJTigJQg6KaB6LeR5rWL6K+V5YWI77yaZ2l0IHNwYXJzZS1jaGVja291dCBhZGQgdGVzdHM=') -ForegroundColor DarkGray
+    $fail = $false
+    # Per-project suites (present in slim install too)
+    if (Test-Path "$Root\cici_agentui\tests") {
+        Push-Location "$Root\cici_agentui"; & $run -m pytest tests -q; if ($LASTEXITCODE) { $fail = $true }; Pop-Location
     }
+    foreach ($proj in @('cici_lite', 'cici_hub', 'cici_sandbox')) {
+        if (Test-Path "$Root\$proj\tests") {
+            Push-Location $Root; & $run -m pytest "$proj\tests" -q; if ($LASTEXITCODE) { $fail = $true }; Pop-Location
+        }
+    }
+    # ctf suites live in tests/ (slim install may omit them)
+    if (Test-Path "$Root\tests\ctf\unit") {
+        Push-Location "$Root\ctf"; & $run -m unittest discover -s ..\tests\ctf\unit; if ($LASTEXITCODE) { $fail = $true }; Pop-Location
+        Push-Location $Root;       & $run -m pytest tests\ctf\legacy -q;           if ($LASTEXITCODE) { $fail = $true }; Pop-Location
+    } else {
+        Write-Host (_u '5rKh5om+5YiwIHRlc3RzL++8iOeyvueugOWuieijheS4jeWQqyBjdGYg5rWL6K+V77yJ4oCU4oCUIOW3sui3s+i/hyBjdGYgdW5pdC9sZWdhY3nvvJvopoHot5HlhYjvvJpnaXQgc3BhcnNlLWNoZWNrb3V0IGFkZCB0ZXN0cw==') -ForegroundColor DarkGray
+    }
+    if ($fail) { Write-Host (_u 'W3hdIOaciea1i+ivleWksei0pQ==') -ForegroundColor Red; exit 1 }
+    Write-Host (_u 'W29rXSDmtYvor5Xlhajov4c=') -ForegroundColor Green
 }
 # 6) Desktop shortcut (with cici icon; -NoShortcut skips)
 if (-not $NoShortcut) {

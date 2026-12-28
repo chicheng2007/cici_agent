@@ -1,0 +1,38 @@
+# Start Cici Hub daemon (if not running) and open AgentUI via --adapter hub
+# Usage: powershell -ExecutionPolicy Bypass -File scripts\start-hub.ps1 [-Port 8787] [-Token T] [-Session ID] [-NoTui] [-Workdir PATH]
+param([int]$Port = 8787, [string]$Token = '', [string]$Session = '', [switch]$NoTui, [string]$Workdir = '.')
+$ErrorActionPreference = 'Stop'
+# _u decodes UTF-8 text from base64 so this script stays pure ASCII (PS 5.1 / GBK safe)
+function _u([string]$b64) { [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($b64)) }
+$Root = Split-Path -Parent $PSScriptRoot
+$py = Join-Path $Root '.venv\Scripts\python.exe'
+if (-not (Test-Path $py)) { $py = 'python' }
+$base = "http://127.0.0.1:$Port"
+$headers = @{}
+if ($Token) { $headers['Authorization'] = "Bearer $Token" }
+function Probe-Hub {
+    try {
+        if ($Token) { $r = Invoke-WebRequest -UseBasicParsing -Uri "$base/api/health" -Headers $headers -TimeoutSec 2 }
+        else { $r = Invoke-WebRequest -UseBasicParsing -Uri "$base/api/health" -TimeoutSec 2 }
+        return ($r.StatusCode -eq 200)
+    } catch { return $false }
+}
+if (-not (Probe-Hub)) {
+    Write-Host (_u '5q2j5Zyo5ZCv5YqoIENpY2kgSHViIOKApg==') -ForegroundColor DarkGray
+    $hubArgs = @('-m', 'cici_hub', 'serve', '--port', "$Port")
+    if ($Token) { $hubArgs += @('--token', $Token) }
+    Start-Process -FilePath $py -ArgumentList $hubArgs -WorkingDirectory $Root -WindowStyle Hidden | Out-Null
+    $ok = $false
+    for ($i = 0; $i -lt 30; $i++) { Start-Sleep -Milliseconds 400; if (Probe-Hub) { $ok = $true; break } }
+    if (-not $ok) { Write-Host (_u 'Q2ljaSBIdWIg5pyq5bCx57uq77yI5ZCv5Yqo5aSx6LSl77yJ4oCU4oCUIOajgOafpSBQeXRob24gLyDnq6/lj6PmmK/lkKbooqvljaDnlKg=') -ForegroundColor Red; exit 1 }
+}
+Write-Host ((_u 'Q2ljaSBIdWIg5bey5bCx57uq77ya') + $base) -ForegroundColor Green
+if (-not $NoTui) {
+    $tui = @('-m', 'agentui', '--adapter', 'hub', '--hub', $base, '--workspace', $Workdir)
+    if ($Token) { $tui += @('--hub-token', $Token) }
+    if ($Session) { $tui += @('--session', $Session) }
+    Set-Location (Join-Path $Root 'cici_agentui')
+    & $py @tui
+    exit $LASTEXITCODE
+}
+Write-Host (_u '5o+Q56S677ya5YqgIC1Ob1R1aSDlj6rotbcgZGFlbW9u77ybLVRva2VuIOS4jiBodWIgdG9rZW4g5LiA6Ie0') -ForegroundColor DarkGray
