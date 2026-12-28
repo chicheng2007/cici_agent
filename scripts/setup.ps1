@@ -65,7 +65,7 @@ if ($Test) {
     if (Test-Path "$Root\cici_agentui\tests") {
         Push-Location "$Root\cici_agentui"; & $run -m pytest tests -q; if ($LASTEXITCODE) { $fail = $true }; Pop-Location
     }
-    foreach ($proj in @('cici_lite', 'cici_hub', 'cici_sandbox')) {
+    foreach ($proj in @('cici_lite', 'cici_sandbox')) {
         if (Test-Path "$Root\$proj\tests") {
             Push-Location $Root; & $run -m pytest "$proj\tests" -q; if ($LASTEXITCODE) { $fail = $true }; Pop-Location
         }
@@ -104,9 +104,6 @@ if (-not $NoShortcut) {
             if (Test-Path "$Root\cici_lite\__init__.py") {
                 $entries += @{ Name = 'Cici Lite'; Script = 'start-lite.ps1'; Desc = 'Cici Lite'; Icon = 'cici-icon-lite.ico' }
             }
-            if (Test-Path "$Root\cici_hub\__init__.py") {
-                $entries += @{ Name = 'Cici Hub';  Script = 'start-hub.ps1';  Desc = 'Cici Hub';  Icon = 'cici-icon-hub.ico' }
-            }
             foreach ($e in $entries) {
                 try {
                     $lnkPath = Join-Path $desk ($e.Name + '.lnk')
@@ -131,7 +128,7 @@ if (-not $NoShortcut) {
                     } catch { }
                 }
             }
-            Write-Host (_u '5pen55qEIENpY2kgVFVJLmJhdCDlj6/liKDvvJvoo4XkuoYgY2ljaV9saXRlIC8gY2ljaV9odWIg55qE6K+d5Y+m5pyJIENpY2kgTGl0ZS5sbmsgLyBDaWNpIEh1Yi5sbmvvvIjpg73mjIflkJEgc2NyaXB0c1xzdGFydC0qLnBzMe+8iQ==') -ForegroundColor DarkGray
+            Write-Host (_u '5pen55qEIENpY2kgVFVJLmJhdCDlj6/liKDvvJvoo4XkuoYgY2ljaV9saXRlIOeahOivneWPpuaciSBDaWNpIExpdGUubG5r77yI5oyH5ZCRIHNjcmlwdHNcc3RhcnQtbGl0ZS5wczHvvIk=') -ForegroundColor DarkGray
         }
     } catch {
         Write-Host ((_u 'W3hdIOiHquWKqOW7uuahjOmdouW/q+aNt+aWueW8j+Wksei0pe+8mg==') + $_.Exception.Message) -ForegroundColor Yellow

@@ -1,6 +1,6 @@
 # 版本索引（全版本一览）
 
-六条版本线：**Cici-core**（Python 内核，`core/`）、**CTF 版 Cici**（`ctf/`）、**AgentUI**（`cici_agentui/`）、**Sandbox**（`cici_sandbox/`）、**Lite**（`cici_lite/`）与 **Hub**（`cici_hub/`）。
+五条版本线：**Cici-core**（Python 内核，`core/`）、**CTF 版 Cici**（`ctf/`）、**AgentUI**（`cici_agentui/`）、**Sandbox**（`cici_sandbox/`）与 **Lite**（`cici_lite/`）。
 每个版本的完整更新说明见对应变更日志：
 
 - core：[`core/Cici-core-v1.7.1/CHANGELOG.md`](core/Cici-core-v1.7.1/CHANGELOG.md)（收录 0.1.0 → 1.7.1 全部条目）
@@ -10,7 +10,6 @@
 - agentui：[`cici_agentui/README.md`](cici_agentui/README.md)；版本号在 `cici_agentui/pyproject.toml` 与 `agentui/__init__.py`
 - sandbox：[`cici_sandbox/CHANGELOG.md`](cici_sandbox/CHANGELOG.md)；版本号在 `cici_sandbox/__init__.py`，tag `sandbox-vX.Y.Z`
 - lite：[`cici_lite/CHANGELOG.md`](cici_lite/CHANGELOG.md)；版本号在 `cici_lite/__init__.py`，tag `lite-vX.Y.Z`
-- hub：[`cici_hub/CHANGELOG.md`](cici_hub/CHANGELOG.md)；版本号在 `cici_hub/__init__.py`，tag `hub-vX.Y.Z`
 
 本文件只列每个版本的一句话摘要，细节以变更日志为准。
 
@@ -55,10 +54,11 @@
 | `0.2.0` | 2026-12-08 | 内核评审（Cici内核评审意见与可行方案.md）落地。骨架未动，只修正确性、返回顺序、 |
 | `0.1.0` | 2026-12-08 | - 内核 cici/core/kernel.py：单线程多轮循环，run(Task) / resume(path) / request_stop() 三个入口。 |
 
-## CTF 版 Cici（agent 线，当前 v0.56.8）
+## CTF 版 Cici（agent 线，当前 v0.56.9）
 
 | 版本 | 日期 | 更新说明 |
 |---|---|---|
+| `0.56.9` | 2026-12-28 | 删除 cici_hub 整条版本线（`cici_hub/`、`cici_agentui/hub_tui/`、`scripts/start-hub.ps1`、agentui hub 适配器 + 其测试；安装器/setup/文档/计数同步；agentui v0.30.0 / 172 用例；五条版本线；删 hub-v* tag）。 |
 | `0.56.8` | 2026-12-28 | 文档同步：hub v0.3.1（health features / shutdown / 旧 daemon 自动重启 / list 带外部会话 / web 浅色）与计数（cici_hub 41、hub_tui 9）。 |
 | `0.56.7` | 2026-12-28 | 文档同步：hub v0.3.0（外部会话发现）说明与计数（cici_hub 40、hub_tui 8）。 |
 | `0.56.6` | 2026-12-28 | Windows 脚本：`setup.ps1` 桌面目录三级兜底 + 快捷方式逐项 try/catch + COM 失败改放桌面 `.bat` 兜底；`start-tui.ps1` WT 重开改 `Start-Process`（ShellExecute）+ 多路径找 wt.exe + `WT_SESSION`/`WT_PROFILE_ID` 判定（修 Win10 上不走 WT）。 |
@@ -184,10 +184,11 @@
 | `0.2.0` | 2026-12-08 | 内核评审（Cici内核评审意见与可行方案.md）落地。骨架未动，只修正确性、返回顺序、 |
 | `0.1.0` | 2026-12-08 | - 内核 cici/core/kernel.py：单线程多轮循环，run(Task) / resume(path) / request_stop() 三个入口。 |
 
-## AgentUI（TUI 线，当前 v0.29.0）
+## AgentUI（TUI 线，当前 v0.30.0）
 
 | 版本 | 日期 | 更新说明 |
 |---|---|---|
+| `0.30.0` | 2026-12-28 | 删除 hub 适配器：删 `adapters/hub.py`、`--adapter hub` 与 `--hub/--hub-token/--session/--workspace/--hub-kind` 参数、`tests/test_hub_adapter.py`；测试 177 → 172。 |
 | `0.29.0` | 2026-12-28 | 新增 `adapters/hub.py`（`HubBackend`，`--adapter hub`）：连 `cici_hub` daemon（HTTP 发命令 + SSE 收事件），复用 `cici_bridge.translate_line` 翻译，SSE 断线按 `since` 重连；`--hub` / `--hub-token` / `--session` / `--workspace` / `--hub-kind`；`--adapter hub` 不需要 `--backend`；测试 172 → 177（`test_hub_adapter.py` 5 条）。 |
 | `0.28.0` | 2026-12-28 | 回合 tok/s：`protocol` ask/done data 补可选 `usage`；cici bridge 适配器 `awaiting_input → ask` 透传 usage；`_last_usage` 从 ASK/DONE 取 usage，`_finish_turn` 收尾行追加 `in N / out N / X.X tok/s`（tok/s = completion_tokens / 回合耗时，无 usage 时格式不变）；测试 170 → 172（smoke +2；adapter 断言补 usage）。 |
 | `0.27.2` | 2026-12-27 | 开发者模式进入警告 + 顶栏标记：`_refresh_mode()` 在 `dev` 开时追加红色 `⚠ 开发者模式`（通用/⚑ CTF 与团队/蜂群后）；`_toggle_setting("dev")` 打开时在 transcript 给红字警告（敏感文件 / 越界 / 完整环境变量 / API key 进记录 / 可配供应商，用完在 /settings 关闭），关闭时提示权限恢复默认限制；`on_mount()` 启动即开着则开场提醒一次；测试 168 → 170（smoke +2）。 |
@@ -259,7 +260,7 @@
 
 ---
 
-## Hub（cici_hub 线，当前 v0.3.1）
+## Hub（cici_hub 线，**已删除** 2026-12-28：实践没用起来，整条版本线移除，见 ctf v0.56.9）
 
 | 版本 | 日期 | 更新说明 |
 |---|---|---|
@@ -278,12 +279,11 @@
 |---|---|
 | `core/` | 内核源码 + 20 个历史版本 + 补丁 + 审核文档 |
 | `core/Cici-core-v2.0.0/` | Cici-core v2.0.0（自主维护，对齐 Pi 风格；原版 v1.7.1 不动） |
-| `ctf/` | CTF 版 Cici（当前 v0.56.8） |
+| `ctf/` | CTF 版 Cici（当前 v0.56.9） |
 | `forensics-kit/` | 取证版工程包（MCP 工具层 + 提示词 + 校验器） |
-| `cici_agentui/` | 通用终端聊天前端（Textual，当前 v0.29.0） |
+| `cici_agentui/` | 通用终端聊天前端（Textual，当前 v0.30.0） |
 | `cici_sandbox/` | 独立通用任务沙箱（Docker，当前 v0.3.0） |
 | `cici_lite/` | 极简单工具长对话 Agent（REPL / 可选 Textual TUI，当前 v0.2.0） |
-| `cici_hub/` | Cici 控制面（本地 daemon：会话管理 / 批量任务 / SSE / 治理 / 通知 / 产物统计 / 外部会话发现，当前 v0.3.1） |
-| `scripts/` | 一键准备 / 启动 / 安装（`setup.ps1` / `start-tui.ps1` / `start-lite.ps1` / `start-hub.ps1` / `setup.sh` / `install.ps1` / `install.sh`） |
+| `scripts/` | 一键准备 / 启动 / 安装（`setup.ps1` / `start-tui.ps1` / `start-lite.ps1` / `setup.sh` / `install.ps1` / `install.sh`） |
 | `tests/` | ctf 测试（626 unittest + 373 pytest）+ fuzz + 出题脚本 |
 | `docs/` | 工程文档（KERNEL / TOOLS / CLI / CHANGELOG / GAPS / 观察 / 报告） |

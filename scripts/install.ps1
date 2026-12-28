@@ -33,19 +33,19 @@ function Wait-IfExplorer {
 try {
 
 
-$All = @('ctf','scripts','cici_agentui','cici_lite','cici_hub','cici_sandbox','core','docs','tests','forensics-kit')
+$All = @('ctf','scripts','cici_agentui','cici_lite','cici_sandbox','core','docs','tests','forensics-kit')
 $Default = @('ctf','cici_agentui','scripts')
 
 if ($Help) {
-    Write-Host (_u '55So5rOVOiBpbnN0YWxsLnBzMSBbLVRlc3RdIFstTm9TaG9ydGN1dF0gWy1GdWxsXSBbLU9ubHkgYSxiLGNdIFstV2l0aCBhLGIsY10gWy1XaXRoQ29yZV3vvIgtSGVscCDmiZPljbDvvIk='); Write-Host (_u '57uE5Lu2OiBjdGYgY2ljaV9hZ2VudHVpIHNjcmlwdHMgY2ljaV9saXRlIGNpY2lfaHViIGNpY2lfc2FuZGJveCBjb3JlIGRvY3MgdGVzdHMgZm9yZW5zaWNzLWtpdO+8iGN0Zi9jaWNpX2FnZW50dWkvc2NyaXB0cyDlv4Xoo4XvvJtjb3JlIOaMhyBjb3JlL0NpY2ktY29yZS12Mi4wLjDvvIk='); Write-Host (_u '6buY6K6k57K+566AOiBjdGYgY2ljaV9hZ2VudHVpIHNjcmlwdHPvvIjnuqYgNk1C77yJ'); exit 0
+    Write-Host (_u '55So5rOVOiBpbnN0YWxsLnBzMSBbLVRlc3RdIFstTm9TaG9ydGN1dF0gWy1GdWxsXSBbLU9ubHkgYSxiLGNdIFstV2l0aCBhLGIsY10gWy1XaXRoQ29yZV3vvIgtSGVscCDmiZPljbDvvIk='); Write-Host (_u '57uE5Lu2OiBjdGYgY2ljaV9hZ2VudHVpIHNjcmlwdHMgY2ljaV9saXRlIGNpY2lfc2FuZGJveCBjb3JlIGRvY3MgdGVzdHMgZm9yZW5zaWNzLWtpdO+8iGN0Zi9jaWNpX2FnZW50dWkvc2NyaXB0cyDlv4Xoo4XvvJtjb3JlIOaMhyBjb3JlL0NpY2ktY29yZS12Mi4wLjDvvIk='); Write-Host (_u '6buY6K6k57K+566AOiBjdGYgY2ljaV9hZ2VudHVpIHNjcmlwdHPvvIjnuqYgNk1C77yJ'); exit 0
 }
 
 # Interactive component choice (numbered menu; only in a console with no component switches)
-$Optional = @('cici_lite','cici_hub','cici_sandbox','core','docs','tests','forensics-kit')
+$Optional = @('cici_lite','cici_sandbox','core','docs','tests','forensics-kit')
 if (-not $Full -and -not $WithCore -and -not $Only -and -not $With) {
     Write-Host (_u '57K+566A5a6J6KOF77yI6buY6K6k77yJ5b+F6KOF77yaY3Rm77yIQ1RGIOeJiCBDaWNp77yJwrcgY2ljaV9hZ2VudHVp77yIVFVJ77yJwrcgc2NyaXB0c++8iOWQr+WKqC/lronoo4XohJrmnKzvvIk=')
     Write-Host (_u '5Y+v6YCJ57uE5Lu277ya')
-    $desc = @('TGl0Ze+8muaegeeugOWNleW3peWFt+Wkmui9ruWvueivne+8iFJFUEwgLyDlj6/pgIkgVFVJ77yJ','SHViIOaOp+WItumdoiBkYWVtb24=','RG9ja2VyIOS7u+WKoeaymeeusQ==','Q2ljaS1jb3JlIHYyLjAuMCDlhoXmoLjmupDnoIE=','5bel56iL5paH5qGj','Y3RmIOa1i+ivle+8iDYyNiArIDM3M++8iQ==','5Y+W6K+B54mI5bel56iL5YyF')
+    $desc = @('TGl0Ze+8muaegeeugOWNleW3peWFt+Wkmui9ruWvueivne+8iFJFUEwgLyDlj6/pgIkgVFVJ77yJ','RG9ja2VyIOS7u+WKoeaymeeusQ==','Q2ljaS1jb3JlIHYyLjAuMCDlhoXmoLjmupDnoIE=','5bel56iL5paH5qGj','Y3RmIOa1i+ivle+8iDYyNiArIDM3M++8iQ==','5Y+W6K+B54mI5bel56iL5YyF')
     for ($i = 0; $i -lt $Optional.Count; $i++) {
         Write-Host ("  [{0}] {1,-14} {2}" -f ($i + 1), $Optional[$i], (_u $desc[$i]))
     }

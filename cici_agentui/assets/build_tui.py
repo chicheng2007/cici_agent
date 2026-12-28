@@ -21,7 +21,6 @@ TUI_BG = "#1a1a2e"      # topbar background in theme.tcss
 PALETTES = {
     "tui":     PAL,                                                              # 淡蓝 × 淡紫（ctf / cici_agentui）
     "lite":    {"S": "#6ee7b7", "B": "#34d399", "G": "#5eead4", "P": "#2dd4bf"},  # 薄荷绿 × 青
-    "hub":     {"S": "#f9a8d4", "B": "#f472b6", "G": "#d8b4fe", "P": "#c084fc"},  # 玫粉 × 紫罗
     "sandbox": {"S": "#fdba74", "B": "#fb923c", "G": "#fde047", "P": "#facc15"},  # 琥珀橙 × 明黄
     "core":    {"S": "#cbd5e1", "B": "#94a3b8", "G": "#a5b4fc", "P": "#818cf8"},  # 银灰 × 靛蓝
 }

@@ -21,14 +21,10 @@ cd ctf
 python3 -m unittest discover -s ../tests/ctf/unit    # 626 用例（unit/core 166）
 python3 -m pytest ../tests/ctf/legacy -q            # 373 用例
 
-# AgentUI（TUI）：177 用例
+# AgentUI（TUI）：172 用例
 cd ../cici_agentui && python3 -m pytest tests -q
 
-# hub 控制台 TUI（cici_agentui/hub_tui）：9 用例
-python3 -m pytest cici_agentui/hub_tui/tests -q
 
-# cici_hub（控制面，离线）：41 用例
-cd .. && python3 -m pytest cici_hub/tests -q
 
 # Cici-core v2.0.0：277 + 11 subtests
 cd ../core/Cici-core-v2.0.0 && PYTHONPATH=. python3 -m pytest tests -q

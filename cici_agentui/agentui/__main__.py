@@ -1,4 +1,4 @@
-"""入口：python -m agentui [--demo | --backend "命令 [参数...]" | --adapter hub]"""
+"""入口：python -m agentui [--demo | --backend "命令 [参数...]" | --adapter cici]"""
 from __future__ import annotations
 
 import argparse
@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 from . import __version__, protocol
-from .adapters import CiciBridgeBackend, DemoBackend, HubBackend, SubprocessJsonlBackend
+from .adapters import CiciBridgeBackend, DemoBackend, SubprocessJsonlBackend
 from .app import AgentUI
 
 RELOAD_ENV = "AGENTUI_RELOAD_ARGS"
@@ -31,19 +31,8 @@ def build_parser() -> argparse.ArgumentParser:
                    help="内置回显演示适配器（仅测试/UI 演示，非真实 agent）")
     g.add_argument("--backend", metavar="CMD",
                    help='连接子进程后端：JSONL over stdio 协议命令，如 --backend "my-agent --flag"')
-    p.add_argument("--adapter", choices=("jsonl", "cici", "hub"), default="jsonl",
-                   help="后端适配器：jsonl=通用协议（默认），cici=cici bridge 协议，"
-                        "hub=连 cici_hub daemon（HTTP+SSE）")
-    p.add_argument("--hub", default="http://127.0.0.1:8787",
-                   help="hub 地址（--adapter hub，默认 http://127.0.0.1:8787）")
-    p.add_argument("--hub-token", default=os.environ.get("CICI_HUB_TOKEN"),
-                   help="hub 访问 token（--adapter hub，默认环境 CICI_HUB_TOKEN）")
-    p.add_argument("--session", default=None,
-                   help="复用指定 hub 会话 id（--adapter hub；缺省自动选/新建）")
-    p.add_argument("--workspace", default=".",
-                   help="新建 hub 会话时的模板工作区（--adapter hub，默认 .）")
-    p.add_argument("--hub-kind", default="ctf",
-                   help="新建 hub 会话的 kind（--adapter hub，默认 ctf）")
+    p.add_argument("--adapter", choices=("jsonl", "cici"), default="jsonl",
+                   help="后端适配器：jsonl=通用协议（默认），cici=cici bridge 协议")
     p.add_argument("--cwd", default=None, help="后端工作目录（默认当前目录）")
     p.add_argument("--title", default=None, help="顶栏标题")
     p.add_argument("--print-protocol", action="store_true", help="打印协议文档后退出")
@@ -70,15 +59,7 @@ def main(argv: list[str] | None = None) -> int:
         print("[agentui] --adapter cici 需要配合 --backend 使用", file=sys.stderr)
         return 2
 
-    if args.adapter == "hub":
-        backend = HubBackend(
-            args.hub,
-            token=args.hub_token,
-            session=args.session,
-            kind=args.hub_kind,
-            workspace=args.workspace,
-        )
-    elif args.backend:
+    if args.backend:
         cwd = args.cwd or (_default_cwd() if args.adapter == "cici" else None)
         if args.adapter == "cici":
             backend = CiciBridgeBackend(

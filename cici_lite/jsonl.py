@@ -1,4 +1,4 @@
-"""JSONL over stdio（`cici_lite --jsonl`）：给 cici_hub 当被管子进程用。
+"""JSONL over stdio（`cici_lite --jsonl`）：给外部驱动器（编辑器 / 控制台 / 脚本）当被管子进程用。
 
 stdin 每行一个 JSON 对象：
     {"type":"user","text":"..."}                       发起一轮

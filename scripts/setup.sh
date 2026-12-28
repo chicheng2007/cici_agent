@@ -27,9 +27,6 @@ if [[ "$DO_TEST" -eq 1 ]]; then
   if [[ -d "$ROOT/cici_lite/tests" ]]; then
     (cd "$ROOT" && "$RUN" -m pytest cici_lite/tests -q) || FAIL=1
   fi
-  if [[ -d "$ROOT/cici_hub/tests" ]]; then
-    (cd "$ROOT" && "$RUN" -m pytest cici_hub/tests -q) || FAIL=1
-  fi
   if [[ -d "$ROOT/cici_sandbox/tests" ]]; then
     (cd "$ROOT" && "$RUN" -m pytest cici_sandbox/tests -q) || FAIL=1
   fi

@@ -9,7 +9,7 @@
 # 在终端里直接跑（stdin 是 tty）且没给任何组件参数时，会提示选择组件（回车 = 默认精简）。
 set -euo pipefail
 
-ALL=("ctf" "scripts" "cici_agentui" "cici_lite" "cici_hub" "cici_sandbox" "core" "docs" "tests" "forensics-kit")
+ALL=("ctf" "scripts" "cici_agentui" "cici_lite" "cici_sandbox" "core" "docs" "tests" "forensics-kit")
 DEFAULT_SEL=("ctf" "cici_agentui" "scripts")
 
 TEST_ARGS=()
@@ -45,15 +45,15 @@ contains() { local n="$1"; shift; for x in "$@"; do [[ "$x" == "$n" ]] && return
 
 # 交互选择（终端里直接跑 + 没给组件参数）：编号菜单
 if [[ "$FULL" -eq 0 && "$WITH_CORE" -eq 0 && -z "$ONLY" && -z "$WITH" && -t 0 ]]; then
-  OPTIONAL=("cici_lite" "cici_hub" "cici_sandbox" "core" "docs" "tests" "forensics-kit")
-  DESC=("Lite：极简单工具多轮对话（REPL / 可选 TUI）" "Hub 控制面 daemon" "Docker 任务沙箱" "Cici-core v2.0.0 内核源码" "工程文档" "ctf 测试（626 + 373）" "取证版工程包")
+  OPTIONAL=("cici_lite" "cici_sandbox" "core" "docs" "tests" "forensics-kit")
+  DESC=("Lite：极简单工具多轮对话（REPL / 可选 TUI）" "Docker 任务沙箱" "Cici-core v2.0.0 内核源码" "工程文档" "ctf 测试（626 + 373）" "取证版工程包")
   echo "精简安装（默认）必装：ctf（CTF 版 Cici）· cici_agentui（TUI）· scripts（启动 / 安装脚本）"
   echo "可选组件："
   for i in "${!OPTIONAL[@]}"; do
     printf '  [%d] %-14s %s\n' "$((i + 1))" "${OPTIONAL[$i]}" "${DESC[$i]}"
   done
   while true; do
-    read -r -p "要装哪些可选组件？（编号，空格 / 逗号分隔如 1 3 6；a = 全量；回车 = 只要必装精简）：" ANSWER || ANSWER=""
+    read -r -p "要装哪些可选组件？（编号，空格 / 逗号分隔如 1 3 5；a = 全量；回车 = 只要必装精简）：" ANSWER || ANSWER=""
     ANSWER="${ANSWER//,/ }"
     TOKENS=()
     read -r -a TOKENS <<< "$ANSWER" || true
@@ -171,4 +171,4 @@ else
 fi
 
 echo "[ok] 下一步：填 ctf/.env 的 DEEPSEEK_API_KEY → 跑 python -m cici run challenges/misc1 --hint A --dry"
-echo "     启动：scripts/start-tui.ps1（TUI）· 可选组件另有 scripts/start-lite.ps1 / scripts/start-hub.ps1"
+echo "     启动：scripts/start-tui.ps1（TUI）· 可选组件 cici_lite 另有 scripts/start-lite.ps1"

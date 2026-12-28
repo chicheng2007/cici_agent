@@ -61,7 +61,7 @@ python3 -m cici_lite --tui
 
 # Windows 启动脚本：powershell -ExecutionPolicy Bypass -File scripts\start-lite.ps1（-Tui 走 Textual）
 
-# JSONL over stdio（给 cici_hub 当子进程驱动：stdin user/cancel/budget/exit，stdout 事件行）
+# JSONL over stdio（给外部驱动器当子进程：stdin user/cancel/budget/exit，stdout 事件行）
 python3 -m cici_lite --jsonl --workdir . --transcript runs/lite-hub.jsonl
 ```
 

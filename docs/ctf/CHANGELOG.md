@@ -2,6 +2,20 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本约定见 `VERSIONING.md`。
 
+## [0.56.9] - 2026-12-28
+
+**chore：删除 cici_hub（整条版本线移除）** —— hub 在实践里没被用起来（批量任务 / 外部会话都要人肉管 daemon，控制台比直接开 TUI 还绕），
+按用户决定整条删掉：
+
+- 删目录：`cici_hub/`（daemon / registry / jobs / notify / discover / runs / web 状态页 / tests / README / CHANGELOG）、`cici_agentui/hub_tui/`（控制台 TUI）。
+- 删脚本：`scripts/start-hub.ps1`；`setup.ps1` 不再建 `Cici Hub.lnk`、`--test` 不再跑 `cici_hub` 套件；`install.sh` / `install.ps1` 组件表去掉 `cici_hub`（可选菜单变 6 项：cici_lite / cici_sandbox / core / docs / tests / forensics-kit）。
+- 删 agentui 的 hub 适配器：`agentui/adapters/hub.py`、`tests/test_hub_adapter.py`（5 条）、`--adapter hub` 与 `--hub/--hub-token/--session/--workspace/--hub-kind` 参数（agentui v0.29.0 → v0.30.0，测试 177 → 172）。
+- `cici_lite` 的 `--jsonl` 协议保留（去掉"给 cici_hub 用"的措辞，改成通用"外部驱动器"）；`cici_lite` 仍 v0.2.0。
+- 文档：README / CHANGELOG / tests/README / ctf/README / GAPS 全量去掉 hub 引用（版本线从六条变五条：core / ctf / agentui / sandbox / lite）。
+- 删 tag：`hub-v0.1.0`、`hub-v0.2.0`、`hub-v0.3.0`、`hub-v0.3.1`（远端一并删）。
+
+测试数：ctf 626 / pytest 373 / agentui 172 / cici_lite 30 / Cici Sandbox 42 passed / 6 skipped / Cici-core v2.0.0 277（+11 subtests）。
+
 ## [0.56.8] - 2026-12-28
 
 **docs：同步 cici_hub v0.3.1** —— hub 修掉"外部会话看不到"（旧 daemon 不认 `?external=1`：health 加 `features`、`POST /api/shutdown`、`start-hub.ps1` 旧 daemon 自动重启、控制台显示 daemon 版本并提示过旧、CLI `list` 默认带外部会话）+ 状态页改浅色主题；ctf 本体无代码变更，只更计数与说明。

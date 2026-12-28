@@ -22,7 +22,6 @@ cici_agentui/
 │   ├── adapters/          # 后端翻译层（核心不知道它们的存在）
 │   │   ├── subprocess_jsonl.py  # 通用子进程适配器：任何会说本协议的命令都能接
 │   │   ├── cici_bridge.py       # cici bridge 适配器（--adapter cici）
-│   │   ├── hub.py               # cici_hub daemon 适配器（--adapter hub，HTTP+SSE）
 │   │   └── demo.py              # 回显演示适配器（仅测试/UI 演示）
 │   ├── widgets.py         # 可复用组件：ChatInput（多行输入：Enter 发送 / Shift+Enter 换行 / 行尾 \ 续行 / 粘贴多行，最高 8 行）+ HistoryInput（历史/遮蔽单行，login 用）
 │   ├── theme.tcss         # 淡蓝 #7dd3fc × 淡紫 #c4b5fd 深色主题
@@ -44,21 +43,7 @@ agentui --print-protocol                 # 打印协议文档
 python -m agentui --adapter cici \
   --backend "python -m cici bridge --workdir ./work --model deepseek-flash"
 
-# 接入 cici_hub daemon（先在仓库根 python -m cici_hub serve）
-python -m agentui --adapter hub --hub http://127.0.0.1:8787 \
-  [--hub-token T] [--session s1a2b3c4] [--workspace .] [--hub-kind ctf]
 ```
-
-`--adapter hub` 时 TUI 只做表现层：`HubBackend` 用 HTTP 把命令发给 `cici_hub`
-（`/model`、`/ctf`、`/team`、`/resume`、`/multi`、`/mcp`、`/settings`、`/step`、`esc` 中断等），
-SSE 收事件并复用 `cici_bridge.translate_line` 翻译；SSE 断线 1s 后按 `since=<last>` 重连。
-`--session` 指定会话；缺省自动复用第一个非 dead 会话，没有则新建；`shutdown()` 只关 SSE，不删会话。
-
-## hub_tui/（hub 专用控制台，独立目录）
-
-`hub_tui/` 是给 `cici_hub` 用的控制台 TUI（会话/任务总览、批量跑题、新建会话、Enter 接入聊天），
-**不属于 agentui 包**（`pyproject.toml` 只打包 `agentui`）：`cd cici_agentui && python3 -m hub_tui --hub http://127.0.0.1:8787`。
-它自带 `HubClient`（urllib），接入聊天时复用本仓的 `agentui --adapter hub --session <id>`；agentui 本体不为它改一行。
 
 ## 命令
 
@@ -83,7 +68,7 @@ bridge 把团队规则追加进 system prompt）、`/team off` 退出模式（�
 `/model [名字]` 运行中切换本会话模型（经 `{"type":"model","name":...}` 发给后端）：带名字直接切；
 无参弹出模型选择菜单（列出各平台模型，配了 key 标 `✓`、没配标 `—`、当前模型标 `●`，`↑↓`/数字/Enter 选择，`q`/Esc 取消）。
 `/mcp` 查看 MCP 状态（发 `{"type":"mcp"}` 给后端，cici bridge 回一条 status：配置路径 / server 与工具 /
-当前工具集是否已挂出 / 错误与配置提示；`/resume` 换 hub 后自动跟随；后端不支持时只显示查询提示）。
+当前工具集是否已挂出 / 错误与配置提示；`/resume` 换会话后自动跟随；后端不支持时只显示查询提示）。
 `/resume [tag]` 续跑已有 run（`tag` 是 `ctf/runs/` 下的目录名，经 `{"type":"resume","tag":"<tag>"}`
 发给后端；cici bridge 会切到那条历史并立刻续跑一次模型，旧会话不显示“会话已结束”；tag 不存在只报 fatal 不退出）。
 不带 tag 时会弹出可续跑记录菜单（按 mtime 倒序的滚动窗口：`↑↓` 选、数字或 Enter 确认、`q`/Esc 取消，
@@ -228,6 +213,6 @@ AgentUI(backend=MyBackend()).run()
 python -m pytest tests/ -q
 ```
 
-当前 177 条（protocol 20 + adapters 19 + hub 5 + pilot 冒烟 75 + update 8 + commands 13 + envfile 5 + menus 8 + multiline 6 + timer 3 + perf 7 + clipboard 4 + models_fetch 4）。
+当前 172 条（protocol 20 + adapters 14 + pilot 冒烟 75 + update 8 + commands 13 + envfile 5 + menus 8 + multiline 6 + timer 3 + perf 7 + clipboard 4 + models_fetch 4）。
 
 License: MIT，见仓库根 [LICENSE](../LICENSE)。

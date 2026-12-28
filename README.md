@@ -12,13 +12,12 @@
 |---|---|---|
 | **`core/`** | **Cici-core：Python 内核**（engine / providers / storage / tools / runtime，277 用例；`history/` 20 个历史版本、`patches/` 20 个补丁、`docs/` 设计说明与 19 份审核；开发者向 · 精简安装不含：`--with core` / `--with-core`，或 `git sparse-checkout add core`） | **v1.7.1** |
 | `core/Cici-core-v2.0.0/` | **Cici-core v2.0.0（自主维护，对齐 Pi 风格）**（thinking 回传 / `bash`·`read`·`write`·`edit` / 输出 50KB·2000 行 / 分段 prompt；原版 v1.7.1 不动；开发者向 · 精简安装不含：`--with core`（`--with-core` 只装 v2），或 `git sparse-checkout add core/Cici-core-v2.0.0`） | **v2.0.0** |
-| `ctf/` | **CTF 版 Cici**：完整解题 agent —— `cici/`（内核 + 工具 + 驱动/装配 + 供应商 + CLI）+ 14 道题（11 misc + web1 + 2 crypto）+ 技能（内置 `ctf/skills/` + 用户/agent 自写 `~/.cici/skills/`，同名优先）+ MCP 接线；`--multi N` 多 solver 并行（默认关）、`update_tools` / `save_skill`（`/settings` 的 `self_tools` 打开后才挂）、bridge `/model` 运行中换模型、单智能体 bridge/chat 通用工作区对话与自动摘要、TUI `/ctf` 切回 CTF 提示词与工具集（`Kernel.set_system`）、`/settings` 开发者模式 `provider` 工具（拉模型列表 / 写 `.env` 并立即换模型）+ 放开全部权限（`tools/policy.py`：文件可越界/读写 `.env`、子进程继承完整环境变量，仅 TUI 单 agent bridge，默认关）、内核拆 `context.py` / `guards.py`、bridge 拆包 `cli/bridge/`、文档全量勘误、bridge/chat 接 MCP（`--mcp-config` YAML/JSON）、TUI `/mcp` 查询 MCP 状态、TUI `/team` 团队模式（`/settings` 开 Agent Team 即进入；团队规则经 `Kernel.set_system_suffix` 进 system prompt，主 agent 自主用 team_spawn 分派队友，上限 8 + `CICI_TEAM_MAX`）、Computer Use（`window` 工具：常驻 PowerShell UIA 后端 + 树预算/折叠 + 动作后 delta 校验，`/settings` 开关默认关、仅 Windows） | **v0.56.8** |
+| `ctf/` | **CTF 版 Cici**：完整解题 agent —— `cici/`（内核 + 工具 + 驱动/装配 + 供应商 + CLI）+ 14 道题（11 misc + web1 + 2 crypto）+ 技能（内置 `ctf/skills/` + 用户/agent 自写 `~/.cici/skills/`，同名优先）+ MCP 接线；`--multi N` 多 solver 并行（默认关）、`update_tools` / `save_skill`（`/settings` 的 `self_tools` 打开后才挂）、bridge `/model` 运行中换模型、单智能体 bridge/chat 通用工作区对话与自动摘要、TUI `/ctf` 切回 CTF 提示词与工具集（`Kernel.set_system`）、`/settings` 开发者模式 `provider` 工具（拉模型列表 / 写 `.env` 并立即换模型）+ 放开全部权限（`tools/policy.py`：文件可越界/读写 `.env`、子进程继承完整环境变量，仅 TUI 单 agent bridge，默认关）、内核拆 `context.py` / `guards.py`、bridge 拆包 `cli/bridge/`、文档全量勘误、bridge/chat 接 MCP（`--mcp-config` YAML/JSON）、TUI `/mcp` 查询 MCP 状态、TUI `/team` 团队模式（`/settings` 开 Agent Team 即进入；团队规则经 `Kernel.set_system_suffix` 进 system prompt，主 agent 自主用 team_spawn 分派队友，上限 8 + `CICI_TEAM_MAX`）、Computer Use（`window` 工具：常驻 PowerShell UIA 后端 + 树预算/折叠 + 动作后 delta 校验，`/settings` 开关默认关、仅 Windows） | **v0.56.9** |
 | `forensics-kit/` | **取证版 Cici 用的工程包**（美亚杯 / 数证杯电子取证赛道）：MCP 工具层（6 profile / 31 工具）+ 四角色提示词 + 答案格式校验器（精简安装不含：`--with forensics-kit`） | — |
-| `cici_agentui/` | **通用终端聊天前端**（Textual，淡蓝×淡紫）：协议 v1 / Backend 接口 / 适配器（demo、通用 JSONL、cici bridge、hub）/ app / menus / update / widgets；命令 `/settings` `/resume` `/multi` `/team` `/ctf` `/model` `/mcp` `/login` `/update` `/reload`；忙线中可插话（下一步生效）；设置存 `~/.cici_tui_settings.json`（self_tools / team / computer_use / dev / tips）；`/login` 填 URL+key 后自动拉模型清单弹菜单（失败才手输）；输入支持多行（Enter 发送 / Shift+Enter 换行 / 行尾 `\` 续行）；顶栏右上角实时显示思考/输出计时 + 顶栏 `#mode` 当前模式：通用/⚑ CTF（+ 团队/蜂群×N，dev 开时追加 ⚠ 开发者模式）；群聊 `◆ 队友` 发言；图标在 `assets/`（每条版本线一套双色：TUI 淡蓝×淡紫 · Lite 薄荷绿×青 · Hub 玫粉×紫罗 · Sandbox 橙×黄 · core 银灰×靛蓝）；hub 的专用控制台 TUI 在 `cici_agentui/hub_tui/`（`python -m hub_tui`，不改 agentui） | v0.29.0 |
+| `cici_agentui/` | **通用终端聊天前端**（Textual，淡蓝×淡紫）：协议 v1 / Backend 接口 / 适配器（demo、通用 JSONL、cici bridge）/ app / menus / update / widgets；命令 `/settings` `/resume` `/multi` `/team` `/ctf` `/model` `/mcp` `/login` `/update` `/reload`；忙线中可插话（下一步生效）；设置存 `~/.cici_tui_settings.json`（self_tools / team / computer_use / dev / tips）；`/login` 填 URL+key 后自动拉模型清单弹菜单（失败才手输）；输入支持多行（Enter 发送 / Shift+Enter 换行 / 行尾 `\` 续行）；顶栏右上角实时显示思考/输出计时 + 顶栏 `#mode` 当前模式：通用/⚑ CTF（+ 团队/蜂群×N，dev 开时追加 ⚠ 开发者模式）；群聊 `◆ 队友` 发言；图标在 `assets/`（每条版本线一套双色：TUI 淡蓝×淡紫 · Lite 薄荷绿×青 · Sandbox 橙×黄 · core 银灰×靛蓝） | v0.30.0 |
 | [`cici_sandbox/`](cici_sandbox/README.md) | **独立通用沙箱**：一次性 Linux 容器运行 Shell / Python，显式传入文件、按任务导出结果；提供 CLI 与 Python API（可选，不接管 Agent；精简安装不含：`--with cici_sandbox`） | v0.3.0 |
-| [`cici_lite/`](cici_lite/README.md) | **极简单工具 Agent**：只有 bash，长交互式多轮对话、自动压缩、软中断、JSONL 续聊；标准库 REPL + 可选 Textual TUI；`--jsonl` 协议供 hub 当子进程驱动（独立 Lite 版本线；精简安装不含：`--with cici_lite`） | v0.2.0 |
-| [`cici_hub/`](cici_hub/README.md) | **Cici 控制面**：常驻本地 daemon —— 会话子进程（ctf bridge / `cici_lite --jsonl`）、SSE 事件总线、**批量任务队列**（`batch` / `--parallel`，落盘续跑）、治理（`--max-sessions` / `--idle-kill` / `--session-timeout` / `--prune-dead`）、通知（`--notify-webhook` / `--notify-cmd`）、三类产物聚合统计（按 kind/model/挑战/日）、任务看板状态页；发现**外部会话**（TUI/CLI 自己开的 ctf、lite 也能在 hub 看到，只读）；表现层两档：agentui `--adapter hub`（单会话聊天） + `cici_agentui/hub_tui/` 独立控制台（会话/任务总览、批量跑题、新建会话、Enter 接入聊天）（精简安装不含：`--with cici_hub`） | v0.3.1 |
-| `scripts/` | **一键准备 / 启动 / 单行安装器**：`setup.ps1` / `setup.sh` / `start-tui.ps1` / `start-lite.ps1` / `start-hub.ps1` / `install.ps1` / `install.sh`；桌面快捷方式：`Cici TUI.lnk`（装了 `cici_lite` / `cici_hub` 还建 `Cici Lite.lnk` / `Cici Hub.lnk`），各用本线双色 cici 图标（蓝×紫 / 绿×青 / 玫粉×紫罗）；`start-tui.ps1` 自动切进 Windows Terminal（失败降级，`-NoWt` 关）；右键「使用 PowerShell 运行」会自动停住窗口（`-NoPause` 关） | — |
+| [`cici_lite/`](cici_lite/README.md) | **极简单工具 Agent**：只有 bash，长交互式多轮对话、自动压缩、软中断、JSONL 续聊；标准库 REPL + 可选 Textual TUI；`--jsonl` 协议供外部驱动器当子进程（独立 Lite 版本线；精简安装不含：`--with cici_lite`） | v0.2.0 |
+| `scripts/` | **一键准备 / 启动 / 单行安装器**：`setup.ps1` / `setup.sh` / `start-tui.ps1` / `start-lite.ps1` / `install.ps1` / `install.sh`；桌面快捷方式：`Cici TUI.lnk`（装了 `cici_lite` 还建 `Cici Lite.lnk`），各用本线双色 cici 图标（蓝×紫 / 绿×青）；`start-tui.ps1` 自动切进 Windows Terminal（失败降级，`-NoWt` 关）；右键「使用 PowerShell 运行」会自动停住窗口（`-NoPause` 关） | — |
 | `tests/` | **ctf 的测试工具**：626 unittest + 373 pytest + fuzz + 出题/验收脚本 + bench 基线（精简安装不含；`--with tests` / `-With tests` 或 `git sparse-checkout add tests`） | — |
 | `docs/` | **工程文档**：CTF 版 Cici 的 KERNEL / TOOLS / CLI / CHANGELOG / 观察 / 报告 / 审核（精简安装不含：`--with docs`） | — |
 
@@ -30,11 +29,10 @@
 ├── cici_agentui/    通用终端聊天前端（Textual）
 ├── cici_sandbox/    独立通用任务沙箱（Python 标准库 + Docker）
 ├── cici_lite/       极简单工具 bash + 长对话 REPL / 可选 Textual TUI
-├── cici_hub/        Cici 控制面（本地 daemon：会话管理 / SSE / 产物扫描）
-├── scripts/         一键准备 / 启动 / 单行安装器（setup / start-tui / start-lite / start-hub / install）
+├── scripts/         一键准备 / 启动 / 单行安装器（setup / start-tui / start-lite / install）
 ├── tests/           ctf 的测试工具
 ├── docs/            工程文档
-└── CHANGELOG.md     六条版本线的全版本索引
+└── CHANGELOG.md     五条版本线的全版本索引
 ```
 
 ## 一键准备（可选）
@@ -98,22 +96,22 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1
 - 没 git：能跑（手动下 zip 也行），但 `/update` 不可用；启动检查退回「对比远端版本号」提示（`⬆ 有新版本（远端 vX）`），更新只能重新下载；
 - 装 git：Windows <https://git-scm.com/downloads>；Ubuntu/Debian `sudo apt install git`；macOS `xcode-select --install`（或 `brew install git`）。
 - 安装范围：**默认精简**只拉 `ctf` + `cici_agentui`（TUI）+ `scripts`（启动脚本）三件套（约 6MB，整仓库约 17MB）；其余都是可选组件，自己挑：
-  - 可选组件：`cici_lite` / `cici_hub` / `cici_sandbox` / `core`（= `core/Cici-core-v2.0.0`）/ `docs` / `tests` / `forensics-kit`
+  - 可选组件：`cici_lite` / `cici_sandbox` / `core`（= `core/Cici-core-v2.0.0`）/ `docs` / `tests` / `forensics-kit`
   - `--with a,b`（Windows：`-With a,b`）：在精简三件套上追加，如 `bash -s -- --with cici_lite,docs,tests`
   - `--only a,b`（`-Only a,b`）：只装列出的组件（自动补 `ctf` / `cici_agentui` / `scripts`）
   - `--full`（`-Full`）或 `all`：全量（整仓库，关掉 sparse-checkout）
   - `--with-core`（`-WithCore`）：等同 `--with core`（只装 v2 内核 `core/Cici-core-v2.0.0`）
-  - 交互：在终端里直接跑 `install.sh` / `install.ps1` 且不给组件参数时，会打印编号菜单（`[1]` cici_lite … `[7]` forensics-kit）：输入编号（空格 / 逗号分隔，如 `1 3 6`）在精简三件套上追加；`a` = 全量；直接回车 = 默认精简；输错会重问
+  - 交互：在终端里直接跑 `install.sh` / `install.ps1` 且不给组件参数时，会打印编号菜单（`[1]` cici_lite … `[6]` forensics-kit）：输入编号（空格 / 逗号分隔，如 `1 3 5`）在精简三件套上追加；`a` = 全量；直接回车 = 默认精简；输错会重问
   - 装完也能手动补：`git sparse-checkout add cici_lite docs tests`
 - `core/` 与 `core/Cici-core-v2.0.0/` 属开发者向，默认不含；需要时 `--with core` / `--with-core`（`-With core`），或 `git sparse-checkout add core`（只装 v2 内核用 `git sparse-checkout add core/Cici-core-v2.0.0`）。
 
 1. **跑准备脚本**（建 `.venv`、装依赖、生成 `ctf/.env`；默认不跑测试）
    - Linux / WSL：`bash scripts/setup.sh`
    - Windows PowerShell：`powershell -ExecutionPolicy Bypass -File scripts\setup.ps1`
-   - 要跑测试加 `--test` / `-Test`：装了哪些就测哪些 —— 子项目自带测试（agentui / cici_lite / cici_hub / cici_sandbox，目录存在才跑）+ `tests/` 存在时跑 ctf unit/legacy（精简安装没有 `tests/`，提示跳过；要跑先 `--with tests -Test` / `git sparse-checkout add tests`）；任一套失败退出 1
+   - 要跑测试加 `--test` / `-Test`：装了哪些就测哪些 —— 子项目自带测试（agentui / cici_lite / cici_sandbox，目录存在才跑）+ `tests/` 存在时跑 ctf unit/legacy（精简安装没有 `tests/`，提示跳过；要跑先 `--with tests -Test` / `git sparse-checkout add tests`）；任一套失败退出 1
    - 通过判据（退出码 0；没装的组件自然不跑；Docker 未开时 sandbox 的 Docker 集成用例 skip）：
-     - Linux / WSL：unittest `626 OK`、legacy `373 passed`、agentui `177 passed`、cici_lite `27 passed`、cici_hub `15 passed`、cici_sandbox `42 passed / 6 skipped`
-     - Windows：unittest 允许若干 skipped（PTY 类只在 POSIX 跑）、legacy `373 passed`、agentui `177 passed`、cici_lite `27 passed`（无 Textual 时 TUI 用例 skip）、cici_hub `15 passed`、cici_sandbox `48 passed / 2 skipped`（开 Docker Desktop 时）
+     - Linux / WSL：unittest `626 OK`、legacy `373 passed`、agentui `172 passed`、cici_lite `30 passed`、cici_sandbox `42 passed / 6 skipped`
+     - Windows：unittest 允许若干 skipped（PTY 类只在 POSIX 跑）、legacy `373 passed`、agentui `172 passed`、cici_lite `30 passed`（无 Textual 时 TUI 用例 skip）、cici_sandbox `48 passed / 2 skipped`（开 Docker Desktop 时）
    - 之后一律用 `.venv` 里的 python：`.venv/bin/python`（WSL）/ `.venv\Scripts\python.exe`（Windows）
 
 2. **填 API key**（必须向用户要，不要自己编）
@@ -200,23 +198,6 @@ python3 scripts/validate_submit.py data/submit.jsonl
 工具层（`tools/forensics_mcp.py`，MCP server，6 profile / 31 工具）+ 提示词层（`prompts/` 四个角色）
 + 校验层（`scripts/validate_submit.py`）。接入方式见 [`forensics-kit/README.md`](forensics-kit/README.md)。
 
-## cici_hub/ —— 控制面
-
-```bash
-python3 -m cici_hub serve --port 8787            # 起 hub（默认 127.0.0.1；非回环必须 --token）
-python3 -m agentui --adapter hub --hub http://127.0.0.1:8787
-# 带 token：
-python3 -m cici_hub serve --port 8787 --token t0k
-python3 -m agentui --adapter hub --hub http://127.0.0.1:8787 --hub-token t0k
-```
-
-常驻本地 daemon：登记 / 启停被管理的 agent 会话子进程（ctf bridge）、维护 SSE 事件总线
-（事件 = bridge 原始 JSON 行 + `seq`）、只读扫描 `ctf/runs` / `cici_lite/runs` /
-`cici_sandbox/output` 并聚合统计。TUI 的 `--adapter hub` 只做表现层：HTTP 发命令、SSE 收事件，
-复用现有 `translate_line` 与全部命令/组件。安全提示：**能连 hub ≈ 能在你机器上跑命令**
-（bridge 的 bash/exec 是宿主权限）；默认只监听回环，非回环必须设 token。
-详见 [`cici_hub/README.md`](cici_hub/README.md)。
-
 ## cici_agentui/ —— 通用终端聊天前端
 
 ```bash
@@ -226,12 +207,10 @@ python3 -m agentui --demo                       # 内置演示适配器
 # 接 cici bridge（--cwd 指向 ctf/ 以便 import cici）
 python3 -m agentui --adapter cici --cwd ../ctf \
   --backend "python -m cici bridge --workdir ./work --model deepseek-flash"
-# 接 cici_hub daemon（先在仓库根 python -m cici_hub serve）
-python3 -m agentui --adapter hub --hub http://127.0.0.1:8787
 ```
 
 Textual TUI（淡蓝 × 淡紫）。核心只认 protocol 规范化事件，后端经适配器接入
-（`demo` / 通用 `jsonl` / `cici bridge` / `cici_hub`）。详细：[`cici_agentui/README.md`](cici_agentui/README.md)。
+（`demo` / 通用 `jsonl` / `cici bridge`）。详细：[`cici_agentui/README.md`](cici_agentui/README.md)。
 
 ## tests/ —— ctf 的测试工具
 
