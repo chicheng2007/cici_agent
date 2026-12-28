@@ -21,11 +21,17 @@ cd ctf
 python3 -m unittest discover -s ../tests/ctf/unit    # 626 用例（unit/core 166）
 python3 -m pytest ../tests/ctf/legacy -q            # 373 用例
 
-# AgentUI（TUI）：172 用例
+# AgentUI（TUI）：177 用例
 cd ../cici_agentui && python3 -m pytest tests -q
+
+# cici_hub（控制面，离线）：15 用例
+cd .. && python3 -m pytest cici_hub/tests -q
 
 # Cici-core v2.0.0：277 + 11 subtests
 cd ../core/Cici-core-v2.0.0 && PYTHONPATH=. python3 -m pytest tests -q
+
+# Cici Lite：27 条离线用例（无 Textual 时 TUI 用例 skip）
+cd ../.. && python3 -m pytest cici_lite/tests -q
 ```
 
 （legacy 那套从仓库根也能跑：`python3 -m pytest tests/ctf/legacy -q`）

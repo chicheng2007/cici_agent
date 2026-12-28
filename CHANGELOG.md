@@ -1,6 +1,6 @@
 # 版本索引（全版本一览）
 
-四条版本线：**Cici-core**（Python 内核，`core/`）、**CTF 版 Cici**（`ctf/`）、**AgentUI**（`cici_agentui/`）与 **Sandbox**（`cici_sandbox/`）。
+六条版本线：**Cici-core**（Python 内核，`core/`）、**CTF 版 Cici**（`ctf/`）、**AgentUI**（`cici_agentui/`）、**Sandbox**（`cici_sandbox/`）、**Lite**（`cici_lite/`）与 **Hub**（`cici_hub/`）。
 每个版本的完整更新说明见对应变更日志：
 
 - core：[`core/Cici-core-v1.7.1/CHANGELOG.md`](core/Cici-core-v1.7.1/CHANGELOG.md)（收录 0.1.0 → 1.7.1 全部条目）
@@ -9,6 +9,8 @@
 - ctf：[`docs/ctf/CHANGELOG.md`](docs/ctf/CHANGELOG.md)；版本约定见 [`docs/ctf/VERSIONING.md`](docs/ctf/VERSIONING.md)
 - agentui：[`cici_agentui/README.md`](cici_agentui/README.md)；版本号在 `cici_agentui/pyproject.toml` 与 `agentui/__init__.py`
 - sandbox：[`cici_sandbox/CHANGELOG.md`](cici_sandbox/CHANGELOG.md)；版本号在 `cici_sandbox/__init__.py`，tag `sandbox-vX.Y.Z`
+- lite：[`cici_lite/CHANGELOG.md`](cici_lite/CHANGELOG.md)；版本号在 `cici_lite/__init__.py`，tag `lite-vX.Y.Z`
+- hub：[`cici_hub/CHANGELOG.md`](cici_hub/CHANGELOG.md)；版本号在 `cici_hub/__init__.py`，tag `hub-vX.Y.Z`
 
 本文件只列每个版本的一句话摘要，细节以变更日志为准。
 
@@ -175,10 +177,11 @@
 | `0.2.0` | 2026-12-08 | 内核评审（Cici内核评审意见与可行方案.md）落地。骨架未动，只修正确性、返回顺序、 |
 | `0.1.0` | 2026-12-08 | - 内核 cici/core/kernel.py：单线程多轮循环，run(Task) / resume(path) / request_stop() 三个入口。 |
 
-## AgentUI（TUI 线，当前 v0.28.0）
+## AgentUI（TUI 线，当前 v0.29.0）
 
 | 版本 | 日期 | 更新说明 |
 |---|---|---|
+| `0.29.0` | 2026-12-28 | 新增 `adapters/hub.py`（`HubBackend`，`--adapter hub`）：连 `cici_hub` daemon（HTTP 发命令 + SSE 收事件），复用 `cici_bridge.translate_line` 翻译，SSE 断线按 `since` 重连；`--hub` / `--hub-token` / `--session` / `--workspace` / `--hub-kind`；`--adapter hub` 不需要 `--backend`；测试 172 → 177（`test_hub_adapter.py` 5 条）。 |
 | `0.28.0` | 2026-12-28 | 回合 tok/s：`protocol` ask/done data 补可选 `usage`；cici bridge 适配器 `awaiting_input → ask` 透传 usage；`_last_usage` 从 ASK/DONE 取 usage，`_finish_turn` 收尾行追加 `in N / out N / X.X tok/s`（tok/s = completion_tokens / 回合耗时，无 usage 时格式不变）；测试 170 → 172（smoke +2；adapter 断言补 usage）。 |
 | `0.27.2` | 2026-12-27 | 开发者模式进入警告 + 顶栏标记：`_refresh_mode()` 在 `dev` 开时追加红色 `⚠ 开发者模式`（通用/⚑ CTF 与团队/蜂群后）；`_toggle_setting("dev")` 打开时在 transcript 给红字警告（敏感文件 / 越界 / 完整环境变量 / API key 进记录 / 可配供应商，用完在 /settings 关闭），关闭时提示权限恢复默认限制；`on_mount()` 启动即开着则开场提醒一次；测试 168 → 170（smoke +2）。 |
 | `0.27.1` | 2026-12-27 | `/settings` 开发者模式文案改成「放开全部限制：允许 agent 配置供应商（provider 工具）、读写 .env / 密钥等敏感文件、访问工作区外路径、子进程继承完整环境变量（含 API key）；key 会进对话记录，默认关」（配合 ctf v0.55.0 权限放开）；仅文案，测试 168 不变。 |
@@ -240,6 +243,22 @@
 
 ---
 
+## Lite（cici_lite 线，当前 v0.1.0）
+
+| 版本 | 日期 | 更新说明 |
+|---|---|---|
+| `0.1.0` | 2026-12-28 | 新建极简单工具长对话 Agent：只有 bash；v2.0.0 自包含派生内核；多轮历史、自动压缩、Ctrl+C / Esc 软停、JSONL transcript 与 `--continue`；标准库 REPL + 可选单文件 Textual TUI；27 条离线测试。 |
+
+---
+
+## Hub（cici_hub 线，当前 v0.1.0）
+
+| 版本 | 日期 | 更新说明 |
+|---|---|---|
+| `0.1.0` | 2026-12-28 | 新建 Cici 控制面（独立版本线 `hub-v0.1.0`）：常驻本地 daemon，登记 / 启停会话子进程（ctf bridge）、SSE 事件总线（bridge 原始 JSON 行 + seq）、只读扫描 `ctf/runs` / `cici_lite/runs` / `cici_sandbox/output` 与聚合统计；HTTP API + SSE + `/` 极简状态页；非回环 host 无 token 拒绝启动、`/api/*` Bearer 校验、产物白名单与路径穿越拒绝；CLI `serve/list/new/send/interrupt/logs/runs/stats/stop/health/open`；TUI 经 `--adapter hub` 复用；`cici_hub/tests` 15 条（registry / runs / api / bridge adapter / 隔离性）。 |
+
+---
+
 ## 仓库结构（2026-12-17 重组）
 
 仓库根即 `ccagent/`（`.git` 迁入）；项目按目录分。
@@ -250,8 +269,10 @@
 | `core/Cici-core-v2.0.0/` | Cici-core v2.0.0（自主维护，对齐 Pi 风格；原版 v1.7.1 不动） |
 | `ctf/` | CTF 版 Cici（当前 v0.56.0） |
 | `forensics-kit/` | 取证版工程包（MCP 工具层 + 提示词 + 校验器） |
-| `cici_agentui/` | 通用终端聊天前端（Textual，当前 v0.28.0） |
+| `cici_agentui/` | 通用终端聊天前端（Textual，当前 v0.29.0） |
 | `cici_sandbox/` | 独立通用任务沙箱（Docker，当前 v0.3.0） |
+| `cici_lite/` | 极简单工具长对话 Agent（REPL / 可选 Textual TUI，当前 v0.1.0） |
+| `cici_hub/` | Cici 控制面（本地 daemon：会话管理 / SSE / 产物扫描，当前 v0.1.0） |
 | `scripts/` | 一键准备 / 启动 TUI（`setup.ps1` / `start-tui.ps1` / `setup.sh`） |
 | `tests/` | ctf 测试（626 unittest + 373 pytest）+ fuzz + 出题脚本 |
 | `docs/` | 工程文档（KERNEL / TOOLS / CLI / CHANGELOG / GAPS / 观察 / 报告） |

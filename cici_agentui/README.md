@@ -22,6 +22,7 @@ cici_agentui/
 │   ├── adapters/          # 后端翻译层（核心不知道它们的存在）
 │   │   ├── subprocess_jsonl.py  # 通用子进程适配器：任何会说本协议的命令都能接
 │   │   ├── cici_bridge.py       # cici bridge 适配器（--adapter cici）
+│   │   ├── hub.py               # cici_hub daemon 适配器（--adapter hub，HTTP+SSE）
 │   │   └── demo.py              # 回显演示适配器（仅测试/UI 演示）
 │   ├── widgets.py         # 可复用组件：ChatInput（多行输入：Enter 发送 / Shift+Enter 换行 / 行尾 \ 续行 / 粘贴多行，最高 8 行）+ HistoryInput（历史/遮蔽单行，login 用）
 │   ├── theme.tcss         # 淡蓝 #7dd3fc × 淡紫 #c4b5fd 深色主题
@@ -42,7 +43,16 @@ agentui --print-protocol                 # 打印协议文档
 # 接入 cici bridge（默认 cwd 自动指向仓库的 ctf/；--workdir 相对该目录）
 python -m agentui --adapter cici \
   --backend "python -m cici bridge --workdir ./work --model deepseek-flash"
+
+# 接入 cici_hub daemon（先在仓库根 python -m cici_hub serve）
+python -m agentui --adapter hub --hub http://127.0.0.1:8787 \
+  [--hub-token T] [--session s1a2b3c4] [--workspace .] [--hub-kind ctf]
 ```
+
+`--adapter hub` 时 TUI 只做表现层：`HubBackend` 用 HTTP 把命令发给 `cici_hub`
+（`/model`、`/ctf`、`/team`、`/resume`、`/multi`、`/mcp`、`/settings`、`/step`、`esc` 中断等），
+SSE 收事件并复用 `cici_bridge.translate_line` 翻译；SSE 断线 1s 后按 `since=<last>` 重连。
+`--session` 指定会话；缺省自动复用第一个非 dead 会话，没有则新建；`shutdown()` 只关 SSE，不删会话。
 
 ## 命令
 
@@ -212,6 +222,6 @@ AgentUI(backend=MyBackend()).run()
 python -m pytest tests/ -q
 ```
 
-当前 172 条（protocol 20 + adapters 19 + pilot 冒烟 75 + update 8 + commands 13 + envfile 5 + menus 8 + multiline 6 + timer 3 + perf 7 + clipboard 4 + models_fetch 4）。
+当前 177 条（protocol 20 + adapters 19 + hub 5 + pilot 冒烟 75 + update 8 + commands 13 + envfile 5 + menus 8 + multiline 6 + timer 3 + perf 7 + clipboard 4 + models_fetch 4）。
 
 License: MIT，见仓库根 [LICENSE](../LICENSE)。

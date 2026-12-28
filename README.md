@@ -14,8 +14,10 @@
 | `core/Cici-core-v2.0.0/` | **Cici-core v2.0.0（自主维护，对齐 Pi 风格）**（thinking 回传 / `bash`·`read`·`write`·`edit` / 输出 50KB·2000 行 / 分段 prompt；原版 v1.7.1 不动；开发者向 · 一行安装默认不含（`--with-core` 或 `git sparse-checkout add core`）） | **v2.0.0** |
 | `ctf/` | **CTF 版 Cici**：完整解题 agent —— `cici/`（内核 + 工具 + 驱动/装配 + 供应商 + CLI）+ 14 道题（11 misc + web1 + 2 crypto）+ 技能（内置 `ctf/skills/` + 用户/agent 自写 `~/.cici/skills/`，同名优先）+ MCP 接线；`--multi N` 多 solver 并行（默认关）、`update_tools` / `save_skill`（`/settings` 的 `self_tools` 打开后才挂）、bridge `/model` 运行中换模型、单智能体 bridge/chat 通用工作区对话与自动摘要、TUI `/ctf` 切回 CTF 提示词与工具集（`Kernel.set_system`）、`/settings` 开发者模式 `provider` 工具（拉模型列表 / 写 `.env` 并立即换模型）+ 放开全部权限（`tools/policy.py`：文件可越界/读写 `.env`、子进程继承完整环境变量，仅 TUI 单 agent bridge，默认关）、内核拆 `context.py` / `guards.py`、bridge 拆包 `cli/bridge/`、文档全量勘误、bridge/chat 接 MCP（`--mcp-config` YAML/JSON）、TUI `/mcp` 查询 MCP 状态、TUI `/team` 团队模式（`/settings` 开 Agent Team 即进入；团队规则经 `Kernel.set_system_suffix` 进 system prompt，主 agent 自主用 team_spawn 分派队友，上限 8 + `CICI_TEAM_MAX`）、Computer Use（`window` 工具：常驻 PowerShell UIA 后端 + 树预算/折叠 + 动作后 delta 校验，`/settings` 开关默认关、仅 Windows） | **v0.56.0** |
 | `forensics-kit/` | **取证版 Cici 用的工程包**（美亚杯 / 数证杯电子取证赛道）：MCP 工具层（6 profile / 31 工具）+ 四角色提示词 + 答案格式校验器（安装默认不含） | — |
-| `cici_agentui/` | **通用终端聊天前端**（Textual，淡蓝×淡紫）：协议 v1 / Backend 接口 / 适配器（demo、通用 JSONL、cici bridge）/ app / menus / update / widgets；命令 `/settings` `/resume` `/multi` `/team` `/ctf` `/model` `/mcp` `/login` `/update` `/reload`；忙线中可插话（下一步生效）；设置存 `~/.cici_tui_settings.json`（self_tools / team / computer_use / dev / tips）；`/login` 填 URL+key 后自动拉模型清单弹菜单（失败才手输）；输入支持多行（Enter 发送 / Shift+Enter 换行 / 行尾 `\` 续行）；顶栏右上角实时显示思考/输出计时 + 顶栏 `#mode` 当前模式：通用/⚑ CTF（+ 团队/蜂群×N，dev 开时追加 ⚠ 开发者模式）；群聊 `◆ 队友` 发言；图标在 `assets/` | v0.28.0 |
+| `cici_agentui/` | **通用终端聊天前端**（Textual，淡蓝×淡紫）：协议 v1 / Backend 接口 / 适配器（demo、通用 JSONL、cici bridge、hub）/ app / menus / update / widgets；命令 `/settings` `/resume` `/multi` `/team` `/ctf` `/model` `/mcp` `/login` `/update` `/reload`；忙线中可插话（下一步生效）；设置存 `~/.cici_tui_settings.json`（self_tools / team / computer_use / dev / tips）；`/login` 填 URL+key 后自动拉模型清单弹菜单（失败才手输）；输入支持多行（Enter 发送 / Shift+Enter 换行 / 行尾 `\` 续行）；顶栏右上角实时显示思考/输出计时 + 顶栏 `#mode` 当前模式：通用/⚑ CTF（+ 团队/蜂群×N，dev 开时追加 ⚠ 开发者模式）；群聊 `◆ 队友` 发言；图标在 `assets/` | v0.29.0 |
 | [`cici_sandbox/`](cici_sandbox/README.md) | **独立通用沙箱**：一次性 Linux 容器运行 Shell / Python，显式传入文件、按任务导出结果；提供 CLI 与 Python API（可选，不接管 Agent） | v0.3.0 |
+| [`cici_lite/`](cici_lite/README.md) | **极简单工具 Agent**：只有 bash，长交互式多轮对话、自动压缩、软中断、JSONL 续聊；标准库 REPL + 可选 Textual TUI（独立 Lite 版本线） | v0.1.0 |
+| [`cici_hub/`](cici_hub/README.md) | **Cici 控制面**：常驻本地 daemon，登记 / 启停会话子进程（ctf bridge）、SSE 事件总线、只读扫描所有 Cici 产物（`ctf/runs` / `cici_lite/runs` / `cici_sandbox/output`）并聚合统计；HTTP API + 极简状态页；TUI 经 `--adapter hub` 复用 | v0.1.0 |
 | `scripts/` | **一键准备 / 启动 TUI / 单行安装器**：`setup.ps1` / `setup.sh` / `start-tui.ps1` / `install.ps1` / `install.sh`；桌面快捷方式 `Cici TUI.lnk` 带 cici 图标，`start-tui.ps1` 自动切进 Windows Terminal（失败降级，`-NoWt` 关） | — |
 | `tests/` | **ctf 的测试工具**：626 unittest + 373 pytest + fuzz + 出题/验收脚本 + bench 基线（安装默认不含） | — |
 | `docs/` | **工程文档**：CTF 版 Cici 的 KERNEL / TOOLS / CLI / CHANGELOG / 观察 / 报告 / 审核（安装默认不含） | — |
@@ -27,10 +29,12 @@
 ├── forensics-kit/   取证版 Cici 的工具层 + 提示词层
 ├── cici_agentui/    通用终端聊天前端（Textual）
 ├── cici_sandbox/    独立通用任务沙箱（Python 标准库 + Docker）
+├── cici_lite/       极简单工具 bash + 长对话 REPL / 可选 Textual TUI
+├── cici_hub/        Cici 控制面（本地 daemon：会话管理 / SSE / 产物扫描）
 ├── scripts/         一键准备 / 启动 TUI / 单行安装器（setup.ps1 / setup.sh / start-tui.ps1 / install.ps1 / install.sh）
 ├── tests/           ctf 的测试工具
 ├── docs/            工程文档
-└── CHANGELOG.md     四条版本线的全版本索引
+└── CHANGELOG.md     六条版本线的全版本索引
 ```
 
 ## 一键准备（可选）
@@ -155,6 +159,18 @@ python3 -m cici chat --workdir /tmp/work  # 交互式
 常用参数：`--multi N`（多 solver 并行，默认关）、`--steps 0`（不限步数）、`--reasoning-effort low|high|max`、`--temperature <值>`。
 详细：[`ctf/README.md`](ctf/README.md)。
 
+## cici_lite/ —— Lite：单工具长对话
+
+只有 `bash`，支持多轮历史、自动上下文压缩、Ctrl+C / Esc 软停和 JSONL 续聊。默认 REPL 只用标准库；`--tui` 需另装可选依赖 `python3 -m pip install textual`。Lite 不是沙箱，bash 以宿主权限在指定工作区执行。精简安装若没有此目录，先运行 `git sparse-checkout add cici_lite`。
+
+```bash
+python3 -m cici_lite --workdir .
+python3 -m cici_lite --continue runs/lite-20261228-101500.jsonl
+python3 -m cici_lite --tui
+```
+
+详见 [`cici_lite/README.md`](cici_lite/README.md)。
+
 ## cici_sandbox/ —— 独立通用沙箱
 
 在仓库根执行，需 Python ≥ 3.10 和使用 Linux 容器的 Docker。精简安装若没有此目录，可用 `git sparse-checkout add cici_sandbox` 补齐。
@@ -177,6 +193,23 @@ python3 scripts/validate_submit.py data/submit.jsonl
 工具层（`tools/forensics_mcp.py`，MCP server，6 profile / 31 工具）+ 提示词层（`prompts/` 四个角色）
 + 校验层（`scripts/validate_submit.py`）。接入方式见 [`forensics-kit/README.md`](forensics-kit/README.md)。
 
+## cici_hub/ —— 控制面
+
+```bash
+python3 -m cici_hub serve --port 8787            # 起 hub（默认 127.0.0.1；非回环必须 --token）
+python3 -m agentui --adapter hub --hub http://127.0.0.1:8787
+# 带 token：
+python3 -m cici_hub serve --port 8787 --token t0k
+python3 -m agentui --adapter hub --hub http://127.0.0.1:8787 --hub-token t0k
+```
+
+常驻本地 daemon：登记 / 启停被管理的 agent 会话子进程（ctf bridge）、维护 SSE 事件总线
+（事件 = bridge 原始 JSON 行 + `seq`）、只读扫描 `ctf/runs` / `cici_lite/runs` /
+`cici_sandbox/output` 并聚合统计。TUI 的 `--adapter hub` 只做表现层：HTTP 发命令、SSE 收事件，
+复用现有 `translate_line` 与全部命令/组件。安全提示：**能连 hub ≈ 能在你机器上跑命令**
+（bridge 的 bash/exec 是宿主权限）；默认只监听回环，非回环必须设 token。
+详见 [`cici_hub/README.md`](cici_hub/README.md)。
+
 ## cici_agentui/ —— 通用终端聊天前端
 
 ```bash
@@ -186,10 +219,12 @@ python3 -m agentui --demo                       # 内置演示适配器
 # 接 cici bridge（--cwd 指向 ctf/ 以便 import cici）
 python3 -m agentui --adapter cici --cwd ../ctf \
   --backend "python -m cici bridge --workdir ./work --model deepseek-flash"
+# 接 cici_hub daemon（先在仓库根 python -m cici_hub serve）
+python3 -m agentui --adapter hub --hub http://127.0.0.1:8787
 ```
 
 Textual TUI（淡蓝 × 淡紫）。核心只认 protocol 规范化事件，后端经适配器接入
-（`demo` / 通用 `jsonl` / `cici bridge`）。详细：[`cici_agentui/README.md`](cici_agentui/README.md)。
+（`demo` / 通用 `jsonl` / `cici bridge` / `cici_hub`）。详细：[`cici_agentui/README.md`](cici_agentui/README.md)。
 
 ## tests/ —— ctf 的测试工具
 

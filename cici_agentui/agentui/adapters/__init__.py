@@ -5,5 +5,6 @@
 from .subprocess_jsonl import SubprocessJsonlBackend
 from .demo import DemoBackend
 from .cici_bridge import CiciBridgeBackend
+from .hub import HubBackend
 
-__all__ = ["SubprocessJsonlBackend", "DemoBackend", "CiciBridgeBackend"]
+__all__ = ["SubprocessJsonlBackend", "DemoBackend", "CiciBridgeBackend", "HubBackend"]
