@@ -1,6 +1,6 @@
 # Cici Hub
 
-**当前版本 v0.2.0** · [变更日志](CHANGELOG.md) · [返回仓库](../README.md)
+**当前版本 v0.3.0** · [变更日志](CHANGELOG.md) · [返回仓库](../README.md)
 
 `cici_hub` 是 Cici 的**控制面**：一个常驻本地 daemon，负责登记 / 启停被管理的 agent 会话子进程
 （`ctf bridge` 与 `cici_lite --jsonl`）、维护 SSE 事件总线、**批量任务队列（jobs）**、只读扫描所有
@@ -56,9 +56,11 @@ cici_hub/
 ├── runs.py              只读扫描：ctf/runs、cici_lite/runs、cici_sandbox/output + 统计（按 kind/model/挑战/日）
 ├── jobs.py              批量任务队列：Job / JobItem / JobManager（调度线程、事件、落盘续跑）
 ├── notify.py            通知：webhook / 自定义命令（answer / session_end / job_done）
+├── discover.py          外部会话发现：只读扫描 ctf/runs、cici_lite/runs 里 hub 没起的会话（ext:<kind>:<tag>）
+├── discover.py          外部会话发现：只读扫描 ctf/runs、cici_lite/runs 里 hub 没起的会话（ext:<kind>:<tag>）
 ├── web/index.html       状态页 / 任务看板（vanilla JS，每 2s 刷 health/jobs/sessions/stats）
 ├── state/               运行期（.gitignore）：sessions.json、hub.log
-├── tests/               离线测试 37 条（假 bridge / 假 lite / 假适配器；HTTP 用 port=0）
+├── tests/               离线测试 40 条（假 bridge / 假 lite / 假适配器；HTTP 用 port=0）
 ├── README.md  CHANGELOG.md
 └── .gitignore
 ```
@@ -103,7 +105,8 @@ hub 起会话默认 cwd 是仓库的 `ctf/`；`--workspace` 是模板目录，�
 | 方法 路径 | 作用 / 转发到 bridge stdin |
 |---|---|
 | `GET /api/health` | `{ok, version, pid, sessions}` |
-| `GET /api/sessions` | 会话列表（按 `updated_at` 倒序） |
+| `GET /api/sessions[?external=1]` | 会话列表（按 `updated_at` 倒序）；`external=1` 时追加**外部会话**（TUI / CLI 自己起的 `ctf/runs`、`cici_lite/runs`，id=`ext:<kind>:<tag>`，`external:true`，只读） |
+| `GET /api/external/<kind>/<tag>` | 单条外部会话详情（摘要 + 产物文件清单；404 / 400 同 runs） |
 | `POST /api/sessions` | `{kind:"ctf"|"lite", workspace:"…", model?, tools?, multi?, steps?, cost?, seconds?, tag?, task?, ctf?}` → 起 bridge / `cici_lite --jsonl`，回 `{id, tag}`；`task` 给 ctf 走 `--task`、给 lite 建完立刻发 user；`ctf:true` 直接切 CTF 模式；超过 `--max-sessions` → 429 |
 | `GET /api/sessions/<id>` / `DELETE` | 详情 / 发 `{"type":"exit"}`，等 3s 再 kill，标 `dead` |
 | `POST /api/sessions/<id>/messages` | `{text}` → `{"type":"user","text":…}` |
@@ -170,6 +173,8 @@ python3 -m agentui --adapter hub \
   `HubClient`（自己的 urllib 客户端）+ `HubConsoleApp`（左会话表 / 右任务表 / 下细节区；`n` 新会话 `ctf [任务]`、
   `b` 批量跑题 `misc1,misc2 --parallel 2`、Enter 接入聊天或看任务逐项、`c` 取消任务、`d` 删会话、`r` 刷新、`q` 退出）。
   选中会话按 Enter 时退出控制台、用 agentui 现有 `--adapter hub --session <id>` 开聊天窗口，退出聊天回控制台。
+  会话表同时列出**外部会话**（TUI / CLI 自己开的 ctf、lite：状态 `ext·running` / `ext·done` / `ext·idle`，只读：Enter 看摘要与产物文件，`d` 不能删）。
+  会话表同时列出**外部会话**（TUI / CLI 自己开的 ctf、lite：状态 `ext·running` / `ext·done` / `ext·idle`，只读：Enter 看摘要与产物文件，`d` 不能删）。
 
 ## 批量任务（jobs）
 
@@ -220,8 +225,8 @@ python3 -m agentui --adapter hub \
 ## 测试
 
 ```bash
-python3 -m pytest cici_hub/tests -q     # 离线全绿（37 条）
-python3 -m pytest cici_agentui/hub_tui/tests -q   # 控制台 TUI（7 条）
+python3 -m pytest cici_hub/tests -q     # 离线全绿（40 条）
+python3 -m pytest cici_agentui/hub_tui/tests -q   # 控制台 TUI（8 条）
 ```
 
 `tests/` 不真起 ctf bridge：`test_adapters_bridge.py` / `test_lite_adapter.py` 用临时 `cici/__main__.py`、
@@ -231,4 +236,4 @@ webhook / 命令；`test_isolated.py` 确认 hub 只 import 标准库 + 自己�
 
 ## 版本与 tag
 
-版本号在 `cici_hub/__init__.py`；tag：`hub-vX.Y.Z`（当前 `hub-v0.2.0`）。
+版本号在 `cici_hub/__init__.py`；tag：`hub-vX.Y.Z`（当前 `hub-v0.3.0`）。

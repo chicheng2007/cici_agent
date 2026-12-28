@@ -2,7 +2,7 @@
 
 本地运行的 CTF 解题 agent。给它一个题目目录，它自己看文件、跑命令、写脚本、拿 flag。
 
-**当前版本 v0.56.6**（ctf 版 Cici；详见 [`docs/ctf/CHANGELOG.md`](../docs/ctf/CHANGELOG.md)）。
+**当前版本 v0.56.7**（ctf 版 Cici；详见 [`docs/ctf/CHANGELOG.md`](../docs/ctf/CHANGELOG.md)）。
 配套：TUI 前端 `../cici_agentui/`（AgentUI）、Python 内核 `../core/`（v1.7.1 / v2.0.0，见文末相关项目）。
 
 ---
@@ -168,6 +168,6 @@ ctf/
 - `../docs/` —— 工程文档（KERNEL / TOOLS / CLI / CHANGELOG / 观察 / 报告 / 审核 / GAPS）
 
 > 测试：`cd ctf && python3 -m unittest discover -s ../tests/ctf/unit`（626 用例）+
-> `python3 -m pytest ../tests/ctf/legacy -q`（373 用例）；agentui 177、cici_lite 30、cici_hub 37、hub_tui 7、cici_sandbox 42+6 与 core v2 277+11 另见 [`../tests/README.md`](../tests/README.md)。
+> `python3 -m pytest ../tests/ctf/legacy -q`（373 用例）；agentui 177、cici_lite 30、cici_hub 40、hub_tui 8、cici_sandbox 42+6 与 core v2 277+11 另见 [`../tests/README.md`](../tests/README.md)。
 
 License: MIT，见仓库根 [LICENSE](../LICENSE)。

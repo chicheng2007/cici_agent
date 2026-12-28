@@ -1,5 +1,25 @@
 # 变更日志
 
+## [0.3.0] - 2026-12-28
+
+**feat：发现外部会话（TUI / CLI 自己起的 ctf、lite 会话也能在 hub 里看到）**
+
+问题：hub 只认自己登记表（registry）里的会话；直接在 ctf TUI / CLI 里开的会话（`cici bridge` 自己起的 `ctf/runs/<tag>`）、
+`cici_lite` 的 JSONL 对话，在 hub / 控制台里完全看不到 —— 看起来"hub 检测不到 ctf 会话"。
+
+- 新增 `discover.py`：只读扫描 `ctf/runs`、`cici_lite/runs`（复用 `runs.list_runs`），把不在 registry 里的 tag 当外部会话列出：
+  id = `ext:<kind>:<tag>`，带 `external: true`、`kind/tag/challenge/model/steps/cost/ok/reason/files/mtime`；
+  状态：ctf 无 summary 且 120s 内还在写 → `running`；有 summary → `done`；其余（含 lite）→ `idle`（或在写 → `running`）。
+  `discover.find(kind, tag, known_tags=...)` / `parse_external_id("ext:ctf:tag")`。
+- `GET /api/sessions?external=1`（或 `external=true`）：在 registry 会话后面追加外部会话（按更新时间倒序，`limit` 默认 50）；
+  不带参数时行为不变（旧客户端 / 单测兼容）。`GET /api/external/<kind>/<tag>`：单条外部会话详情（404 / 400 校验同 runs）。
+- `cici_agentui/hub_tui/`（控制台）：`HubClient.list_sessions()` 默认带 `?external=1`，`get_external(kind, tag)`；
+  会话表里外部会话状态显示 `ext·running` / `ext·done` / `ext·idle`，顶栏 `会话 N（hub A · 外部 B）`；
+  Enter 在外部会话上 → 细节区只读摘要 + 产物文件清单（不能接入聊天）；`d` 拒绝删除（提示"外部会话只读"）。
+
+测试：`cici_hub/tests` 37 → 40（+ `test_discover.py` 2、`test_jobs_api.py::test_external_sessions_in_api` 1）；
+`cici_agentui/hub_tui/tests` 7 → 8（+ 外部会话只读：`ext·done` 状态 / Enter 详情 / `d` 不删）。
+
 ## [0.2.0] - 2026-12-28
 
 **feat：让 hub 干 TUI 干不了的事 —— 批量任务队列、lite 接入、治理、通知、聚合统计、多端 attach、任务看板**

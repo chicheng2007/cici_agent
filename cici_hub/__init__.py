@@ -4,4 +4,4 @@
 批量任务队列（jobs）、只读扫描所有 Cici 产物、聚合统计、治理（并发上限 / 空闲回收 / 超时）与通知。
 表现层由 cici_agentui（--adapter hub）复用。
 """
-__version__ = "0.2.0"
+__version__ = "0.3.0"

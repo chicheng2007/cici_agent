@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any, Optional
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import __version__, runs
+from . import __version__, discover, runs
 from .adapters import make_adapter
 from .jobs import JOBS_DIR, JOB_FINAL, JobManager
 from .notify import Notifier
@@ -278,9 +278,24 @@ class HubHandler(BaseHTTPRequestHandler):
                     "sessions": len(self.server.registry.sessions),
                 })
             if parts == ["api", "sessions"]:
-                return self._send_json(200, [
-                    _session_dict(s) for s in self.server.registry.list()
-                ])
+                items = [_session_dict(s) for s in self.server.registry.list()]
+                if str(query.get("external") or "").lower() in ("1", "true", "yes"):
+                    known = {s.tag for s in self.server.registry.list()}
+                    try:
+                        limit = int(query.get("limit") or 50)
+                    except ValueError:
+                        limit = 50
+                    items.extend(discover.discover(known_tags=known, limit=limit))
+                return self._send_json(200, items)
+            if len(parts) == 4 and parts[:2] == ["api", "external"]:
+                kind, tag = parts[2], parts[3]
+                if kind not in runs.KINDS:
+                    return self._error(400, f"未知 kind: {kind}")
+                known = {s.tag for s in self.server.registry.list()}
+                row = discover.find(kind, tag, known_tags=known)
+                if row is None:
+                    return self._error(404, "external session not found")
+                return self._send_json(200, row)
             if len(parts) == 3 and parts[:2] == ["api", "sessions"]:
                 return self._get_session(parts[2])
             if len(parts) == 4 and parts[:2] == ["api", "sessions"] and parts[3] == "events":

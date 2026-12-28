@@ -23,6 +23,8 @@ from textual.widgets import DataTable, Footer, Input, Static
 
 from .client import HubClient
 
+EXTERNAL_PREFIX = "ext:"
+
 CSS = """
 Screen { background: #0b0d13; color: #dbe3ff; }
 #top { height: 1; background: #1a1a2e; color: #7dd3fc; padding: 0 1; }
@@ -113,7 +115,7 @@ class HubConsoleApp(App):
         yield Static("cici_hub console", id="top")
         with Horizontal(id="panes"):
             with Vertical(id="left"):
-                yield Static("会话 sessions（s 聚焦 · Enter 接入聊天）", classes="title")
+                yield Static("会话 sessions（s 聚焦 · Enter 接入；ext= 外部只读）", classes="title")
                 yield DataTable(id="sessions", cursor_type="row")
             with Vertical(id="right"):
                 yield Static("批量任务 jobs（j 聚焦 · Enter 看逐项）", classes="title")
@@ -155,10 +157,11 @@ class HubConsoleApp(App):
 
     def _render_top(self) -> None:
         n_run = sum(1 for j in self.jobs if j.get("state") in ("queued", "running"))
+        n_ext = sum(1 for s in self.sessions if s.get("external"))
+        n_hub = len(self.sessions) - n_ext
         dot = "●" if self._connected else "○"
-        line = (f"{dot} {self.client.base_url} · 会话 {len(self.sessions)}（活 "
-                f"{sum(1 for s in self.sessions if s.get('state') != 'dead')}）· 任务 {len(self.jobs)}"
-                f"（进行中 {n_run}）· {time.strftime('%H:%M:%S')}")
+        line = (f"{dot} {self.client.base_url} · 会话 {len(self.sessions)}（hub {n_hub} · 外部 {n_ext}）"
+                f" · 任务 {len(self.jobs)}（进行中 {n_run}）· {time.strftime('%H:%M:%S')}")
         if self._status:
             line += f" · {self._status}"
         self.query_one("#top", Static).update(line)
@@ -168,11 +171,15 @@ class HubConsoleApp(App):
         keep = self._cursor_key(table)
         table.clear()
         for s in self.sessions:
+            state = str(s.get("state") or "")
+            if s.get("external"):
+                state = "ext·" + state
+            sid = str(s.get("id") or "")
             table.add_row(
-                str(s.get("id") or ""), str(s.get("state") or ""), str(s.get("kind") or ""),
+                sid, state, str(s.get("kind") or ""),
                 str(s.get("tag") or ""), str(s.get("model") or "-"),
                 str(s.get("steps") or 0), f"{float(s.get('cost') or 0):.4f}",
-                key=str(s.get("id") or ""),
+                key=sid,
             )
         self._restore_cursor(table, keep)
 
@@ -318,6 +325,25 @@ class HubConsoleApp(App):
                 lines.append(f"  [{it.get('index')}] {it.get('challenge')} {it.get('status')}{tail}")
             self._set_detail("\n".join(lines))
             return
+        if key.startswith(EXTERNAL_PREFIX):
+            # 外部会话（hub 没起它）：只读，看摘要 + 产物文件清单
+            rest = key[len(EXTERNAL_PREFIX):]
+            kind, _sep, tag = rest.partition(":")
+            try:
+                row = await asyncio.to_thread(self.client.get_external, kind, tag)
+            except Exception as exc:  # noqa: BLE001
+                self._set_status(f"取外部会话失败：{exc}")
+                return
+            lines = [f"外部会话（只读）· {row.get('kind')} · {row.get('tag')} · {row.get('state')}",
+                     f"  challenge={row.get('challenge') or '-'}  model={row.get('model') or '-'}"
+                     f"  steps={row.get('steps')}  cost={row.get('cost')}"
+                     f"  ok={row.get('ok')}  reason={row.get('reason')}",
+                     "  （不是 hub 起的会话：不能接入聊天 / 不能删；产物文件：）"]
+            files = row.get("files") or []
+            lines.append("  " + (", ".join(str(f) for f in files[:6]) if files
+                                 else "（没有可列的文件）"))
+            self._set_detail("\n".join(lines))
+            return
         self.exit({"attach": key})
 
     async def action_cancel_job(self) -> None:
@@ -334,6 +360,9 @@ class HubConsoleApp(App):
     async def action_stop_session(self) -> None:
         table = self.query_one("#sessions", DataTable)
         key = self._cursor_key(table)
+        if key and key.startswith(EXTERNAL_PREFIX):
+            self._set_status("外部会话只读（不是 hub 起的，不能删）")
+            return
         if key:
             try:
                 await asyncio.to_thread(self.client.delete_session, key)

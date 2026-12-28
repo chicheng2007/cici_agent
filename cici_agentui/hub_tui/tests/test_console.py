@@ -44,6 +44,10 @@ class FakeHub:
              "model": "m1", "steps": 3, "cost": 0.02},
             {"id": "s2", "state": "dead", "kind": "lite", "tag": "lite-1",
              "model": "m2", "steps": 0, "cost": 0.0},
+            {"id": "ext:ctf:chat-9", "external": True, "state": "done", "kind": "ctf",
+             "tag": "chat-9", "model": "m-ext", "steps": 4, "cost": 0.1,
+             "challenge": "misc1", "ok": True, "reason": "success",
+             "files": ["summary.json", "transcript.jsonl", "writeup.md"]},
         ]
         self.jobs = [
             {"id": "j1", "state": "running", "parallel": 2, "total": 2,
@@ -52,8 +56,12 @@ class FakeHub:
 
     def __call__(self, method, path, body=None):
         self.calls.append((method, path, body))
-        if method == "GET" and path == "/api/sessions":
+        if method == "GET" and path in ("/api/sessions", "/api/sessions?external=1"):
             return self.sessions
+        if method == "GET" and path == "/api/external/ctf/chat-9":
+            return self.sessions[2]
+        if method == "GET" and path.startswith("/api/external/"):
+            return {}
         if method == "GET" and path == "/api/jobs":
             return self.jobs
         if method == "POST" and path == "/api/jobs":
@@ -83,6 +91,10 @@ def test_client_methods(monkeypatch):
     fake = _patch(monkeypatch)
     c = HubClient("http://x:1", workspace="w", model="m0")
     assert c.list_sessions()[0]["id"] == "s1"
+    assert fake.calls[-1] == ("GET", "/api/sessions?external=1", None)
+    assert c.get_external("ctf", "chat-9")["tag"] == "chat-9"
+    c.list_sessions(include_external=False)
+    assert fake.calls[-1] == ("GET", "/api/sessions", None)
     assert c.create_session(kind="ctf", task="解 misc1", ctf=True)["id"] == "snew"
     assert fake.calls[-1] == ("POST", "/api/sessions",
                               {"kind": "ctf", "workspace": "w", "task": "解 misc1", "ctf": True})
@@ -108,11 +120,11 @@ def test_console_lists_sessions_and_jobs(monkeypatch):
 
     async def run():
         async with app.run_test(size=(120, 34)) as pilot:
-            await _wait(lambda: app.query_one("#sessions", DataTable).row_count == 2, pilot)
+            await _wait(lambda: app.query_one("#sessions", DataTable).row_count == 3, pilot)
             assert app.query_one("#jobs", DataTable).row_count == 1
             top = str(app.query_one("#top", Static).render())
-            assert "会话 2" in top and "任务 1" in top
-            assert ("GET", "/api/sessions", None) in fake.calls
+            assert "会话 3" in top and "hub 2" in top and "外部 1" in top and "任务 1" in top
+            assert ("GET", "/api/sessions?external=1", None) in fake.calls
 
     asyncio.run(run())
 
@@ -123,7 +135,7 @@ def test_console_batch_and_new(monkeypatch):
 
     async def run():
         async with app.run_test(size=(120, 34)) as pilot:
-            await _wait(lambda: app.query_one("#sessions", DataTable).row_count == 2, pilot)
+            await _wait(lambda: app.query_one("#sessions", DataTable).row_count == 3, pilot)
             box = app.query_one("#input", Input)
             await pilot.press("b")
             await _wait(lambda: box.has_class("on"), pilot)
@@ -157,7 +169,7 @@ def test_console_attach_detail_cancel_stop(monkeypatch):
 
     async def run():
         async with app.run_test(size=(120, 34)) as pilot:
-            await _wait(lambda: app.query_one("#sessions", DataTable).row_count == 2, pilot)
+            await _wait(lambda: app.query_one("#sessions", DataTable).row_count == 3, pilot)
             await pilot.press("j")
             await pilot.pause()
             await pilot.press("enter")
@@ -199,3 +211,31 @@ def test_agentui_untouched():
     from agentui.adapters.hub import HubBackend
     for attr in ("list_jobs", "list_sessions", "attach_session", "submit_job"):
         assert not hasattr(HubBackend, attr), f"agentui.adapters.hub 不该有 {attr}"
+
+
+def test_console_external_session_readonly(monkeypatch):
+    fake = _patch(monkeypatch)
+    app = HubConsoleApp(HubClient("http://x:1"), refresh_interval=60.0)
+
+    async def run():
+        async with app.run_test(size=(120, 34)) as pilot:
+            await _wait(lambda: app.query_one("#sessions", DataTable).row_count == 3, pilot)
+            table = app.query_one("#sessions", DataTable)
+            await pilot.press("s")
+            await pilot.pause()
+            table.move_cursor(row=2)            # ext:ctf:chat-9
+            await pilot.pause()
+            await pilot.press("enter")
+            await _wait(lambda: "外部会话（只读）" in str(app.query_one("#detail", Static).render()), pilot)
+            detail = str(app.query_one("#detail", Static).render())
+            assert "chat-9" in detail and "summary.json" in detail
+            # d 不能删外部会话
+            await pilot.press("d")
+            await _wait(lambda: "外部会话只读" in str(app.query_one("#hint", Static).render())
+                        or "外部会话只读" in str(app.query_one("#top", Static).render()), pilot)
+            assert not any(c[0] == "DELETE" for c in fake.calls)
+            # 外部会话列表里有 ext· 前缀的状态
+            state_cell = table.get_row_at(2)[1]
+            assert state_cell == "ext·done"
+
+    asyncio.run(run())

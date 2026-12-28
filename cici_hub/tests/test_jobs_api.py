@@ -184,3 +184,47 @@ def test_stats_v2_across_kinds(tmp_path, monkeypatch):
         raise AssertionError("应该拒绝未知 kind")
     except ValueError:
         pass
+
+
+def test_external_sessions_in_api(tmp_path, monkeypatch):
+    import os
+    ctf = tmp_path / "ctf"
+    d = ctf / "runs" / "chat-9"
+    d.mkdir(parents=True)
+    (d / "transcript.jsonl").write_text(
+        json.dumps({"model": "m-ext", "kind": "message"}) + "\n", encoding="utf-8")
+    (d / "summary.json").write_text(json.dumps({
+        "ok": True, "reason": "success", "steps": 4, "cost": 0.1,
+        "model": "m-ext", "challenge": "misc1"}), encoding="utf-8")
+    old = os.path.getmtime(d) - 300
+    os.utime(d, (old, old))
+    lite = tmp_path / "cici_lite"
+    (lite / "runs").mkdir(parents=True)
+    (lite / "runs" / "lite-9.jsonl").write_text(json.dumps({"model": "m-l"}) + "\n",
+                                               encoding="utf-8")
+    monkeypatch.setattr(runs, "CTF_DIR", ctf)
+    monkeypatch.setattr(runs, "LITE_DIR", lite)
+    monkeypatch.setattr(runs, "SANDBOX_DIR", tmp_path / "cici_sandbox")
+
+    srv, reg, base = _hub(tmp_path)
+    try:
+        reg.create(kind="ctf", tag="hub-x", workspace=".", model="m")   # hub 自己起的，不算外部
+        code, items = _call(base, "GET", "/api/sessions?external=1")
+        assert code == 200
+        ids = [i["id"] for i in items]
+        assert ids and any(i.startswith("ext:ctf:") for i in ids)
+        assert any(i == "ext:lite:lite-9" for i in ids)
+        assert not any(":hub-x" in i for i in ids)
+        ext = next(i for i in items if i["id"].startswith("ext:ctf:"))
+        assert ext["external"] is True and ext["ok"] is True and ext["steps"] == 4
+        code, row = _call(base, "GET", f"/api/external/ctf/{ext['tag']}")
+        assert code == 200 and row["tag"] == ext["tag"] and row["external"] is True
+        code, _ = _call(base, "GET", "/api/external/ctf/nope")
+        assert code == 404
+        code, _ = _call(base, "GET", "/api/external/bogus/x")
+        assert code == 400
+        # 默认不带 external（旧客户端兼容）
+        code, plain = _call(base, "GET", "/api/sessions")
+        assert code == 200 and all(not i.get("external") for i in plain)
+    finally:
+        _close(srv)

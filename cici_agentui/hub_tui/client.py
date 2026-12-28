@@ -60,11 +60,17 @@ class HubClient:
             return {"raw": raw}
 
     # ---------- 会话 ----------
-    def list_sessions(self) -> list:
-        data = self._req("GET", "/api/sessions")
+    def list_sessions(self, include_external: bool = True) -> list:
+        path = "/api/sessions?external=1" if include_external else "/api/sessions"
+        data = self._req("GET", path)
         if isinstance(data, dict):
             data = data.get("sessions") or []
         return data if isinstance(data, list) else []
+
+    def get_external(self, kind: str, tag: str) -> dict:
+        """外部会话（hub 没起、磁盘上有产物）的只读详情。"""
+        return self._req("GET", f"/api/external/{urllib.parse.quote(str(kind))}/"
+                                f"{urllib.parse.quote(str(tag))}")
 
     def create_session(self, *, kind: str = "ctf", workspace: Optional[str] = None,
                        model: Optional[str] = None, task: Optional[str] = None,
