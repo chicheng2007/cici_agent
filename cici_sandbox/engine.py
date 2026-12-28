@@ -2,16 +2,24 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
+import sys
 import uuid
+import warnings
 from dataclasses import dataclass
 from pathlib import Path
 
 from . import limits
 from .process import ProcessResult, run_bounded
 
+ROOT = Path(__file__).resolve().parent
+PROFILE = ROOT / 'seccomp.json'
 LABEL = 'io.cici.sandbox=generic-v1'
+_CLI_ENV = frozenset('PATH HOME USER LOGNAME LANG LC_ALL LC_CTYPE TMP TEMP TMPDIR SYSTEMROOT '
+                     'WINDIR USERPROFILE HOMEDRIVE HOMEPATH APPDATA LOCALAPPDATA PROGRAMDATA '
+                     'PROGRAMFILES PATHEXT COMSPEC XDG_RUNTIME_DIR'.split())
 # 即使未传 --env，Docker CLI 也可能从用户配置自动注入带凭据的代理地址。
 _PROXY_KEYS = ('HTTP_PROXY', 'HTTPS_PROXY', 'FTP_PROXY', 'ALL_PROXY', 'NO_PROXY')
 
@@ -27,16 +35,28 @@ class DockerConfig:
     wall_grace_seconds: float = 15
 
     def __post_init__(self) -> None:
-        if not isinstance(self.image, str):
-            raise ValueError('image 必须是本地镜像名')
-        name, sep, tag = self.image.partition(':')
-        components = name.split('/')
-        valid_name = (len(components) <= 5 and all(
-            re.fullmatch(r'[a-z0-9]+(?:[._-][a-z0-9]+)*', part)
-            and part not in ('.', '..') for part in components))
-        valid_tag = not sep or bool(re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}', tag))
-        if not valid_name or not valid_tag or ':' in tag or len(self.image) > 255:
-            raise ValueError('image 必须是本地镜像名，例如 cici-generic-sandbox:local')
+        if (not isinstance(self.executable, str) or not self.executable
+                or any(c.isspace() or ord(c) < 32 for c in self.executable)):
+            raise ValueError('executable 必须是非空且无空白的 Docker 可执行文件名')
+        try:
+            context = Path(self.context).resolve(strict=True)
+        except (OSError, TypeError, RuntimeError) as exc:
+            raise ValueError('无效构建目录') from exc
+        if context != ROOT or not context.is_dir():
+            raise ValueError('构建上下文必须是 cici_sandbox 目录')
+        object.__setattr__(self, 'context', context)
+        if not isinstance(self.image, str) or len(self.image) > 255:
+            raise ValueError('无效镜像名')
+        path = self.image.split('/')
+        if len(path) > 1 and ':' in path[0]:
+            host, _, port = path.pop(0).partition(':')
+            if (not re.fullmatch(r'[a-z0-9]+(?:[.-][a-z0-9]+)*', host)
+                    or not re.fullmatch(r'[0-9]{1,5}', port) or not 1 <= int(port) <= 65535):
+                raise ValueError('无效镜像仓库地址或端口')
+        path[-1], sep, tag = path[-1].partition(':')
+        if (not all(re.fullmatch(r'[a-z0-9]+(?:[._-][a-z0-9]+)*', part) for part in path)
+                or sep and not re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}', tag)):
+            raise ValueError('无效镜像名或标签')
         for value, label, maximum in ((self.work_bytes, 'work_bytes', 1024 ** 3),
                                       (self.temp_bytes, 'temp_bytes', 256 * 1024 ** 2)):
             if type(value) is not int or not 1024 * 1024 <= value <= maximum:
@@ -53,15 +73,25 @@ class DockerConfig:
 def _docker(config: DockerConfig, *args: str, timeout: float = 30,
             input_text: str | None = None, stdout_limit: int | None = None,
             stderr_limit: int | None = None) -> ProcessResult:
-    if not shutil.which(config.executable):
+    executable = shutil.which(config.executable)
+    if not executable:
         raise RuntimeError('未找到 Docker CLI；请安装并启动 Docker Desktop')
     try:
         return run_bounded(
-            [config.executable, *args], input_text=input_text, timeout=timeout,
+            [executable, '--context', 'default', *args], input_text=input_text, timeout=timeout,
+            env={k: v for k, v in os.environ.items() if k.upper() in _CLI_ENV},
             stdout_limit=stdout_limit or limits.DOCKER_STDOUT_BYTES,
             stderr_limit=stderr_limit or limits.DOCKER_STDERR_BYTES)
     except (OSError, ValueError) as exc:
         raise RuntimeError(f'Docker 命令失败：{args[0] if args else ""}: {exc}') from exc
+
+
+def _detail(proc: ProcessResult) -> str:
+    for line in reversed(proc.stderr.splitlines()):
+        line = line.strip()
+        if line and not re.search(r'(^warn(?:ing)?\b|level=warn|^\[warn)', line, re.I):
+            return line[-2000:]
+    return f'Docker exited {proc.returncode}'
 
 
 def image_exists(config: DockerConfig) -> bool:
@@ -70,11 +100,13 @@ def image_exists(config: DockerConfig) -> bool:
     if proc.timed_out:
         raise RuntimeError('Docker 镜像检查超时')
     if proc.returncode:
-        detail = proc.stderr.lower()
-        if 'no such image' in detail or 'not found' in detail or 'does not exist' in detail:
+        detail = _detail(proc)
+        if re.search(r'no such (?:image|object)\b', proc.stderr, re.I):
             return False
-        raise RuntimeError((proc.stderr or f'Docker image inspect exited {proc.returncode}')[-2000:])
-    return bool(proc.stdout.strip())
+        raise RuntimeError(detail)
+    if not proc.stdout.strip() or proc.stdout_truncated:
+        raise RuntimeError('Docker 镜像检查返回空或不完整的 ID')
+    return True
 
 
 def build_image(config: DockerConfig) -> None:
@@ -86,7 +118,7 @@ def build_image(config: DockerConfig) -> None:
                    stdout_limit=limits.DOCKER_STDOUT_BYTES,
                    stderr_limit=limits.DOCKER_STDERR_BYTES)
     if proc.returncode or proc.timed_out:
-        detail = (proc.stderr or proc.stdout or 'Docker build failed')[-3000:]
+        detail = _detail(proc)
         if proc.timed_out:
             detail += '\n[Docker build timed out]'
         if proc.stdout_truncated or proc.stderr_truncated:
@@ -94,30 +126,50 @@ def build_image(config: DockerConfig) -> None:
         raise RuntimeError(detail)
 
 
-def _run_argv(config: DockerConfig, name: str) -> list[str]:
+def _run_argv(config: DockerConfig, name: str, *, profile: bool = True) -> list[str]:
     return [
         config.executable, 'run', '--rm', '--interactive', '--name', name,
-        '--pull=never', '--user=65534:65534', '--log-driver=local',
-        '--log-opt=max-size=1m', '--log-opt=max-file=1',
+        '--pull=never', '--user=0:0', '--log-driver=none', '--ulimit=nproc=128:128',
+        '--cap-drop=ALL', '--cap-add=SETUID', '--cap-add=SETGID',
+        *([f'--security-opt=seccomp={PROFILE}'] if profile and PROFILE.is_file() else []),
         '--label', LABEL, '--hostname', 'cici-sandbox', '--network=none',
         *(f'--env={key}=' for name_key in _PROXY_KEYS for key in (name_key, name_key.lower())),
-        '--read-only', '--cap-drop=ALL', '--security-opt=no-new-privileges',
+        '--read-only', '--security-opt=no-new-privileges',
         '--init', '--pids-limit=64', f'--memory={config.memory}',
         f'--memory-swap={config.memory}', '--cpus=1',
         '--ulimit=nofile=64:64', '--ulimit=fsize=16777216:16777216',
         f'--tmpfs=/tmp:rw,noexec,nosuid,nodev,size={config.temp_bytes},mode=1777',
         f'--tmpfs=/work:rw,noexec,nosuid,nodev,size={config.work_bytes},mode=1777',
-        config.image,
+        # 旧版镜像缺少这个路径，不能在新 root 配置下意外执行旧 worker。
+        '--entrypoint=/usr/local/bin/python', config.image, '-u', '/sandbox/v3/worker.py',
     ]
 
 
-def _remove_container(config: DockerConfig, name: str) -> None:
-    """清理只针对本次生成的名字；不要用清理失败覆盖原始异常。"""
+def _remove_container(config: DockerConfig, name: str) -> bool:
     try:
-        _docker(config, 'rm', '--force', name, timeout=10,
-                stdout_limit=4096, stderr_limit=4096)
+        result = _docker(config, 'rm', '--force', name, timeout=10,
+                         stdout_limit=4096, stderr_limit=4096)
+        return not result.timed_out and (
+            result.returncode == 0 or 'no such container' in result.stderr.lower())
     except RuntimeError:
-        pass
+        return False
+
+
+def _cleanup_note(config: DockerConfig, name: str) -> str:
+    if _remove_container(config, name):
+        return ''
+    return f'；容器 {name} 可能未删除，请执行 docker --context default rm -f {name}'
+
+
+def _profile_rejected(proc: ProcessResult) -> bool:
+    # 只允许 Docker 明确在启动前拒绝 profile 的情况重试，绝不重放已执行任务。
+    if proc.returncode != 125 or proc.stdout or proc.timed_out or proc.stderr_truncated:
+        return False
+    detail = proc.stderr.lower()
+    return 'seccomp' in detail and any(token in detail for token in (
+        'not supported', 'unsupported', 'not enabled', 'invalid seccomp profile',
+        'failed to load seccomp', 'error loading seccomp', 'error installing seccomp',
+        'error parsing seccomp', 'cannot load seccomp', 'unknown syscall'))
 
 
 def run_job(config: DockerConfig, job: dict, *, timeout: float) -> dict:
@@ -126,23 +178,43 @@ def run_job(config: DockerConfig, job: dict, *, timeout: float) -> dict:
         raise ValueError('任务请求超过协议上限')
     if not image_exists(config):
         raise RuntimeError(f'Docker 镜像 {config.image!r} 不存在；先执行 build 或在 run 后加 --build')
-    name = 'cici-sbox-' + uuid.uuid4().hex[:20]
-    try:
-        proc = _docker(config, *_run_argv(config, name)[1:],
-                       timeout=min(limits.MAX_SECONDS, timeout) + config.wall_grace_seconds,
-                       input_text=payload, stdout_limit=limits.REPLY_BYTES)
-    except (KeyboardInterrupt, RuntimeError):
-        _remove_container(config, name)
-        raise
-    if proc.timed_out:
-        _remove_container(config, name)
-        raise RuntimeError(f'Docker 响应超时，已请求删除容器 {name}')
-    if proc.returncode:
-        detail = proc.stderr.strip() or f'Docker exited {proc.returncode}'
-        suffix = '（Docker 日志已截断）' if proc.stderr_truncated else ''
-        raise RuntimeError(detail[-3000:] + suffix)
+    deadline = min(limits.MAX_SECONDS, timeout) + max(1.0, config.wall_grace_seconds)
+    profile = PROFILE.is_file()
+    if not profile:
+        warnings.warn('未找到 seccomp.json，使用 Docker 默认策略', RuntimeWarning)
+    while True:
+        name = 'cici-sbox-' + uuid.uuid4().hex[:20]
+        try:
+            proc = _docker(config, *_run_argv(config, name, profile=profile)[1:],
+                           timeout=deadline, input_text=payload, stdout_limit=limits.REPLY_BYTES)
+        except KeyboardInterrupt as exc:
+            note = _cleanup_note(config, name)
+            if note:
+                print(note, file=sys.stderr)
+                raise KeyboardInterrupt('运行中断' + note) from exc
+            raise
+        except RuntimeError as exc:
+            raise RuntimeError(str(exc) + _cleanup_note(config, name)) from exc
+        if proc.timed_out:
+            raise RuntimeError('Docker 响应超时' + _cleanup_note(config, name))
+        if profile and _profile_rejected(proc):
+            note = _cleanup_note(config, name)
+            if note:
+                raise RuntimeError(_detail(proc) + note)
+            warnings.warn('Docker 拒绝附加 seccomp 配置，改用默认策略重试一次', RuntimeWarning)
+            profile = False
+            continue
+        break
     if proc.stdout_truncated:
         raise RuntimeError('沙箱响应被截断，拒绝解析或导出')
+    if proc.returncode in (137, 143) and not proc.stdout.strip():
+        reason = '可能 OOM 或 SIGKILL' if proc.returncode == 137 else '可能收到 SIGTERM'
+        return {'exit_code': proc.returncode, 'timed_out': False, 'truncated': False,
+                'stdout': '', 'stderr': '', 'files': {},
+                'error': f'容器被强制终止（{reason}；exit {proc.returncode}）'}
+    if proc.returncode:
+        suffix = '（Docker 日志已截断）' if proc.stderr_truncated else ''
+        raise RuntimeError(_detail(proc) + suffix + _cleanup_note(config, name))
     try:
         result = json.loads(proc.stdout)
     except (ValueError, RecursionError) as exc:

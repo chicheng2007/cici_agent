@@ -7,43 +7,12 @@ import stat
 import tempfile
 from pathlib import Path
 
-from .limits import INPUT_BYTES, MAX_FILES
-
-_RESERVED = {'CON', 'PRN', 'AUX', 'NUL', 'CONIN$', 'CONOUT$'} | {
-    stem + n for stem in ('COM', 'LPT') for n in '0123456789¹²³'
-}
+from .limits import INPUT_BYTES
+from .filenames import names_for, relative_name
 
 ROOT = Path(__file__).resolve().parent
 INPUT = ROOT / 'input'
 OUTPUT = ROOT / 'output'
-
-
-def relative_name(raw: str, *, what: str) -> str:
-    if not isinstance(raw, str) or not raw or len(raw.encode('utf-8')) > 512:
-        raise ValueError(f'{what}路径必须是 1–512 字节的字符串')
-    name = raw.replace('\\', '/')
-    for part in name.split('/'):
-        if (not part or part in ('.', '..') or part.endswith((' ', '.'))
-                or len(part.encode('utf-8')) > 255
-                or any(c in '<>:"|?*' or ord(c) < 32 for c in part)
-                or part.split('.', 1)[0].rstrip().upper() in _RESERVED):
-            raise ValueError(f'{what}包含不支持的路径段：{part!r}')
-    return name
-
-
-def names_for(paths: list[str] | None, what: str) -> list[str]:
-    if paths is None:
-        return []
-    if not isinstance(paths, (tuple, list)) or len(paths) > MAX_FILES:
-        raise ValueError(f'{what}须为列表，最多 {MAX_FILES} 个文件')
-    result = [relative_name(x, what=what) for x in paths]
-    seen: set[str] = set()
-    for name in result:
-        key = name.casefold()
-        if key in seen or any(key.startswith(x + '/') or x.startswith(key + '/') for x in seen):
-            raise ValueError(f'{what}文件名重复或目录冲突：{name}')
-        seen.add(key)
-    return result
 
 
 def _plain(path: Path) -> os.stat_result:
@@ -100,17 +69,58 @@ def _open_regular_input(name: str) -> int:
     return fd
 
 
-def read_inputs(names: list[str]) -> dict[str, bytes]:
+def _consume(name: str, original: os.stat_result) -> None:
+    # 仅删除刚读到的同一普通文件；不跟随被调换的中间目录链接。
+    parts = name.split('/')
+    if os.name != 'nt' and os.unlink in os.supports_dir_fd and hasattr(os, 'O_NOFOLLOW'):
+        flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+        parent = os.open(INPUT, flags)
+        try:
+            for part in parts[:-1]:
+                child = os.open(part, flags, dir_fd=parent)
+                os.close(parent)
+                parent = child
+            current = os.stat(parts[-1], dir_fd=parent, follow_symlinks=False)
+            if not _unchanged(original, current):
+                raise ValueError('输入已变化，取消删除：' + name)
+            os.unlink(parts[-1], dir_fd=parent)
+        finally:
+            os.close(parent)
+    else:
+        path = INPUT
+        _plain(path)
+        for part in parts:
+            path /= part
+            current = _plain(path)
+        if not _unchanged(original, current):
+            raise ValueError('输入已变化，取消删除：' + name)
+        path.unlink()
+
+
+def _unchanged(before: os.stat_result, after: os.stat_result) -> bool:
+    return (stat.S_ISREG(after.st_mode) and after.st_nlink == 1
+            and _identity(before) == _identity(after)
+            and before.st_mtime_ns == after.st_mtime_ns and before.st_size == after.st_size)
+
+
+def read_inputs(names: list[str], *, consume: bool = False) -> dict[str, bytes]:
     result: dict[str, bytes] = {}
     left = INPUT_BYTES
-    for name in names:
+    snapshots = {}
+    for name in names_for(names, '输入'):
+        if consume and name.split('/')[-1].casefold() == '.gitkeep':
+            raise ValueError('不能消费 .gitkeep')
         fd = _open_regular_input(name)
         with os.fdopen(fd, 'rb') as stream:
+            snapshots[name] = os.fstat(fd)
             data = stream.read(left + 1)
         left -= len(data)
         if left < 0:
             raise ValueError('输入超过 8 MiB')
         result[name] = data
+    if consume:
+        for name, snapshot in snapshots.items():
+            _consume(name, snapshot)
     return result
 
 
@@ -121,7 +131,14 @@ def publish(run_id: str, files: dict[str, bytes]) -> None:
             or len(run_id) != 32):
         raise ValueError('invalid run id')
     OUTPUT.mkdir(mode=0o700, exist_ok=True)
-    _plain(OUTPUT)
+    if not stat.S_ISDIR(_plain(OUTPUT).st_mode):
+        raise ValueError('output/ 必须为普通目录')
+    if os.name != 'nt':
+        fd = os.open(OUTPUT, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            os.fchmod(fd, 0o700)
+        finally:
+            os.close(fd)
     # 新建私有暂存目录，整批成功再在同一文件系统上改名。Windows 不支持 dir_fd。
     stage = Path(tempfile.mkdtemp(prefix='.partial-', dir=OUTPUT))
     try:

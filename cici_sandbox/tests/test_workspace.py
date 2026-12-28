@@ -63,8 +63,8 @@ class TestCommandValidation(unittest.TestCase):
                 build_argv(name, 'python')
 
     def test_timeout_is_bounded_and_rejects_nonfinite(self):
-        self.assertEqual(check_timeout('0.5'), 0.5)
-        for value in (0, -1, 60.1, float('inf'), float('nan'), True):
+        self.assertEqual(check_timeout(0.5), 0.5)
+        for value in (0, -1, 60.1, float('inf'), float('nan'), True, '1'):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 check_timeout(value)
 
@@ -123,7 +123,7 @@ class TestRunnerProtocol(unittest.TestCase):
         self.assertIn('--pull=never', argv)
         self.assertTrue(any(x.startswith('--tmpfs=/work:') for x in argv))
         self.assertFalse(any(x.startswith('-v') or x == '--privileged' for x in argv))
-        self.assertEqual(argv[-1], DockerConfig.image)
+        self.assertEqual(argv[-3:], [DockerConfig.image, '-u', '/sandbox/v3/worker.py'])
 
     def test_publish_keeps_runs_separate(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -3,3 +3,5 @@
 !worker.py
 !limits.py
 !process.py
+!filenames.py
+!isolation.py

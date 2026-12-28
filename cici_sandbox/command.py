@@ -21,7 +21,7 @@ def build_argv(command: str, language: str = "shell") -> list[str]:
 
 
 def check_timeout(value: float) -> float:
-    if isinstance(value, bool):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise ValueError("timeout 必须是秒数")
     try:
         seconds = float(value)

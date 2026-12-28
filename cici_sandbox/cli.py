@@ -5,6 +5,7 @@ import argparse
 import json
 import sys
 
+from .cleanup import clean
 from .engine import DockerConfig, build_image
 from .paths import OUTPUT
 from .runner import run_once
@@ -32,6 +33,11 @@ def _parser() -> argparse.ArgumentParser:
                      help='仅成功时导出 work/ 下一个普通文件到 output/<run-id>/，可重复')
     run.add_argument('--timeout', type=float, default=30, help='容器内任务超时，0.1–60 秒')
     run.add_argument('--build', action='store_true', help='本次任务前重新构建镜像')
+    run.add_argument('--consume', action='store_true', help='读完全部输入后删除对应宿主文件，失败不恢复')
+    purge = sub.add_parser('clean', help='清理暂存文件，必须指定 --input 或 --output')
+    purge.add_argument('--input', action='store_true', help='清理 input/ 内的普通文件')
+    purge.add_argument('--output', action='store_true', help='清理已发布的输出任务目录')
+    purge.add_argument('--older-than', type=float, metavar='DAYS', help='只清理超过指定天数的文件或任务')
     return parser
 
 
@@ -39,6 +45,10 @@ def main(argv: list[str] | None = None) -> int:
     parser = _parser()
     args = parser.parse_args(argv)
     try:
+        if args.action == 'clean':
+            removed = clean(inputs=args.input, outputs=args.output, older_than=args.older_than)
+            print(json.dumps({'removed': removed}))
+            return 0
         config = DockerConfig(image=args.image)
         if args.action == 'build':
             build_image(config)
@@ -47,7 +57,9 @@ def main(argv: list[str] | None = None) -> int:
         result = run_once(args.command, language=args.language,
                           files=args.files, exports=args.exports,
                           timeout=args.timeout, config=config,
-                          build=args.build)
+                          build=args.build, consume=args.consume)
+    except KeyboardInterrupt:
+        return 130
     except (OSError, ValueError, RuntimeError) as exc:
         print(f'沙箱错误：{exc}', file=sys.stderr)
         return 2

@@ -228,10 +228,11 @@
 
 ---
 
-## 沙箱 Sandbox（cici_sandbox 线，当前 v0.2.0）
+## 沙箱 Sandbox（cici_sandbox 线，当前 v0.3.0）
 
 | 版本 | 日期 | 更新说明 |
 |---|---|---|
+| `0.3.0` | 2026-12-28 | 分离 worker 与任务身份，增加 seccomp 策略、输入消费与按天清理；截断判失败，改进 Docker 报错与清理反馈。需重建镜像。 |
 | `0.2.0` | 2026-12-27 | 增加有界 Docker 管道处理、输出超限校验、image / memory 配置校验、无网络本地镜像执行、进程中断回收与输入路径竞态检查；新增 19 条测试（共 32 条，含 1 条可选 Docker 集成用例）。 |
 | `0.1.0` | 2026-12-27 | 独立通用 Docker 任务沙箱（新版本线）：一次性运行 Shell/Python（`python -m cici_sandbox build|run` 或 `from cici_sandbox import run_once`）；断网 `--network=none`、只读 rootfs、`--cap-drop=ALL`、`no-new-privileges`、pids/memory/cpu/ulimit 限制、`/work`+`/tmp` tmpfs 不挂宿主目录；输入只从 `input/` 显式选取（`--file`），只在零退出时把清单里的普通文件导出到 `output/<run_id>/`；worker 用 `dir_fd`+`O_NOFOLLOW` 落盘，JSON 协议有界（8MB 输入 / 4MB 导出 / 128KB 流 / 0.1–60s）；宿主仅依赖标准库 + Docker CLI，不导入 Cici；`cici_sandbox/tests` 13 条（12 纯函数 + 1 Docker 集成 skip）。 |
 
@@ -248,7 +249,7 @@
 | `ctf/` | CTF 版 Cici（当前 v0.55.0） |
 | `forensics-kit/` | 取证版工程包（MCP 工具层 + 提示词 + 校验器） |
 | `cici_agentui/` | 通用终端聊天前端（Textual，当前 v0.27.2） |
-| `cici_sandbox/` | 独立通用任务沙箱（Docker，当前 v0.2.0） |
+| `cici_sandbox/` | 独立通用任务沙箱（Docker，当前 v0.3.0） |
 | `scripts/` | 一键准备 / 启动 TUI（`setup.ps1` / `start-tui.ps1` / `setup.sh`） |
 | `tests/` | ctf 测试（624 unittest + 373 pytest）+ fuzz + 出题脚本 |
 | `docs/` | 工程文档（KERNEL / TOOLS / CLI / CHANGELOG / GAPS / 观察 / 报告） |

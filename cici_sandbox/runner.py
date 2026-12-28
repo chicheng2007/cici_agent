@@ -26,12 +26,16 @@ class SandboxResult:
 
     @property
     def ok(self) -> bool:
-        return self.error is None and not self.timed_out and self.exit_code == 0
+        return not self.truncated and not self.timed_out and self.error is None and self.exit_code == 0
 
 
 def _decode_files(raw: object) -> dict[str, bytes]:
     if not isinstance(raw, dict) or len(raw) > MAX_FILES:
         raise RuntimeError('沙箱返回了无效的导出清单')
+    try:
+        names_for(list(raw), '导出')
+    except ValueError as exc:
+        raise RuntimeError('无效或冲突的导出路径') from exc
     files: dict[str, bytes] = {}
     total = 0
     for name, encoded in raw.items():
@@ -52,11 +56,12 @@ def _decode_files(raw: object) -> dict[str, bytes]:
 def run_once(command: str, *, language: str = 'shell',
              files: list[str] | None = None, exports: list[str] | None = None,
              timeout: float = 30, config: DockerConfig | None = None,
-             build: bool = False) -> SandboxResult:
+             build: bool = False, consume: bool = False) -> SandboxResult:
     """执行一次临时任务。
 
     输入只能从 ``input/`` 显式选取；容器网络关闭，工作区和临时目录是限量 tmpfs，
-    只在零退出时把显式声明的普通文件写入 ``output/<run_id>/``。
+    consume=True 时读完全部输入立即删除宿主副本，任务失败不恢复。
+    只在零退出、未截断时把显式声明的普通文件写入 ``output/<run_id>/``。
     """
     cfg = config or DockerConfig()
     seconds = check_timeout(timeout)
@@ -65,7 +70,9 @@ def run_once(command: str, *, language: str = 'shell',
     export_names = names_for(exports, '导出')
     if language == 'python' and relative_name(command, what='脚本') not in input_names:
         raise ValueError('请通过 --file 或 files 显式指定 Python 脚本')
-    selected = read_inputs(input_names)
+    if type(consume) is not bool:
+        raise ValueError('consume 必须是布尔值')
+    selected = read_inputs(input_names, consume=True) if consume else read_inputs(input_names)
     if build:
         build_image(cfg)
     job = {
@@ -92,7 +99,7 @@ def run_once(command: str, *, language: str = 'shell',
     if not isinstance(packed, dict) or set(packed) - set(export_names):
         raise RuntimeError('沙箱导出清单无效或包含未请求的路径')
     published = ()
-    if error is None and not raw['timed_out'] and raw['exit_code'] == 0:
+    if error is None and not raw['timed_out'] and not raw['truncated'] and raw['exit_code'] == 0:
         missing = set(export_names) - set(packed)
         if missing:
             error = '声明的导出文件缺失：' + ', '.join(sorted(missing))

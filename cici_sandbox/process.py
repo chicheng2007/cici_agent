@@ -7,7 +7,7 @@ import subprocess
 import threading
 import time
 from dataclasses import dataclass
-from typing import Sequence
+from typing import Callable, Mapping, Sequence
 
 
 @dataclass(frozen=True)
@@ -75,7 +75,10 @@ def _wait_unreaped(proc: subprocess.Popen, timeout: float) -> bool:
 
 
 def run_bounded(argv: Sequence[str], *, input_text: str | None = None,
-                cwd: str | None = None,
+                cwd: str | None = None, env: Mapping[str, str] | None = None,
+                user: int | None = None, group: int | None = None,
+                extra_groups: Sequence[int] | None = None,
+                terminate_group: Callable[[subprocess.Popen], None] | None = None,
                 timeout: float, stdout_limit: int, stderr_limit: int) -> ProcessResult:
     """启动 argv；两路输出始终排空，但缓冲至多为调用者给定上限。"""
     if (not isinstance(timeout, (int, float)) or isinstance(timeout, bool)
@@ -83,7 +86,8 @@ def run_bounded(argv: Sequence[str], *, input_text: str | None = None,
         raise ValueError('timeout 必须在 0–300 秒内，输出上限必须大于零')
     payload = input_text.encode('utf-8') if input_text is not None else None
     proc = subprocess.Popen(
-        list(argv), cwd=cwd,
+        list(argv), cwd=cwd, env=env,
+        user=user, group=group, extra_groups=extra_groups,
         stdin=subprocess.PIPE if payload is not None else subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -119,7 +123,7 @@ def run_bounded(argv: Sequence[str], *, input_text: str | None = None,
         timed_out = not _wait_unreaped(proc, float(timeout))
     finally:
         # 支持 WNOWAIT 的平台先回收同组后台任务，再回收组长。
-        _kill_group(proc)
+        (terminate_group or _kill_group)(proc)
         try:
             proc.wait(timeout=2)
         except subprocess.TimeoutExpired as exc:

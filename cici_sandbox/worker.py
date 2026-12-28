@@ -6,13 +6,14 @@ import json
 import os
 import stat
 import sys
-from pathlib import PurePosixPath
 
 if __package__:
-    from . import limits
+    from . import limits, isolation
+    from .filenames import relative_name, names_for
     from .process import run_bounded
 else:
-    import limits
+    import limits, isolation
+    from filenames import relative_name, names_for
     from process import run_bounded
 
 WORK = '/work'
@@ -20,23 +21,11 @@ _DIR = os.O_RDONLY | getattr(os, 'O_DIRECTORY', 0) | getattr(os, 'O_NOFOLLOW', 0
 _FILE = os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_NONBLOCK', 0)
 
 
-_RESERVED = {'CON', 'PRN', 'AUX', 'NUL', 'CONIN$', 'CONOUT$'} | {
-    stem + n for stem in ('COM', 'LPT') for n in '0123456789¹²³'
-}
-
-
 def _name(raw: str) -> str:
-    if (not isinstance(raw, str) or not raw or '\x00' in raw or '\\' in raw
-            or raw.startswith('/') or len(raw.encode('utf-8')) > 512):
-        raise ValueError('invalid relative path')
-    parts = raw.split('/')
-    for part in parts:
-        if (not part or part in ('.', '..') or part.endswith((' ', '.'))
-                or len(part.encode('utf-8')) > 255
-                or any(c in '<>:"|?*' or ord(c) < 32 for c in part)
-                or part.split('.', 1)[0].rstrip().upper() in _RESERVED):
-            raise ValueError('invalid relative path')
-    return str(PurePosixPath(*parts))
+    name = relative_name(raw, what='worker')
+    if raw != name:
+        raise ValueError('worker expects canonical POSIX paths')
+    return name
 
 
 def _parent_fd(name: str, *, create: bool) -> tuple[int, str]:
@@ -62,16 +51,12 @@ def _parent_fd(name: str, *, create: bool) -> tuple[int, str]:
 def _write_inputs(files: object) -> None:
     if not isinstance(files, dict) or len(files) > limits.MAX_FILES:
         raise ValueError('invalid input file list')
-    seen: set[str] = set()
+    names_for(list(files), '输入')
     total = 0
     for raw, encoded in files.items():
         name = _name(raw)
-        key = name.casefold()
-        if not isinstance(encoded, str) or key in seen:
-            raise ValueError('invalid or duplicate input path')
-        if any(key.startswith(x + '/') or x.startswith(key + '/') for x in seen):
-            raise ValueError('conflicting input paths')
-        seen.add(key)
+        if not isinstance(encoded, str):
+            raise ValueError('invalid input data')
         data = base64.b64decode(encoded, validate=True)
         total += len(data)
         if total > limits.INPUT_BYTES:
@@ -90,15 +75,10 @@ def _collect(names: object) -> dict[str, str]:
     if not isinstance(names, list) or len(names) > limits.MAX_FILES:
         raise ValueError('invalid export file list')
     files: dict[str, str] = {}
-    keys: set[str] = set()
+    names_for(names, '导出')
     total = 0
     for raw in names:
         name = _name(raw)
-        key = name.casefold()
-        if (key in keys or any(key.startswith(old + '/') or old.startswith(key + '/')
-                               for old in keys)):
-            raise ValueError('duplicate or conflicting export path')
-        keys.add(key)
         parent, leaf = _parent_fd(name, create=False)
         try:
             fd = os.open(leaf, _FILE, dir_fd=parent)
@@ -125,12 +105,18 @@ def run(job: object) -> dict:
     if (not isinstance(argv, list) or not argv or len(argv) > 32
             or any(not isinstance(x, str) or '\x00' in x for x in argv)):
         raise ValueError('invalid command argv')
-    if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not limits.MIN_SECONDS <= timeout <= limits.MAX_SECONDS:
+    if (isinstance(timeout, bool) or not isinstance(timeout, (int, float))
+            or not limits.MIN_SECONDS <= timeout <= limits.MAX_SECONDS):
         raise ValueError('invalid timeout')
 
-    os.umask(0o077)
-    _write_inputs(job.get('files', {}))
+    if not isinstance(exports, list):
+        raise ValueError('invalid export list')
+    names_for(exports, '导出')
+    with isolation.task_filesystem():
+        _write_inputs(job.get('files', {}))
     proc = run_bounded(argv, cwd=WORK, timeout=timeout,
+                       user=isolation.TASK_ID, group=isolation.TASK_ID, extra_groups=(),
+                       terminate_group=isolation.stop_task,
                        stdout_limit=limits.STREAM_BYTES, stderr_limit=limits.STREAM_BYTES)
     result = {
         'exit_code': proc.returncode,
@@ -140,9 +126,10 @@ def run(job: object) -> dict:
         'stderr': proc.stderr,
         'files': {},
     }
-    if not proc.timed_out and proc.returncode == 0:
+    if not proc.timed_out and not result['truncated'] and proc.returncode == 0:
         try:
-            result['files'] = _collect(exports)
+            with isolation.task_filesystem():
+                result['files'] = _collect(exports)
         except (ValueError, OSError) as exc:
             result['error'] = f'export: {exc}'
     encoded_size = len(json.dumps(result, ensure_ascii=False).encode('utf-8'))
@@ -153,6 +140,7 @@ def run(job: object) -> dict:
 
 def main() -> int:
     try:
+        isolation.harden_worker()
         data = sys.stdin.buffer.read(limits.REQUEST_BYTES + 1)
         if len(data) > limits.REQUEST_BYTES:
             raise ValueError('request limit exceeded')
