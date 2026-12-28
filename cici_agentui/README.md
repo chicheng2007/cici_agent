@@ -212,6 +212,6 @@ AgentUI(backend=MyBackend()).run()
 python -m pytest tests/ -q
 ```
 
-当前 170 条（protocol 20 + adapters 19 + pilot 冒烟 73 + update 8 + commands 13 + envfile 5 + menus 8 + multiline 6 + timer 3 + perf 7 + clipboard 4 + models_fetch 4）。
+当前 172 条（protocol 20 + adapters 19 + pilot 冒烟 75 + update 8 + commands 13 + envfile 5 + menus 8 + multiline 6 + timer 3 + perf 7 + clipboard 4 + models_fetch 4）。
 
 License: MIT，见仓库根 [LICENSE](../LICENSE)。

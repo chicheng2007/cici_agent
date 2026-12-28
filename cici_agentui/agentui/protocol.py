@@ -8,8 +8,8 @@
   assistant  助手文本分片      data: {"text": str, "speaker": str?}   —— speaker 为群聊队友（如 recon#0），无则主 agent 流式回复
   tool       工具调用          data: {"name": str, "brief": str, "speaker": str?}
   status     状态/信息行       data: {"text": str}
-  ask        后端询问用户      data: {"text": str}
-  done       本回合结束        data: {"reason": str}
+  ask        后端询问用户      data: {"text": str, "usage": {…}?}（usage 可选：本回合 tokens 汇总）
+  done       本回合结束        data: {"reason": str, "usage": {…}?}（usage 可选：prompt_tokens / completion_tokens 等）
   error      错误              data: {"text": str}
   tools      当前工具集        data: {"tools": [str]}（bridge 发出，TUI 落盘给下个会话）
   user_input 插话已插入对话    data: {"text": str}（内核 _drain_inbox 收进 inbox 后发出）

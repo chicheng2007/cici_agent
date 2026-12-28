@@ -53,10 +53,11 @@
 | `0.2.0` | 2026-12-08 | 内核评审（Cici内核评审意见与可行方案.md）落地。骨架未动，只修正确性、返回顺序、 |
 | `0.1.0` | 2026-12-08 | - 内核 cici/core/kernel.py：单线程多轮循环，run(Task) / resume(path) / request_stop() 三个入口。 |
 
-## CTF 版 Cici（agent 线，当前 v0.55.0）
+## CTF 版 Cici（agent 线，当前 v0.56.0）
 
 | 版本 | 日期 | 更新说明 |
 |---|---|---|
+| `0.56.0` | 2026-12-28 | 回合事件带 usage：内核 `awaiting_input` / `done` 事件 data 新增可选 `usage`（回合累计 prompt/completion/cache_hit/cache_miss/reasoning/total tokens），bridge 原样转发；AgentUI v0.28.0 收尾行追加 `in N / out N / X.X tok/s`（无 usage 格式不变；适配器透传 ask usage）；测试 ctf 626 / agentui 172。 |
 | `0.55.0` | 2026-12-27 | 开发者模式放开全部权限：新增 `tools/policy.py` 进程级开关（`set_dev` / `is_dev`）；`clean_env` dev 时原样继承完整环境变量（含 `CICI_*` / 密钥）；`files.resolve` dev 时绕过拒绝名单与工作区边界，`write_file` 越界路径提示安全显示；bridge `prepare` 按 `settings.dev` 设置、`on_setting("dev")` 即时切换并回开启/关闭文案、`run()` finally 复位为关；AgentUI v0.27.1 `/settings` 开发者模式文案说明放开全部限制；仅 TUI 单 agent bridge 生效，run/batch/chat 不受影响；测试 624。 |
 | `0.54.0` | 2026-12-27 | `/login` 自动拉模型 + `/settings` 开发者模式：`providers.list_models`（GET /models + 过滤非聊天模型 + ProviderError 状态码/超时/JSON 映射）；`cici/envfile.py`（原子写 `.env`）；bridge `provider` 工具（`settings.dev` 门控；`action=models` 拉列表 / `action=set` 写 CICI_BASE_URL/CICI_API_KEY/CICI_MODEL 并立即 `_reload_llm` 切 kernel+compactor，key 只回显前后 4 位）；`_handle_setting` 认 `dev`；AgentUI v0.27.0：`models_fetch.fetch_models`、`/login` 自动拉模型菜单/失败回退手输、`/settings` 第五项「开发者模式」；测试 616。 |
 | `0.53.0` | 2026-12-27 | TUI `/ctf` 模式开关（ctf 手写实现，ChatGPT 拒做）：`Kernel.set_system` 运行中替换基础 system；bridge stdin `{"type":"ctf","on":bool}` + `ready.ctf_mode`；CTF 模式切回既有 CTF 提示词（`drivers/ctf.system_prompt`）/ 工具集 `py,elf_evidence,skills` / `annotate_tool_result` / CTF 压缩摘要；`--check` 判据不变；`/resume` 按历史提示识别；不新增工具、不改 `tools/` 与 `drivers/ctf.py`。AgentUI v0.25.0：`/ctf [on|off]` 命令 + 顶栏 `#mode` 当前模式（合并原 team/ctf 徽标：通用/⚑ CTF + 团队/蜂群×N）。补测 ctf +8 / agentui +6；测试 ctf 603 / agentui 150。 |
@@ -174,10 +175,11 @@
 | `0.2.0` | 2026-12-08 | 内核评审（Cici内核评审意见与可行方案.md）落地。骨架未动，只修正确性、返回顺序、 |
 | `0.1.0` | 2026-12-08 | - 内核 cici/core/kernel.py：单线程多轮循环，run(Task) / resume(path) / request_stop() 三个入口。 |
 
-## AgentUI（TUI 线，当前 v0.27.2）
+## AgentUI（TUI 线，当前 v0.28.0）
 
 | 版本 | 日期 | 更新说明 |
 |---|---|---|
+| `0.28.0` | 2026-12-28 | 回合 tok/s：`protocol` ask/done data 补可选 `usage`；cici bridge 适配器 `awaiting_input → ask` 透传 usage；`_last_usage` 从 ASK/DONE 取 usage，`_finish_turn` 收尾行追加 `in N / out N / X.X tok/s`（tok/s = completion_tokens / 回合耗时，无 usage 时格式不变）；测试 170 → 172（smoke +2；adapter 断言补 usage）。 |
 | `0.27.2` | 2026-12-27 | 开发者模式进入警告 + 顶栏标记：`_refresh_mode()` 在 `dev` 开时追加红色 `⚠ 开发者模式`（通用/⚑ CTF 与团队/蜂群后）；`_toggle_setting("dev")` 打开时在 transcript 给红字警告（敏感文件 / 越界 / 完整环境变量 / API key 进记录 / 可配供应商，用完在 /settings 关闭），关闭时提示权限恢复默认限制；`on_mount()` 启动即开着则开场提醒一次；测试 168 → 170（smoke +2）。 |
 | `0.27.1` | 2026-12-27 | `/settings` 开发者模式文案改成「放开全部限制：允许 agent 配置供应商（provider 工具）、读写 .env / 密钥等敏感文件、访问工作区外路径、子进程继承完整环境变量（含 API key）；key 会进对话记录，默认关」（配合 ctf v0.55.0 权限放开）；仅文案，测试 168 不变。 |
 | `0.27.0` | 2026-12-27 | `/login` 自动拉模型：新增 `models_fetch.fetch_models`；自定义端点填完 URL+key 后台 GET `/models` 弹模型菜单选默认（失败退回手输 CICI_MODEL），预设平台保存 key 后也试拉（失败维持已保存完成）；`/settings` 加第五项 `dev`「开发者模式」（默认关，打开后 bridge 挂 `provider` 工具，key 会进对话记录）；`settings.DEFAULTS` 加 `dev: false`；测试 161 → 168（models_fetch 4 + smoke 3）。 |
@@ -246,10 +248,10 @@
 |---|---|
 | `core/` | 内核源码 + 20 个历史版本 + 补丁 + 审核文档 |
 | `core/Cici-core-v2.0.0/` | Cici-core v2.0.0（自主维护，对齐 Pi 风格；原版 v1.7.1 不动） |
-| `ctf/` | CTF 版 Cici（当前 v0.55.0） |
+| `ctf/` | CTF 版 Cici（当前 v0.56.0） |
 | `forensics-kit/` | 取证版工程包（MCP 工具层 + 提示词 + 校验器） |
-| `cici_agentui/` | 通用终端聊天前端（Textual，当前 v0.27.2） |
+| `cici_agentui/` | 通用终端聊天前端（Textual，当前 v0.28.0） |
 | `cici_sandbox/` | 独立通用任务沙箱（Docker，当前 v0.3.0） |
 | `scripts/` | 一键准备 / 启动 TUI（`setup.ps1` / `start-tui.ps1` / `setup.sh`） |
-| `tests/` | ctf 测试（624 unittest + 373 pytest）+ fuzz + 出题脚本 |
+| `tests/` | ctf 测试（626 unittest + 373 pytest）+ fuzz + 出题脚本 |
 | `docs/` | 工程文档（KERNEL / TOOLS / CLI / CHANGELOG / GAPS / 观察 / 报告） |

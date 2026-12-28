@@ -111,6 +111,13 @@ def test_cici_translate_fatal_error_to_text():
 def test_cici_translate_awaiting_input_is_ask_without_duplicate_text():
     evt = translate_line('{"kind":"awaiting_input","step":1,"data":{"text":"hello"}}')
     assert evt == {"kind": "ask", "data": {"text": ""}}
+    evt = translate_line(json.dumps({"kind": "awaiting_input", "step": 1, "data": {
+        "text": "hello", "usage": {"prompt_tokens": 1200, "completion_tokens": 350}}}))
+    assert evt == {"kind": "ask", "data": {
+        "text": "", "usage": {"prompt_tokens": 1200, "completion_tokens": 350}}}
+    done = translate_line(json.dumps({"kind": "done", "step": 1, "data": {
+        "reason": "answer", "usage": {"prompt_tokens": 10, "completion_tokens": 5}}}))
+    assert done["data"]["usage"] == {"prompt_tokens": 10, "completion_tokens": 5}
 
 
 def test_cici_translate_drops_summary_and_echo():

@@ -2,6 +2,20 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本约定见 `VERSIONING.md`。
 
+## [0.56.0] - 2026-12-28
+
+**feat(events)：回合事件带 usage（TUI 收尾行 tok/s）** —— 内核 `awaiting_input`（交互式模型答完等待下一句，`_await_user`）与 `done`（`_finish`）事件 data 新增可选 `usage`（回合累计：`prompt_tokens` / `completion_tokens` / `cache_hit_tokens` / `cache_miss_tokens` / `reasoning_tokens` / `total_tokens`），只是新增字段不破坏现有事件；bridge `forward_event` 原样转发（无需改）。AgentUI v0.28.0：`protocol` 文档 ask/done data 补可选 `usage`；cici bridge 适配器 `awaiting_input → ask` 时透传 `usage`（`done` 原样保留）；`App._last_usage` 在 ASK/DONE 分支取 usage，`_finish_turn` 收尾行在耗时/费用后追加 `· in N / out N / X.X tok/s`（无 usage 时行格式不变；tok/s = completion_tokens / 回合耗时 `max(0.05, now - _t0)`，含 reasoning token）；`_finish_turn` 结束清空 `_last_usage`。顶栏 `#timer` 不变。
+ctf unittest 624 → 626（+2：`test_event_usage.py` done 带 usage + 交互式 awaiting_input 带 usage），agentui 170 → 172（+2 smoke：ASK usage 收尾行含 in/out/tok/s、无 usage 格式不变；adapter 断言补 usage 透传），pytest 373、Cici-core v2.0.0 277（+11 subtests）不变。
+
+### 新能力
+
+- `ctf/cici/core/kernel.py`：`_await_user` 的 `awaiting_input` 事件带 `usage=dict(usage)`；`_finish` 的 `done` 事件带 `usage=dict(usage)`
+- `cici_agentui/agentui/protocol.py`：ask / done 的 data 文档补可选 `usage`
+- `cici_agentui/agentui/adapters/cici_bridge.py`：`awaiting_input → ask` 透传 `usage`（dict 才带）
+- `cici_agentui/agentui/app.py`：`_last_usage`；ASK/DONE 分支读取 usage；`_finish_turn` 拼 `in / out / tok/s` 段并清空
+- 测试：`tests/ctf/unit/core/test_event_usage.py` 2 条；`cici_agentui/tests/test_smoke.py` +2；`test_adapters.py` 补 usage 透传断言
+- 文档：KERNEL.md 事件表补 `awaiting_input` 行与 `done` 的 `usage`、版本/计数；CLI.md bridge 事件 usage 说明；CHANGELOG / VERSIONING；README / tests/README / TOOLS / GAPS 版本与计数同步（ctf 626 / agentui 172 / 0.56.0 / 0.28.0）
+
 ## [0.55.0] - 2026-12-27
 
 **feat(dev)：开发者模式放开全部权限** —— 新增 `ctf/cici/tools/policy.py` 进程级开关 `set_dev` / `is_dev`（默认关）；`output.clean_env` 在 dev 且未显式 passthrough 时原样继承完整 env（`CICI_*` / `*_API_KEY` 等也传给子进程）；`files.resolve` 在 dev 下绕过拒绝名单与工作区边界（`.env` / `.ssh` 等与 `..` / 绝对路径越界放行），`write_file` 落盘提示对工作区外路径安全显示（`relative_to` 失败回退解析后的绝对路径）；bridge `Session.prepare` 按 `settings.dev` 设开关、`on_setting("dev")` 即时切换并额外回「开发者模式已开启：文件可越界/读写 .env 密钥、子进程继承完整环境变量（含 key）；谨慎」/「开发者模式已关闭：权限恢复默认限制」status、`run()` finally 复位为关；AgentUI v0.27.1 `/settings` 开发者模式文案说明放开全部限制（provider 工具、敏感文件、越界路径、完整环境变量、key 进对话记录）。只影响 TUI 单 agent 的 bridge 进程，`run` / `batch` / `chat` 不读该设置。

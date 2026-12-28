@@ -1,6 +1,6 @@
 # CTF agent 缺口清单
 
-> 记录：2026-12-20（2026-12-27 复核至 v0.55.0）· 对照 `ctf/`（v0.55.0）现状盘点；测试 624 unittest + 373 pytest
+> 记录：2026-12-20（2026-12-28 复核至 v0.56.0）· 对照 `ctf/`（v0.56.0）现状盘点；测试 626 unittest + 373 pytest
 > 现有：多步循环（预算 / 预算耗尽收尾 / 停滞 / 脱困 / 压缩 / 交互）+ 多 solver 并行（run/bridge --multi、TUI /multi）+ 工具（`exec`、`read_file`、`write_file`、`list_dir`、`session` PTY 会话工具、`py` 常驻解释器、`elf_evidence` ELF 静态证据采集、`disasm` 反汇编、`http` HTTP 工具、MCP 工具、`get_hint`、`skill`、`window`（Computer Use，仅 Windows、`/settings` 默认关））+ 14 道题（11 misc + web1 + 2 crypto，flag 判据自动判）+ writeup / compare / bench / resume / probe。
 
 ## 缺口（按重要度）
@@ -16,6 +16,7 @@
 
 ## 已补（近期落地，均有 commit / CHANGELOG 佐证）
 
+- **TUI 回合 tok/s** → v0.56.0 / AgentUI v0.28.0（内核 `awaiting_input` / `done` 事件 data 带可选 `usage` 回合累计；bridge 原样转发；AgentUI 适配器透传 ask usage，收尾行追加 `in N / out N / X.X tok/s`（completion_tokens / 回合耗时），无 usage 格式不变；agentui 测试 172）
 - **开发者模式放开全部权限** → v0.55.0 / AgentUI v0.27.1（`tools/policy.py` 进程级开关 `set_dev`/`is_dev`；dev 时 `clean_env` 原样继承完整环境变量、`files.resolve` 绕过拒绝名单与工作区边界、`write_file` 越界提示显示绝对路径；bridge `prepare` 按 `settings.dev` 设开关、`on_setting("dev")` 即时切换 + 开启/关闭文案、`run()` finally 复位；仅 TUI 单 agent bridge 生效；agentui 开发者模式设置文案说明放开全部限制；AgentUI v0.27.2 打开开发者模式给红色警告 + 顶栏常驻 `⚠ 开发者模式`，启动即开着则开场提醒一次，agentui 测试 170）
 - **`/login` 自动拉模型 + 开发者模式 `provider` 工具** → v0.54.0 / AgentUI v0.27.0（`providers.list_models` GET /models + 过滤/错误映射；`cici/envfile.py` 原子写 `.env`；bridge `provider` 工具 `settings.dev` 门控：`action=models` 拉清单 / `action=set` 写 URL/key/model 并立即 swap_llm，key 只回显前后 4 位；`/settings` 第五项开发者模式；agentui 测试 168）
 - **TUI 鼠标增强** → AgentUI v0.26.0（`clipboard.py` 系统剪贴板读写兜底：Windows/WSL PowerShell、macOS pbcopy/pbpaste、Wayland wl-paste/wl-copy、X11 xclip；划选文本松开即自动复制（OSC 52 + 兜底，#tip 闪现「✓ 已复制 N 字」）；右键粘贴剪贴板到当前输入框；agentui 测试 161）

@@ -663,7 +663,8 @@ class Kernel:
         收到哨兵、被 stop，或墙钟预算耗尽）。
         """
         assert self.inbox is not None
-        self._emit("awaiting_input", step, text=str(last_text)[:200])
+        self._emit("awaiting_input", step, text=str(last_text)[:200],
+                   usage=dict(usage))
         while True:
             if self._stop:
                 return None
@@ -1045,6 +1046,7 @@ class Kernel:
 
         # done 只在这里写一次，caller 不预记（否则 success 会出现两条）
         self._record("done", step, {"reason": reason, "answer": answer, "error": error})
-        self._emit("done", step, reason=reason, answer=answer, cost=round(cost, 6))
+        self._emit("done", step, reason=reason, answer=answer, cost=round(cost, 6),
+                   usage=dict(usage))
         return Result(reason=reason, answer=answer, messages=msgs, steps=step,
                       usage=dict(usage), cost=round(cost, 6), error=error, metrics=metrics)

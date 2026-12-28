@@ -223,6 +223,7 @@ class AgentUI(App):
         self._flush_timer = None
         self._thinking: Optional[Static] = None
         self._t0 = 0.0
+        self._last_usage: Optional[dict] = None
         self._spinner_i = 0
         self._last_timer_text = ""
         self._trim_pending = False
@@ -377,6 +378,8 @@ class AgentUI(App):
         elif kind == protocol.ASK:
             # 后端说完一轮、在等用户下一句：本回合的忙线状态到此结束，
             # 必须解锁输入框，否则用户根本发不出下一句。
+            u = data.get("usage")
+            self._last_usage = u if isinstance(u, dict) else None
             self._finish_turn("done")
             self._awaiting = True
             ask_text = str(data.get("text") or "")
@@ -384,6 +387,9 @@ class AgentUI(App):
                 self._sys(escape(ask_text), PURPLE, "sys-await")
         elif kind == protocol.DONE:
             reason = str(data.get("reason", "done"))
+            u = data.get("usage")
+            if isinstance(u, dict):
+                self._last_usage = u
             self._finish_turn(reason, cost=data.get("cost"))
             if reason == "process-exit":
                 # 输入框保持可用：/restart 是重连入口（不能用 /new——没有这个命令）
@@ -513,11 +519,28 @@ class AgentUI(App):
         self._end_stream()
         if was_busy:
             label = str(reason or "done")
+            el = max(0.05, time.monotonic() - self._t0)
             line = f"· {escape(label)} · {time.monotonic() - self._t0:.1f}s"
             if (isinstance(cost, (int, float)) and not isinstance(cost, bool)
                     and math.isfinite(cost)):
                 line += f" · ¥{float(cost):.4f}"
+            u = self._last_usage or {}
+            try:
+                out_tok = max(0, int(u.get("completion_tokens") or 0))
+                in_tok = max(0, int(u.get("prompt_tokens") or 0))
+            except (TypeError, ValueError):
+                out_tok = in_tok = 0
+            if out_tok or in_tok:
+                seg = []
+                if in_tok:
+                    seg.append(f"in {in_tok}")
+                if out_tok:
+                    seg.append(f"out {out_tok}")
+                if out_tok:
+                    seg.append(f"{out_tok / el:.1f} tok/s")
+                line += " · " + " / ".join(seg)
             self._sys(f"[{DIM}]{line}[/]")
+        self._last_usage = None
         self._refocus()
 
     def _refocus(self) -> None:

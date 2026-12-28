@@ -8,7 +8,7 @@ finished …），但负载字段不同，必须在这里翻译成 protocol 规�
   {"kind":"assistant","data":{"content":...}}   assistant  data:{"text": ..., "speaker"?: ...}
   {"kind":"tool_start","data":{"name","arguments"}}  tool  data:{"name","brief", "speaker"?: ...}
   {"kind":"fatal","data":{"error":...}}         error      data:{"text": ...}
-  {"kind":"awaiting_input","data":{"text"}}     ask        interface 不再重复展示
+  {"kind":"awaiting_input","data":{"text","usage"?}}  ask    不再重复展示，usage 原样透传
   {"kind":"finished","data":{...汇总...}}       丢弃（内核 done 已经结束过回合）
   {"kind":"user_input",...}                     丢弃（界面已渲染用户消息）
 
@@ -108,7 +108,11 @@ def translate_line(line: str) -> Optional[dict]:
     if kind == protocol.ASK:
         # awaiting_input 的 text 是上一段回复的截断预览，完整回复已经通过
         # assistant 展示过；这里只负责把界面切到"等待输入"状态，不再重复输出。
-        return {"kind": protocol.ASK, "data": {"text": ""}}
+        out = {"kind": protocol.ASK, "data": {"text": ""}}
+        usage = data.get("usage")
+        if isinstance(usage, dict):
+            out["data"]["usage"] = usage     # 回合 tokens（done 行显示 in/out/tok/s）
+        return out
 
     if kind == protocol.READY:
         if "label" not in data and data.get("model"):

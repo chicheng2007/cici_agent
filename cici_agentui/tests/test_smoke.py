@@ -2069,6 +2069,53 @@ def test_done_line_shows_elapsed_and_cost():
     _run(run())
 
 
+def test_done_line_without_usage_unchanged():
+    import re
+    app = AgentUI(backend=ScriptedBackend())
+
+    async def run():
+        async with app.run_test(size=(100, 30)) as pilot:
+            await pilot.pause()
+            entry = app.query_one("#entry", ChatInput)
+            entry.value = "costly"
+            await pilot.press("enter")
+
+            def done_line():
+                for s in app.query(Static):
+                    m = re.search(r"· answer · \d+\.\ds · ¥0\.0123.*", str(s.content))
+                    if m:
+                        return m.group(0)
+                return ""
+
+            assert await _until(lambda: bool(done_line()), pilot)
+            txt = done_line()
+            assert "tok/s" not in txt and "in " not in txt and "out " not in txt
+
+    _run(run())
+
+
+def test_done_line_shows_tokens_and_tok_s():
+    import re
+    app = AgentUI(backend=ScriptedBackend())
+
+    async def run():
+        async with app.run_test(size=(100, 30)) as pilot:
+            await pilot.pause()
+            app._start_turn()
+            await app._route({"kind": protocol.ASK, "data": {
+                "text": "",
+                "usage": {"prompt_tokens": 1200, "completion_tokens": 350},
+            }})
+            await pilot.pause()
+            texts = [str(s.content) for s in app.query(Static)]
+            assert any(re.search(
+                r"· done · \d+\.\ds · in 1200 / out 350 / \d+\.\d tok/s", t)
+                for t in texts)
+            assert app._last_usage is None
+
+    _run(run())
+
+
 def test_mouse_right_click_pastes_clipboard(monkeypatch):
     from agentui import clipboard
     monkeypatch.setattr(clipboard, "read_clipboard", lambda: "hello")

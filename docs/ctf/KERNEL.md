@@ -1,8 +1,8 @@
 # Cici 内核文档
 
-> 版本：ctf v0.55.0（2026-12-27）
+> 版本：ctf v0.56.0（2026-12-28）
 > 对应代码：`cici/core/kernel.py`、`cici/core/context.py`、`cici/core/guards.py`、`cici/core/llm.py`、`cici/core/events.py`、`cici/core/record.py`
-> 测试：`tests/ctf/unit`（624 用例，其中 `unit/core` 164；`cd ctf && python3 -m unittest discover -s ../tests/ctf/unit`）
+> 测试：`tests/ctf/unit`（626 用例，其中 `unit/core` 166；`cd ctf && python3 -m unittest discover -s ../tests/ctf/unit`）
 
 **0.4.3 相对 0.4.2**：代码审核（`Cici内核v0.4.2代码审核.md`）的 F1–F4。三条都是上一轮 fix 只覆盖主路径：
 合成 id 跨进程撞名、`<tool_call>` / `Action:` 两条语法把 envelope 当参数、同一段多孤儿顺序颠倒。
@@ -204,7 +204,8 @@ class Result:
 | `compacted` | `ok`, `how`, `before`, `after`, `epoch`, `error` | 压缩处理结果 |
 | `external_usage` | `source`, `cost`, `cache_hit_tokens`, `reasoning_tokens` | 策略回报的内部用量 |
 | `resume_mismatch` | `problems`, `strict` | 续跑校验不一致 |
-| `done` | `reason`, `answer`, `cost` | 结束 |
+| `awaiting_input` | `text`, `usage`（v0.56.0：回合累计 tokens） | 交互式模型答完、等待用户下一句 |
+| `done` | `reason`, `answer`, `cost`, `usage`（v0.56.0：回合累计 tokens） | 结束 |
 | `fatal` | `error` | 不可恢复 |
 
 `checkpoint` 只是记录 kind（Recorder 写，内核不 emit）。
