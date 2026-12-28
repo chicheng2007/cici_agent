@@ -6,6 +6,8 @@
 
 ## 快速开始
 
+**精简安装默认不含本目录**：`--with cici_sandbox`（Windows `-With cici_sandbox`；交互菜单 `[3]`）或 `git sparse-checkout add cici_sandbox`。
+
 需要 Python ≥ 3.10 和 Docker Engine，Windows 可使用 Docker Desktop 的 Linux 容器模式。宿主 Python 只用标准库。以下命令都在**仓库根目录**执行；Linux / WSL 可将 `python` 换为 `python3`。
 
 ```bash

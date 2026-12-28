@@ -15,10 +15,11 @@
 
 ## 安装与配置
 
-需要 Python ≥ 3.10。精简 clone 默认不包含本目录时：
+需要 Python ≥ 3.10。**精简安装默认不含本目录**（精简 = `ctf` + `cici_agentui` + `scripts`）；装上它：
 
 ```bash
-git sparse-checkout add cici_lite
+# 单行安装时选上：--with cici_lite（Windows -With cici_lite；交互编号菜单选 [1]）
+git sparse-checkout add cici_lite      # 已 clone 的精简仓库
 ```
 
 REPL 和模型客户端只用 Python 标准库。可选 TUI：
@@ -57,6 +58,8 @@ python3 -m cici_lite --continue runs/lite-20261228-101500.jsonl
 
 # 可选 Textual TUI；未安装时提示 pip install textual 并返回 2
 python3 -m cici_lite --tui
+
+# Windows 启动脚本：powershell -ExecutionPolicy Bypass -File scripts\start-lite.ps1（-Tui 走 Textual）
 ```
 
 REPL 提示符为 `你> `，支持 readline 上翻历史。事件行显示 `⚙ bash <命令>`，助手正文直接输出，实际压缩时显示 `· 已压缩上下文`，回合末尾显示步数、成本与上下文条数。

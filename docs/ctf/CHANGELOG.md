@@ -2,6 +2,21 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本约定见 `VERSIONING.md`。
 
+## [0.56.2] - 2026-12-28
+
+**docs：文档全量核实（安装说明 / 版本号 / 测试计数 / 链接）** —— `ctf/README.md` 的 agentui 版本 `0.28.0 → 0.29.0`（并注明也可 `--adapter hub` 连 hub）；根 README 目录表把 `core/`、`core/Cici-core-v2.0.0/`、`forensics-kit/`、`docs/`、`cici_lite/`、`cici_hub/`、`cici_sandbox/` 的「安装默认不含」统一成「精简安装不含 + 怎么装（`--with …` / `git sparse-checkout add …`）」；`cici_lite` / `cici_hub` / `cici_sandbox` 三个独立线 README 补可选组件安装方式与 `scripts/start-lite.ps1` / `start-hub.ps1` 启动说明；`docs/ctf/GAPS.md` 已补列表加「安装区分精简 / 全量 + 组件自选」条目。全仓 231 份 md 相对链接检查 0 断链（仅 `.venv` 内第三方 README 除外）。
+
+### 变更
+
+- `README.md`：目录表 7 行的安装注记统一（core / core v2 / forensics-kit / docs / cici_lite / cici_hub / cici_sandbox）
+- `ctf/README.md`：agentui 版本 0.29.0 + hub 适配器一句
+- `cici_lite/README.md`：装法（`--with cici_lite` / 交互 `[1]` / `git sparse-checkout add`）+ `start-lite.ps1`
+- `cici_hub/README.md`：`scripts/start-hub.ps1` + 装法（`[2]`）
+- `cici_sandbox/README.md`：装法（`[3]`）
+- `docs/ctf/GAPS.md`：已补条目
+
+测试数不变：ctf 626 / pytest 373 / agentui 177 / Cici Lite 27 / Cici Hub 15 / Cici Sandbox 42 passed / 6 skipped / Cici-core v2.0.0 277（+11 subtests）。
+
 ## [0.56.1] - 2026-12-28
 
 **chore(scripts/docs)：安装区分精简 / 全量，组件可自选；文档与测试计数核实** —— 单行安装器（`scripts/install.sh` / `scripts/install.ps1`）**默认精简**只装 `ctf` + `cici_agentui`（TUI）+ `scripts`（启动脚本）三件套（约 6MB，整仓库约 17MB）；其余组件自己挑：`--with a,b`（`-With a,b`）在精简上追加、`--only a,b`（`-Only a,b`）只装列出的（自动补三件套）、`--full`（`-Full`）或 `all` = 全量（整仓库，`sparse-checkout disable`）、`--with-core`（`-WithCore`）等同 `--with core`（只装 `core/Cici-core-v2.0.0`）；可选组件：`cici_lite` / `cici_hub` / `cici_sandbox` / `core` / `docs` / `tests` / `forensics-kit`；未知组件报错退出 2；在终端里直接跑且没给组件参数时打印编号菜单（`[1]` cici_lite … `[7]` forensics-kit）：输入编号（空格 / 逗号分隔如 `1 3 6`）追加安装、`a` = 全量、直接回车 = 默认精简、输错重问。已是稀疏克隆的旧仓库按本次选择重设，非稀疏克隆不动已有文件。`scripts/setup.sh` / `setup.ps1` 的 `--test`/`-Test` 改成「装了哪些就测哪些」：子项目自带测试（agentui / cici_lite / cici_hub / cici_sandbox，目录存在才跑）+ `tests/` 存在时跑 ctf unit/legacy（没有则提示跳过），任一套失败退出 1。新增 `scripts/start-lite.ps1`（Lite REPL；`-Tui` 走 Textual TUI）与 `scripts/start-hub.ps1`（未运行则起 Hub daemon，再以 AgentUI `--adapter hub` 接上；`-NoTui` 只起 daemon）。文档核实：README「安装范围」改为默认精简三件套 + 组件自选，`--test` 判据补 `cici_lite 27` / `cici_hub 15` / `cici_sandbox 42 passed / 6 skipped`，agentui 计数 172 → 177（README、`ctf/README.md`、`docs/ctf/TOOLS.md`），`tests/README.md` 补 sandbox 测试命令。

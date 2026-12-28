@@ -75,6 +75,8 @@ curl -s -H 'Authorization: Bearer t0k' http://127.0.0.1:8787/api/sessions | pyth
 curl -s http://127.0.0.1:8787/api/runs?kind=ctf | head
 ```
 
+Windows 启动脚本：`powershell -ExecutionPolicy Bypass -File scripts\start-hub.ps1`（未运行则起 daemon，再以 `--adapter hub` 打开 TUI；`-NoTui` 只起 daemon）。**精简安装默认不含本目录**：`--with cici_hub`（Windows `-With cici_hub`；交互菜单 `[2]`）或 `git sparse-checkout add cici_hub`。
+
 hub 起会话默认 cwd 是仓库的 `ctf/`；`--workspace` 是模板目录，与 bridge 的 `--workdir` 语义一致，
 会话实际工作区在 `ctf/runs/<tag>/workspace`。`POST /api/sessions` 缺省 tag 为 `hub-<YYYYmmdd-HHMMSS>`。
 
