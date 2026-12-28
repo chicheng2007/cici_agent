@@ -1,8 +1,28 @@
 # Usage: powershell -ExecutionPolicy Bypass -File scripts\setup.ps1 [-Test] [-NoVenv] [-NoShortcut]
-param([switch]$Test, [switch]$NoVenv, [switch]$NoShortcut)
+param([switch]$Test, [switch]$NoVenv, [switch]$NoShortcut, [switch]$NoPause)
 $ErrorActionPreference = 'Stop'
 # _u decodes UTF-8 text from base64 so this script stays pure ASCII (PS 5.1 / GBK safe)
 function _u([string]$b64) { [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($b64)) }
+
+# Keep the console window open when launched by Explorer "Run with PowerShell"
+# (Explorer opens a console that closes the instant the script returns -> looks like a flash)
+function Test-FromExplorer {
+    try {
+        $me = Get-CimInstance Win32_Process -Filter "ProcessId=$PID" -ErrorAction Stop
+        $par = Get-CimInstance Win32_Process -Filter "ProcessId=$($me.ParentProcessId)" -ErrorAction Stop
+        return ($par.Name -ieq 'explorer.exe')
+    } catch { return $false }
+}
+function Wait-IfExplorer {
+    if ($NoPause) { return }
+    if (Test-FromExplorer) {
+        Write-Host ''
+        Read-Host (_u '5oyJ5Zue6L2m6ZSu5YWz6Zet56qX5Y+j') | Out-Null
+    }
+}
+
+try {
+
 $Root = Split-Path -Parent $PSScriptRoot          # parent of scripts/ = repo root
 
 # 1) Find Python >= 3.10 (python, then py)
@@ -60,20 +80,45 @@ if ($Test) {
     if ($fail) { Write-Host (_u 'W3hdIOaciea1i+ivleWksei0pQ==') -ForegroundColor Red; exit 1 }
     Write-Host (_u 'W29rXSDmtYvor5Xlhajov4c=') -ForegroundColor Green
 }
-# 6) Desktop shortcut (with cici icon; -NoShortcut skips)
+# 6) Desktop shortcuts (cici icon; one per installed entry point; -NoShortcut skips)
 if (-not $NoShortcut) {
-    $icon = Join-Path $Root 'cici_agentui\assets\cici-icon.ico'
-    $lnkPath = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Cici TUI.lnk'
+    $iconDir = Join-Path $Root 'cici_agentui\assets'
+    $iconDefault = Join-Path $iconDir 'cici-icon.ico'
+    $desk = [Environment]::GetFolderPath('Desktop')
     $ws = New-Object -ComObject WScript.Shell
-    $lnk = $ws.CreateShortcut($lnkPath)
     $ps = Join-Path $PSHOME 'powershell.exe'
-    $lnk.TargetPath = if (Test-Path $ps) { $ps } else { 'powershell.exe' }
-    $lnk.Arguments = "-ExecutionPolicy Bypass -NoProfile -File `"$Root\scripts\start-tui.ps1`""
-    $lnk.WorkingDirectory = $Root
-    $lnk.Description = 'Cici TUI'
-    if (Test-Path $icon) { $lnk.IconLocation = "$icon,0" }
-    $lnk.Save()
-    Write-Host ((_u 'W29rXSDmoYzpnaLlv6vmjbfmlrnlvI/vvJo=') + $lnkPath)
-    Write-Host (_u 'WypdIOaXp+eahOahjOmdoiBDaWNpIFRVSS5iYXQg5Y+v5Yig77yM55So5paw55qEIENpY2kgVFVJLmxuaw==') -ForegroundColor DarkGray
+    if (-not (Test-Path $ps)) { $ps = 'powershell.exe' }
+    $entries = @()
+    if (Test-Path "$Root\cici_agentui\agentui\__init__.py") {
+        $entries += @{ Name = 'Cici TUI';  Script = 'start-tui.ps1';  Desc = 'Cici TUI';  Icon = 'cici-icon-tui.ico' }
+    }
+    if (Test-Path "$Root\cici_lite\__init__.py") {
+        $entries += @{ Name = 'Cici Lite'; Script = 'start-lite.ps1'; Desc = 'Cici Lite'; Icon = 'cici-icon-lite.ico' }
+    }
+    if (Test-Path "$Root\cici_hub\__init__.py") {
+        $entries += @{ Name = 'Cici Hub';  Script = 'start-hub.ps1';  Desc = 'Cici Hub';  Icon = 'cici-icon-hub.ico' }
+    }
+    foreach ($e in $entries) {
+        $lnkPath = Join-Path $desk ($e.Name + '.lnk')
+        $lnk = $ws.CreateShortcut($lnkPath)
+        $lnk.TargetPath = $ps
+        $lnk.Arguments = "-ExecutionPolicy Bypass -NoProfile -File `"$Root\scripts\$($e.Script)`""
+        $lnk.WorkingDirectory = $Root
+        $lnk.Description = $e.Desc
+        # per-line colour icon (fallback: default blue/purple one)
+        $icon = Join-Path $iconDir $e.Icon
+        if (-not (Test-Path $icon)) { $icon = $iconDefault }
+        if (Test-Path $icon) { $lnk.IconLocation = "$icon,0" }
+        $lnk.Save()
+        Write-Host ((_u 'W29rXSDmoYzpnaLlv6vmjbfmlrnlvI/vvJo=') + $lnkPath)
+    }
+    Write-Host (_u '5pen55qEIENpY2kgVFVJLmJhdCDlj6/liKDvvJvoo4XkuoYgY2ljaV9saXRlIC8gY2ljaV9odWIg55qE6K+d5Y+m5pyJIENpY2kgTGl0ZS5sbmsgLyBDaWNpIEh1Yi5sbmvvvIjpg73mjIflkJEgc2NyaXB0c1xzdGFydC0qLnBzMe+8iQ==') -ForegroundColor DarkGray
 }
 Write-Host ((_u 'CuS4i+S4gOatpe+8mjEpIOWhqyBjdGZcLmVudiDnmoQgREVFUFNFRUtfQVBJX0tFWSAgMikgc2NyaXB0c1xzdGFydC10dWkucHMxICAzKSBjZCBjdGY7IA==') + $run + (_u 'IC1tIGNpY2kgcnVuIGNoYWxsZW5nZXNcbWlzYzEgLS1oaW50IEE='))
+
+} catch {
+    Write-Host ((_u 'W3hdIOWHuumUme+8mg==') + $_.Exception.Message) -ForegroundColor Red
+    exit 1
+} finally {
+    Wait-IfExplorer
+}

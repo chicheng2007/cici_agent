@@ -2,6 +2,25 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本约定见 `VERSIONING.md`。
 
+## [0.56.4] - 2026-12-28
+
+**fix(scripts) + feat(icons)：右键「使用 PowerShell 运行」不再闪退；桌面快捷方式覆盖 Lite / Hub；每条版本线一套双色图标**
+
+1. **右键运行停窗** —— 资源管理器右键 `.ps1` →「使用 PowerShell 运行」时控制台在脚本返回（或报错）瞬间关闭，表现为窗口闪一下就没了。五个脚本（`install.ps1` / `setup.ps1` / `start-tui.ps1` / `start-lite.ps1` / `start-hub.ps1`）统一加：`Test-FromExplorer`（取 `Win32_Process` 父进程名为 `explorer.exe`）+ `Wait-IfExplorer`（结尾停住，`Read-Host` 按回车关闭），主体包进 `try { … } catch { 红字打印错误; exit 1 } finally { Wait-IfExplorer }`；全部加 `-NoPause` 开关。`start-tui.ps1` 原来 `if ($code -ne 0) { pause }` 换成打印退出码并 `exit $code`（暂停统一由 finally 处理），且经 Windows Terminal 接管（`wt` 重开成功）时不暂停（`$WtHandoff`）。
+2. **快捷方式按已装组件建** —— `setup.ps1` 第 6 步：`Cici TUI.lnk`（有 `cici_agentui`）、`Cici Lite.lnk`（有 `cici_lite`）、`Cici Hub.lnk`（有 `cici_hub`），都指向对应 `scripts\start-*.ps1`；`-NoShortcut` 照旧跳过。
+3. **每条版本线一套双色图标** —— `cici_agentui/assets/build_tui.py` 把调色板参数化（`svg(..., pal=)` / `png(..., pal=)` / `write_ico(..., pal=)`，默认仍是淡蓝 × 淡紫），新增 `PALETTES` 与 `write_variants()`：每条线都是**双色**（左半 cc 一色、右半 cc 另一色）—— `tui` 淡蓝 × 淡紫（ctf + cici_agentui 默认）、`lite` 薄荷绿 × 青、`hub` 玫粉 × 紫罗、`sandbox` 琥珀橙 × 明黄、`core` 银灰 × 靛蓝；每条线生成 `cici-icon-<line>.ico`（16/32/48/64/128/256）、`.svg`、`-transparent.svg`、`-<size>.png` / `-transparent-<size>.png`（512…16），原 `cici-icon.*` 文件名与配色不变。快捷方式各用本线图标：`Cici TUI.lnk` → `cici-icon-tui.ico`、`Cici Lite.lnk` → `cici-icon-lite.ico`、`Cici Hub.lnk` → `cici-icon-hub.ico`（缺文件回退 `cici-icon.ico`）。
+
+### 变更
+
+- `scripts/install.ps1`、`setup.ps1`、`start-tui.ps1`、`start-lite.ps1`、`start-hub.ps1`：`Test-FromExplorer` / `Wait-IfExplorer` / `try-catch-finally` / `-NoPause`
+- `scripts/setup.ps1`：桌面快捷方式 Cici TUI / Cici Lite / Cici Hub + 按线取图标
+- `cici_agentui/assets/build_tui.py`：`PALETTES` / `write_variants()` / `pal` 参数
+- `cici_agentui/assets/`：新增 5 条线的 `.ico` / `.svg` / `.png`
+- `README.md`：scripts 行（快捷方式、右键停窗）与 cici_agentui 行（双色图标）
+- `tests/ctf/unit/test_repo_scripts.py`：锁 `Wait-IfExplorer` / `$NoPause` / 三个快捷方式名
+
+测试数不变：ctf 626 / pytest 373 / agentui 177 / Cici Lite 27 / Cici Hub 15 / Cici Sandbox 42 passed / 6 skipped / Cici-core v2.0.0 277（+11 subtests）。
+
 ## [0.56.2] - 2026-12-28
 
 **docs：文档全量核实（安装说明 / 版本号 / 测试计数 / 链接）** —— `ctf/README.md` 的 agentui 版本 `0.28.0 → 0.29.0`（并注明也可 `--adapter hub` 连 hub）；根 README 目录表把 `core/`、`core/Cici-core-v2.0.0/`、`forensics-kit/`、`docs/`、`cici_lite/`、`cici_hub/`、`cici_sandbox/` 的「安装默认不含」统一成「精简安装不含 + 怎么装（`--with …` / `git sparse-checkout add …`）」；`cici_lite` / `cici_hub` / `cici_sandbox` 三个独立线 README 补可选组件安装方式与 `scripts/start-lite.ps1` / `start-hub.ps1` 启动说明；`docs/ctf/GAPS.md` 已补列表加「安装区分精简 / 全量 + 组件自选」条目。全仓 231 份 md 相对链接检查 0 断链（仅 `.venv` 内第三方 README 除外）。

@@ -25,6 +25,13 @@ class TestRepoScripts(unittest.TestCase):
         # 交互式编号菜单
         self.assertIn("可选组件：", sh_install)
         self.assertIn("$Optional", ps_install)
+        # 右键「使用 PowerShell 运行」停窗（父进程 explorer）+ -NoPause；快捷方式按组件建
+        for name in ("install.ps1", "setup.ps1", "start-tui.ps1", "start-lite.ps1", "start-hub.ps1"):
+            text = (scripts / name).read_text(encoding="utf-8")
+            self.assertIn("function Wait-IfExplorer", text, f"{name} 缺 Wait-IfExplorer")
+            self.assertIn("$NoPause", text, f"{name} 缺 -NoPause")
+        for label in ("Cici TUI", "Cici Lite", "Cici Hub"):
+            self.assertIn(label, (scripts / "setup.ps1").read_text(encoding="utf-8"))
         # --test 按已装组件跑：四个子项目 + ctf tests/
         sh_setup = (scripts / "setup.sh").read_text(encoding="utf-8")
         for proj in ("cici_agentui", "cici_lite", "cici_hub", "cici_sandbox"):

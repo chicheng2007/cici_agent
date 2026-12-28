@@ -8,10 +8,30 @@
 # Interactive: run in a console without component switches to be prompted (Enter = default slim).
 # Idempotent: use current dir if it is the repo; else clone/update $env:CICI_DIR (default %USERPROFILE%\cici_agent).
 param([switch]$Test, [switch]$NoShortcut, [switch]$WithCore, [switch]$Full,
-      [string]$Only = '', [string]$With = '', [switch]$Help)
+      [string]$Only = '', [string]$With = '', [switch]$Help, [switch]$NoPause)
 $ErrorActionPreference = 'Stop'
 # _u decodes UTF-8 text from base64 so this script stays pure ASCII (PS 5.1 / GBK safe)
 function _u([string]$b64) { [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($b64)) }
+
+# Keep the console window open when launched by Explorer "Run with PowerShell"
+# (Explorer opens a console that closes the instant the script returns -> looks like a flash)
+function Test-FromExplorer {
+    try {
+        $me = Get-CimInstance Win32_Process -Filter "ProcessId=$PID" -ErrorAction Stop
+        $par = Get-CimInstance Win32_Process -Filter "ProcessId=$($me.ParentProcessId)" -ErrorAction Stop
+        return ($par.Name -ieq 'explorer.exe')
+    } catch { return $false }
+}
+function Wait-IfExplorer {
+    if ($NoPause) { return }
+    if (Test-FromExplorer) {
+        Write-Host ''
+        Read-Host (_u '5oyJ5Zue6L2m6ZSu5YWz6Zet56qX5Y+j') | Out-Null
+    }
+}
+
+try {
+
 
 $All = @('ctf','scripts','cici_agentui','cici_lite','cici_hub','cici_sandbox','core','docs','tests','forensics-kit')
 $Default = @('ctf','cici_agentui','scripts')
@@ -134,3 +154,10 @@ if ($Test) { & $setup -Test -NoShortcut:$NoShortcut } else { & $setup -NoShortcu
 if ($LASTEXITCODE -ne 0) { exit 1 }
 
 Write-Host (_u '5a6M5oiQ44CC5LiL5LiA5q2l77ya5aGrIGN0ZlwuZW52IOeahCBERUVQU0VFS19BUElfS0VZ77yb6LeRIHB5dGhvbiAtbSBjaWNpIHJ1biBjaGFsbGVuZ2VzXG1pc2MxIC0taGludCBBIC0tZHJ577yI5oiWIHNjcmlwdHMvc3RhcnQtdHVpLnBzMe+8iQ==')
+
+} catch {
+    Write-Host ((_u 'W3hdIOWHuumUme+8mg==') + $_.Exception.Message) -ForegroundColor Red
+    exit 1
+} finally {
+    Wait-IfExplorer
+}

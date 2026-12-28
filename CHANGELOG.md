@@ -55,10 +55,11 @@
 | `0.2.0` | 2026-12-08 | 内核评审（Cici内核评审意见与可行方案.md）落地。骨架未动，只修正确性、返回顺序、 |
 | `0.1.0` | 2026-12-08 | - 内核 cici/core/kernel.py：单线程多轮循环，run(Task) / resume(path) / request_stop() 三个入口。 |
 
-## CTF 版 Cici（agent 线，当前 v0.56.2）
+## CTF 版 Cici（agent 线，当前 v0.56.4）
 
 | 版本 | 日期 | 更新说明 |
 |---|---|---|
+| `0.56.4` | 2026-12-28 | Windows 脚本修正 + 分线图标：五个 `.ps1` 右键「使用 PowerShell 运行」不再闪退（父进程 explorer → 停住等回车，`-NoPause`；try/catch/finally 红字报错）；`setup.ps1` 按已装组件建桌面快捷方式 Cici TUI / Cici Lite / Cici Hub 并各用本线双色图标（tui 淡蓝×淡紫 / lite 薄荷绿×青 / hub 玫粉×紫罗 / sandbox 琥珀橙×明黄 / core 银灰×靛蓝）。 |
 | `0.56.2` | 2026-12-28 | 文档全量核实：`ctf/README.md` agentui 版本 0.28.0 → 0.29.0；根 README 目录表 7 行「安装默认不含」统一成「精简安装不含 + 怎么装」；`cici_lite` / `cici_hub` / `cici_sandbox` README 补可选组件安装与 `start-lite.ps1` / `start-hub.ps1`；GAPS 已补加安装条目；231 份 md 链接 0 断链。 |
 | `0.56.1` | 2026-12-28 | 安装器区分精简 / 全量 + 组件自选：默认精简只装 `ctf` + `cici_agentui` + `scripts`（约 6MB）；`--with` / `--only` / `--full` / `--with-core`（Windows `-With` / `-Only` / `-Full` / `-WithCore`）与终端交互编号菜单；`setup --test` 按已装组件跑测试；新增 `start-lite.ps1` / `start-hub.ps1`；文档核实（agentui 172 → 177、sandbox/ lite/ hub 测试计数）。 |
 | `0.56.0` | 2026-12-28 | 回合事件带 usage：内核 `awaiting_input` / `done` 事件 data 新增可选 `usage`（回合累计 prompt/completion/cache_hit/cache_miss/reasoning/total tokens），bridge 原样转发；AgentUI v0.28.0 收尾行追加 `in N / out N / X.X tok/s`（无 usage 格式不变；适配器透传 ask usage）；测试 ctf 626 / agentui 172。 |
@@ -269,7 +270,7 @@
 |---|---|
 | `core/` | 内核源码 + 20 个历史版本 + 补丁 + 审核文档 |
 | `core/Cici-core-v2.0.0/` | Cici-core v2.0.0（自主维护，对齐 Pi 风格；原版 v1.7.1 不动） |
-| `ctf/` | CTF 版 Cici（当前 v0.56.2） |
+| `ctf/` | CTF 版 Cici（当前 v0.56.4） |
 | `forensics-kit/` | 取证版工程包（MCP 工具层 + 提示词 + 校验器） |
 | `cici_agentui/` | 通用终端聊天前端（Textual，当前 v0.29.0） |
 | `cici_sandbox/` | 独立通用任务沙箱（Docker，当前 v0.3.0） |
