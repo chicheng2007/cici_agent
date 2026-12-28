@@ -32,6 +32,8 @@ class BridgeAdapter:
         seconds=None,
         tag: Optional[str] = None,
         ctf_dir: str | Path = CTF_DIR,
+        task: str = "",
+        ctf: bool = False,
     ):
         self.sess = sess
         self.registry = registry
@@ -61,6 +63,8 @@ class BridgeAdapter:
             argv += ["--cost", str(cost)]
         if seconds is not None:
             argv += ["--seconds", str(seconds)]
+        if task:
+            argv += ["--task", str(task)]
         self.argv = argv
 
         self.proc = subprocess.Popen(
@@ -78,6 +82,11 @@ class BridgeAdapter:
         self._read_thread.start()
         self._err_thread = threading.Thread(target=self._drain_stderr, daemon=True)
         self._err_thread.start()
+        if ctf:
+            try:
+                self.ctf(True)
+            except RuntimeError:
+                pass
 
     # ---------- 进程属性 ----------
     @property

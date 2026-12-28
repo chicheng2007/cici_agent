@@ -71,7 +71,7 @@ class FakeAdapter:
 
 
 @pytest.fixture
-def hub():
+def hub(tmp_path):
     created = []
 
     def factory(kind, sess, *, registry, options):
@@ -80,7 +80,8 @@ def hub():
         return adapter
 
     reg = Registry(state_path=None)
-    srv = make_server("127.0.0.1", 0, token="t", registry=reg, adapter_factory=factory)
+    srv = make_server("127.0.0.1", 0, token="t", registry=reg, adapter_factory=factory,
+                      jobs_dir=tmp_path / "jobs")
     port = srv.server_address[1]
     thread = threading.Thread(target=srv.serve_forever,
                               kwargs={"poll_interval": 0.05}, daemon=True)
@@ -133,8 +134,13 @@ def test_create_and_list_session(hub):
     assert code == 200 and len(items) == 1 and items[0]["id"] == sid
     code, detail = call(hub["base"], "GET", f"/api/sessions/{sid}", token="t")
     assert code == 200 and detail["state"] == "idle"
-    code, err = call(hub["base"], "POST", "/api/sessions", {"kind": "lite"}, token="t")
+    code, err = call(hub["base"], "POST", "/api/sessions", {"kind": "bogus"}, token="t")
     assert code == 400 and "kind" in err["error"]
+    # v0.2：lite 也能起会话了
+    code, lite = call(hub["base"], "POST", "/api/sessions", {"kind": "lite"}, token="t")
+    assert code == 201 and lite["id"].startswith("s")
+    code, _ = call(hub["base"], "DELETE", f"/api/sessions/{lite['id']}", token="t")
+    assert code == 200
 
 
 def test_every_session_action_writes_expected_line(hub):

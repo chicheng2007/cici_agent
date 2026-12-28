@@ -3,8 +3,9 @@ import argparse,signal,sys,threading,time
 from pathlib import Path
 from . import __version__
 from .chat import Chat
+from .jsonl import run_jsonl
 from .llm import ConfigError
-def parser(): p=argparse.ArgumentParser(prog='python -m cici_lite',description='单工具 bash · 长交互式多轮对话 · 自动压缩 · JSONL 续聊'); p.add_argument('task',nargs='?',help='一句话任务；省略则进入 REPL'); p.add_argument('--workdir',default='.',help='bash 工作区，默认 .'); p.add_argument('--model',default=None,help='模型名，默认 CICI_MODEL 或 deepseek-flash'); p.add_argument('--steps',type=int,default=60,help='每轮最大步数，默认 60'); p.add_argument('--cost',type=float,default=None,help='每轮成本预算'); p.add_argument('--seconds',type=float,default=None,help='每轮秒数预算'); p.add_argument('--tool-timeout',type=float,default=120,help='bash 默认超时，默认 120，最大 600'); group=p.add_mutually_exclusive_group(); group.add_argument('--compress',dest='compress',action='store_true',help='自动压缩（默认）'); group.add_argument('--no-compress',dest='compress',action='store_false',help='关闭自动压缩'); p.set_defaults(compress=True); p.add_argument('--continue',dest='continue_from',metavar='FILE',help='从 JSONL 接着聊'); p.add_argument('--transcript',metavar='FILE',help='记录路径，默认 runs/lite-<时间>.jsonl'); p.add_argument('--tui',action='store_true',help='使用可选 Textual TUI'); p.add_argument('--version',action='version',version=f'cici_lite {__version__}'); return p
+def parser(): p=argparse.ArgumentParser(prog='python -m cici_lite',description='单工具 bash · 长交互式多轮对话 · 自动压缩 · JSONL 续聊'); p.add_argument('task',nargs='?',help='一句话任务；省略则进入 REPL'); p.add_argument('--workdir',default='.',help='bash 工作区，默认 .'); p.add_argument('--model',default=None,help='模型名，默认 CICI_MODEL 或 deepseek-flash'); p.add_argument('--steps',type=int,default=60,help='每轮最大步数，默认 60'); p.add_argument('--cost',type=float,default=None,help='每轮成本预算'); p.add_argument('--seconds',type=float,default=None,help='每轮秒数预算'); p.add_argument('--tool-timeout',type=float,default=120,help='bash 默认超时，默认 120，最大 600'); group=p.add_mutually_exclusive_group(); group.add_argument('--compress',dest='compress',action='store_true',help='自动压缩（默认）'); group.add_argument('--no-compress',dest='compress',action='store_false',help='关闭自动压缩'); p.set_defaults(compress=True); p.add_argument('--continue',dest='continue_from',metavar='FILE',help='从 JSONL 接着聊'); p.add_argument('--transcript',metavar='FILE',help='记录路径，默认 runs/lite-<时间>.jsonl'); p.add_argument('--tui',action='store_true',help='使用可选 Textual TUI'); p.add_argument('--jsonl',action='store_true',help='JSONL over stdio 协议（给 cici_hub 当子进程驱动；不打印人类可读输出）'); p.add_argument('--version',action='version',version=f'cici_lite {__version__}'); return p
 def print_event(event)->None:
     if event.kind=='tool_start':
         args=event.data.get('arguments',{}); command=args.get('command','') if isinstance(args,dict) else str(args)
@@ -63,6 +64,8 @@ def main(argv=None)->int:
     except ConfigError as e: print(e,file=sys.stderr); return 2
     except Exception as e: print(f'{type(e).__name__}: {e}',file=sys.stderr); return 1
     try:
+        if args.jsonl:
+            return run_jsonl(chat)
         if args.tui:
             try:
                 from .tui import LiteTUI
@@ -74,5 +77,5 @@ def main(argv=None)->int:
         return repl(chat)
     finally:
         path=chat.transcript; chat.close()
-        if path: print(f'· transcript: {path}')
+        if path and not args.jsonl: print(f'· transcript: {path}')
 if __name__=='__main__': raise SystemExit(main())

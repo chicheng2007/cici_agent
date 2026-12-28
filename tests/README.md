@@ -24,13 +24,16 @@ python3 -m pytest ../tests/ctf/legacy -q            # 373 用例
 # AgentUI（TUI）：177 用例
 cd ../cici_agentui && python3 -m pytest tests -q
 
-# cici_hub（控制面，离线）：15 用例
+# hub 控制台 TUI（cici_agentui/hub_tui）：7 用例
+python3 -m pytest cici_agentui/hub_tui/tests -q
+
+# cici_hub（控制面，离线）：37 用例
 cd .. && python3 -m pytest cici_hub/tests -q
 
 # Cici-core v2.0.0：277 + 11 subtests
 cd ../core/Cici-core-v2.0.0 && PYTHONPATH=. python3 -m pytest tests -q
 
-# Cici Lite：27 条离线用例（无 Textual 时 TUI 用例 skip）
+# Cici Lite：30 条离线用例（无 Textual 时 TUI 用例 skip）
 cd ../.. && python3 -m pytest cici_lite/tests -q
 
 # cici_sandbox：42 passed / 6 skipped（Docker 集成用例需本机 Docker 在跑；Windows Python 上 48 passed / 2 skipped）

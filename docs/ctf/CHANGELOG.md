@@ -2,6 +2,12 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本约定见 `VERSIONING.md`。
 
+## [0.56.5] - 2026-12-28
+
+**docs：同步 cici_hub v0.2 / cici_lite v0.2（含 hub 控制台 hub_tui）** —— hub 批量任务队列 + 治理 + 通知 + 统计 v2 + 独立控制台 `cici_agentui/hub_tui/`、lite `--jsonl` 接入；agentui 本体不变（仍 v0.29.0 / 177 用例），ctf 本体无代码变更，只更文档与计数：`README.md`、`CHANGELOG.md`、`tests/README.md`（cici_lite 27 → 30、cici_hub 15 → 37、新增 hub_tui 7）、`ctf/README.md` 计数行。
+
+测试数：ctf 626 / pytest 373 不变；agentui 177 / cici_lite 30 / cici_hub 37 / hub_tui 7 / Cici Sandbox 42 passed / 6 skipped / Cici-core v2.0.0 277（+11 subtests）。
+
 ## [0.56.4] - 2026-12-28
 
 **fix(scripts) + feat(icons)：右键「使用 PowerShell 运行」不再闪退；桌面快捷方式覆盖 Lite / Hub；每条版本线一套双色图标**

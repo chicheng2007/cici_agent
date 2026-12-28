@@ -12,7 +12,7 @@ from .models import Budget, Result, Task
 from .prompt import system_prompt
 from .record import (FORMAT_VERSION, FormatError, Recorder, load_messages, load_meta,
                      load_state, read_events)
-__version__='0.1.0'
+__version__='0.2.0'
 def _make_llm(llm,model,base_url,api_key): return llm if llm is not None else OpenAILLM(**load_env(base_url=base_url,api_key=api_key,model=model))
 def _model_name(llm,model): return model or getattr(llm,'model',None) or os.environ.get('CICI_MODEL','deepseek-flash')
 def _show_event(event:Event)->None:

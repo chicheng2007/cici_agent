@@ -1,5 +1,22 @@
 # 变更日志
 
+## [0.2.0] - 2026-12-28
+
+**feat：让 hub 干 TUI 干不了的事 —— 批量任务队列、lite 接入、治理、通知、聚合统计、多端 attach、任务看板**
+
+1. **批量任务队列 `jobs.py`** —— `POST /api/jobs` / `python -m cici_hub batch misc1,misc2,web1 --parallel 2 --wait`：
+   items（`challenge` / `prompt`，支持 `--file tasks.json`）+ 默认参数（kind/model/workspace/tools/steps/cost/seconds/multi）；调度线程按 `parallel` 与全局 `max_sessions` 起停会话（每项一个 adapter 子进程）；从会话事件里抓 `finished`（`answer/flag`、`reason`、`steps`、`cost`、`usage`）或 `fatal`，收结果后关会话腾槽位；单项状态 `queued/running/done/failed/error/cancelled`，任务状态 `queued/running/done/partial/error/cancelled`；事件 `job`/`item` 支持 SSE（`GET /api/jobs/<id>/events?since=N`）；落盘 `state/jobs/<id>.json`（原子写），daemon 重启后 running 项回退 queued 续跑（`resume`）。HTTP：`GET/POST /api/jobs`、`GET/DELETE /api/jobs/<id>`、`POST /api/jobs/<id>/cancel`；CLI：`batch`（`--challenges` / 位置参数 / `--file` / `--parallel` / `--wait` / `--json`）、`jobs`、`job <id> [--watch]`、`job-cancel`、`job-rm`。
+2. **`cici_lite` 真正接入** —— `cici_lite v0.2.0` 新增 `--jsonl`（stdin `user/cancel/budget/exit`，stdout `ready` / 内核事件 / `finished` / `fatal`）；`adapters/lite.py` 从只读占位升级为子进程驱动（`python -m cici_lite --jsonl --workdir … --transcript cici_lite/runs/<tag>.jsonl`，cwd=仓库根），与 `BridgeAdapter` 同名语义方法；`POST /api/sessions` 与 jobs 都支持 `kind=lite`。
+3. **治理** —— `serve --max-sessions N`（超过拒绝新建，429；jobs 也受它限制）、`--idle-kill SEC`（空闲过久自动收）、`--session-timeout SEC`（总时长到点先 `cancel` 再 `exit`）、`--prune-dead`（启动清死会话）；`HubHTTPServer.reap_once()` 每 0.5s：进程自己退了但没发 process-exit 也会标 `dead` 并通知；已死会话残留进程会被 kill。
+4. **通知 `notify.py`** —— `--notify-cmd "cmd …"`（payload JSON 走 stdin，另带环境变量 `CICI_HUB_EVENT` / `CICI_HUB_PAYLOAD`）/ `--notify-webhook URL`（POST JSON）；事件：`answer`（出答案 / 成功，每会话一次）、`session_end`（进程退出 / 被收，每会话一次）、`job_done`（任务结束，含逐项结果）。异步线程 + 吞异常，绝不拖慢 hub；`Notifier.sent()` 留最近 50 条（未配置时只记录不发送）。
+5. **聚合统计 v2 `runs.stats(kind=None, by=None)`** —— 覆盖三类产物：`runs`/`ok`/`ok_rate`/`total_cost`/`steps_total`（ctf 口径，向后兼容）、`runs_total`、`by_kind`（ctf/lite/sandbox）、`by_model`、`by_challenge`、`by_day`；`GET /api/stats?kind=&by=`、`stats --kind --by`。
+6. **多端 attach / 只读旁听** —— SSE 订阅本就广播（`to_dict()` 新增 `subscribers` 计数）；新增 `attach <id>`（= `logs` 别名）、`rm <id>`（= `stop` 别名）。
+   独立 **hub 控制台 TUI** `cici_agentui/hub_tui/`（新目录，**agentui 本体一行不改**）：`HubClient`（自己的 urllib HTTP 客户端）+ `HubConsoleApp`（左：会话表，右：批量任务表，下：细节区；`n` 新会话、`b` 批量跑题、Enter 接入聊天 / 看逐项、`c` 取消任务、`d` 删会话、`r` 刷新、`q` 退出）；接入聊天复用 agentui 现有 `--adapter hub --session <id>`（`HubBackend`），退出聊天回控制台。入口 `python -m hub_tui`（cwd=`cici_agentui/`），Windows 用 `scripts/start-hub.ps1`。
+7. **状态页升级成任务看板** —— `web/index.html`：vanilla JS 每 2s 拉 `/api/health` `/api/jobs`（逐项详情 + cancel 按钮）`/api/sessions` `/api/stats`，token 存 localStorage。
+8. **`POST /api/sessions` 增强** —— `kind` 支持 `ctf` / `lite`；新增 `task`（ctf 传 `--task`；lite 建完立刻发 user 消息）与 `ctf:true`（bridge 开会话时直接切 CTF 模式）；`max_sessions` 达上限 429。
+
+测试：`cici_hub/tests` 15 → 37（+ `test_jobs.py` 9、`test_lite_adapter.py` 2、`test_notify.py` 3、`test_governance.py` 5、`test_jobs_api.py` 3 含 stats v2；`test_api.py` 改为 lite 可建会话、未知 kind 400）；`cici_agentui/hub_tui/tests` 7 条（控制台离线：解析 / 客户端 / 列表 / 批量 + 新建 / 接入 + 细节 + 取消 + 删会话 / 掉线 / agentui 未被改动）。
+
 ## [0.1.0] - 2026-12-28
 
 - 新建 Cici 控制面 `cici_hub/`（独立版本线 `hub-v0.1.0`）：常驻本地 daemon，登记 / 启停被管理的

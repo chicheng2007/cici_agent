@@ -48,6 +48,7 @@ class HubSession:
             "steps": self.steps,
             "cost": self.cost,
             "seq": self.seq,
+            "subscribers": len(self.subs),
         }
 
 
@@ -93,6 +94,7 @@ class Registry:
         self.sessions: dict[str, HubSession] = {}
         self.lock = threading.RLock()
         self.state_path = Path(state_path) if state_path is not None else None
+        self.on_publish = None      # 可选回调 fn(sess, obj)，server 用来做通知 / 治理
         if self.state_path is not None:
             self._load()
 
@@ -126,6 +128,20 @@ class Registry:
             removed = self.sessions.pop(sid, None)
         self.save()
         return removed is not None
+
+    def count_alive(self) -> int:
+        with self.lock:
+            return sum(1 for s in self.sessions.values() if s.state != "dead")
+
+    def prune_dead(self) -> int:
+        """移除已死会话（daemon 启动时对账用）。返回移除数量。"""
+        with self.lock:
+            dead = [sid for sid, s in self.sessions.items() if s.state == "dead"]
+            for sid in dead:
+                self.sessions.pop(sid, None)
+        if dead:
+            self.save()
+        return len(dead)
 
     def list(self) -> list[HubSession]:
         with self.lock:
@@ -178,6 +194,12 @@ class Registry:
             try:
                 q.put_nowait((seq, obj))
             except queue.Full:
+                pass
+        hook = self.on_publish
+        if hook is not None:
+            try:
+                hook(sess, obj)
+            except Exception:  # noqa: BLE001
                 pass
         return seq
 

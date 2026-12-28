@@ -47,7 +47,7 @@ if (-not (Probe-Hub)) {
 }
 Write-Host ((_u 'Q2ljaSBIdWIg5bey5bCx57uq77ya') + $base) -ForegroundColor Green
 if (-not $NoTui) {
-    $tui = @('-m', 'agentui', '--adapter', 'hub', '--hub', $base, '--workspace', $Workdir)
+    $tui = @('-m', 'hub_tui', '--hub', $base, '--workspace', $Workdir)
     if ($Token) { $tui += @('--hub-token', $Token) }
     if ($Session) { $tui += @('--session', $Session) }
     Set-Location (Join-Path $Root 'cici_agentui')

@@ -55,7 +55,7 @@
 | `0.2.0` | 2026-12-08 | 内核评审（Cici内核评审意见与可行方案.md）落地。骨架未动，只修正确性、返回顺序、 |
 | `0.1.0` | 2026-12-08 | - 内核 cici/core/kernel.py：单线程多轮循环，run(Task) / resume(path) / request_stop() 三个入口。 |
 
-## CTF 版 Cici（agent 线，当前 v0.56.4）
+## CTF 版 Cici（agent 线，当前 v0.56.5）
 
 | 版本 | 日期 | 更新说明 |
 |---|---|---|
@@ -246,18 +246,20 @@
 
 ---
 
-## Lite（cici_lite 线，当前 v0.1.0）
+## Lite（cici_lite 线，当前 v0.2.0）
 
 | 版本 | 日期 | 更新说明 |
 |---|---|---|
+| `0.2.0` | 2026-12-28 | `--jsonl` 协议（`cici_lite/jsonl.py`：stdin `user/cancel/budget/exit`；stdout `ready` / 内核事件 / `finished` / `fatal`）供 `cici_hub` 当被管子进程；测试 30。 |
 | `0.1.0` | 2026-12-28 | 新建极简单工具长对话 Agent：只有 bash；v2.0.0 自包含派生内核；多轮历史、自动压缩、Ctrl+C / Esc 软停、JSONL transcript 与 `--continue`；标准库 REPL + 可选单文件 Textual TUI；27 条离线测试。 |
 
 ---
 
-## Hub（cici_hub 线，当前 v0.1.0）
+## Hub（cici_hub 线，当前 v0.2.0）
 
 | 版本 | 日期 | 更新说明 |
 |---|---|---|
+| `0.2.0` | 2026-12-28 | 让 hub 干 TUI 干不了的事：批量任务队列（`/api/jobs` + `batch/jobs/job/job-cancel/job-rm`，按并发调度、落盘续跑、SSE）；`cici_lite --jsonl` 接入（`adapters/lite.py` 子进程驱动）；治理（`--max-sessions` / `--idle-kill` / `--session-timeout` / `--prune-dead` + `reap_once`）；通知（`--notify-cmd` / `--notify-webhook`：answer / session_end / job_done）；统计 v2（三类产物 + by_kind/by_model/by_challenge/by_day）；多端 `attach` / `rm`；状态页升级任务看板；独立 hub 控制台 TUI `cici_agentui/hub_tui/`（`python -m hub_tui`：会话/任务总览、批量跑题、新建会话、Enter 接入聊天；agentui 本体不动 0.29.0）；测试 37（hub）+ 7（hub_tui）。 |
 | `0.1.0` | 2026-12-28 | 新建 Cici 控制面（独立版本线 `hub-v0.1.0`）：常驻本地 daemon，登记 / 启停会话子进程（ctf bridge）、SSE 事件总线（bridge 原始 JSON 行 + seq）、只读扫描 `ctf/runs` / `cici_lite/runs` / `cici_sandbox/output` 与聚合统计；HTTP API + SSE + `/` 极简状态页；非回环 host 无 token 拒绝启动、`/api/*` Bearer 校验、产物白名单与路径穿越拒绝；CLI `serve/list/new/send/interrupt/logs/runs/stats/stop/health/open`；TUI 经 `--adapter hub` 复用；`cici_hub/tests` 15 条（registry / runs / api / bridge adapter / 隔离性）。 |
 
 ---
@@ -270,12 +272,12 @@
 |---|---|
 | `core/` | 内核源码 + 20 个历史版本 + 补丁 + 审核文档 |
 | `core/Cici-core-v2.0.0/` | Cici-core v2.0.0（自主维护，对齐 Pi 风格；原版 v1.7.1 不动） |
-| `ctf/` | CTF 版 Cici（当前 v0.56.4） |
+| `ctf/` | CTF 版 Cici（当前 v0.56.5） |
 | `forensics-kit/` | 取证版工程包（MCP 工具层 + 提示词 + 校验器） |
 | `cici_agentui/` | 通用终端聊天前端（Textual，当前 v0.29.0） |
 | `cici_sandbox/` | 独立通用任务沙箱（Docker，当前 v0.3.0） |
-| `cici_lite/` | 极简单工具长对话 Agent（REPL / 可选 Textual TUI，当前 v0.1.0） |
-| `cici_hub/` | Cici 控制面（本地 daemon：会话管理 / SSE / 产物扫描，当前 v0.1.0） |
+| `cici_lite/` | 极简单工具长对话 Agent（REPL / 可选 Textual TUI，当前 v0.2.0） |
+| `cici_hub/` | Cici 控制面（本地 daemon：会话管理 / 批量任务 / SSE / 治理 / 通知 / 产物统计，当前 v0.2.0） |
 | `scripts/` | 一键准备 / 启动 / 安装（`setup.ps1` / `start-tui.ps1` / `start-lite.ps1` / `start-hub.ps1` / `setup.sh` / `install.ps1` / `install.sh`） |
 | `tests/` | ctf 测试（626 unittest + 373 pytest）+ fuzz + 出题脚本 |
 | `docs/` | 工程文档（KERNEL / TOOLS / CLI / CHANGELOG / GAPS / 观察 / 报告） |

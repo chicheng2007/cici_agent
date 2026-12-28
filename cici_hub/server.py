@@ -18,6 +18,8 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 from . import __version__, runs
 from .adapters import make_adapter
+from .jobs import JOBS_DIR, JOB_FINAL, JobManager
+from .notify import Notifier
 from .registry import SESSIONS_FILE, Registry
 
 WEB_INDEX = Path(__file__).resolve().parent / "web" / "index.html"
@@ -42,9 +44,19 @@ class HubHTTPServer(ThreadingHTTPServer):
 
     def __init__(self, server_address, handler_cls, *, registry: Registry,
                  token: Optional[str] = None, adapter_factory=None,
-                 ctf_dir=None, log_path=None):
+                 ctf_dir=None, log_path=None, notifier=None, jobs=None,
+                 max_sessions=None, idle_kill=None, session_timeout=None):
         self.registry = registry
         self.token = token
+        self.notifier = notifier if notifier is not None else Notifier()
+        self.jobs = jobs
+        self.max_sessions = int(max_sessions) if max_sessions else None
+        self.idle_kill = float(idle_kill) if idle_kill else None
+        self.session_timeout = float(session_timeout) if session_timeout else None
+        self._notified: set[tuple[str, str]] = set()
+        self._notify_lock = threading.Lock()
+        self._bg_stop = threading.Event()
+        self._bg_threads: list[threading.Thread] = []
         self.ctf_dir = Path(ctf_dir) if ctf_dir is not None else runs.CTF_DIR
         if adapter_factory is None:
             def _factory(kind, sess, *, registry, options):
@@ -56,6 +68,108 @@ class HubHTTPServer(ThreadingHTTPServer):
             self.adapter_factory = adapter_factory
         self.log_path = Path(log_path) if log_path is not None else None
         super().__init__(server_address, handler_cls)
+
+    # ---------- 通知 / 治理 ----------
+    def _once(self, sess, tag: str) -> bool:
+        with self._notify_lock:
+            key = (sess.id, tag)
+            if key in self._notified:
+                return False
+            self._notified.add(key)
+            return True
+
+    def _notify_end(self, sess) -> None:
+        if not self._once(sess, "end"):
+            return
+        self.notifier.send({"event": "session_end", "session": sess.id,
+                            "kind": sess.kind, "tag": sess.tag,
+                            "state": sess.state, "steps": sess.steps,
+                            "cost": sess.cost})
+
+    def _on_publish(self, sess, obj) -> None:
+        if not isinstance(obj, dict):
+            return
+        kind = str(obj.get("kind") or obj.get("type") or "").strip().lower()
+        data = obj.get("data") if isinstance(obj.get("data"), dict) else {}
+        reason = str(data.get("reason") or "").strip().lower()
+        if kind in ("finished", "awaiting_input", "ask", "done") and reason != "process-exit":
+            answer = data.get("answer")
+            if answer or reason in ("answer", "success"):
+                if self._once(sess, "answer"):
+                    self.notifier.send({"event": "answer", "session": sess.id,
+                                        "kind": sess.kind, "tag": sess.tag,
+                                        "reason": reason or None, "answer": answer,
+                                        "steps": data.get("steps"),
+                                        "cost": data.get("cost")})
+        if (kind in ("process_exit", "process-exit", "exit")
+                or (kind == "done" and reason == "process-exit")):
+            self._notify_end(sess)
+
+    def start_background(self, *, reap_interval: float = 0.5) -> None:
+        if self.jobs is not None:
+            self.jobs.start()
+        t = threading.Thread(target=self._reap_loop, args=(float(reap_interval),), daemon=True)
+        t.start()
+        self._bg_threads.append(t)
+
+    def _reap_loop(self, interval: float) -> None:
+        while not self._bg_stop.is_set():
+            try:
+                self.reap_once()
+            except Exception:  # noqa: BLE001
+                pass
+            self._bg_stop.wait(interval)
+
+    def reap_once(self) -> None:
+        """治理：进程已退出的标 dead；超时 / 空闲过久的会话自动收掉。"""
+        now = time.time()
+        for sess in self.registry.list():
+            proc = sess.proc
+            if sess.state == "dead":
+                if proc is not None and proc.poll() is None:
+                    try:
+                        proc.kill()
+                    except Exception:  # noqa: BLE001
+                        pass
+                continue
+            if proc is not None and proc.poll() is not None:
+                self.registry.mark_dead(sess)
+                self._notify_end(sess)
+                continue
+            reason = None
+            if self.session_timeout and now - sess.created_at > self.session_timeout:
+                reason = "session-timeout"
+            elif (self.idle_kill and sess.state == "idle"
+                  and now - sess.updated_at > self.idle_kill):
+                reason = "idle-kill"
+            if reason is None:
+                continue
+            self.stop_session(sess, reason)
+
+    def stop_session(self, sess, reason: str) -> None:
+        proc = sess.proc
+        if proc is not None:
+            if reason == "session-timeout":
+                try:
+                    proc.cancel()
+                except Exception:  # noqa: BLE001
+                    pass
+            try:
+                proc.exit()
+            except Exception:  # noqa: BLE001
+                pass
+        self.registry.publish(sess, {"kind": "hub", "data": {"event": reason,
+                                                            "session": sess.id}})
+        self.registry.mark_dead(sess)
+        self._notify_end(sess)
+
+    def stop_background(self) -> None:
+        self._bg_stop.set()
+        if self.jobs is not None:
+            try:
+                self.jobs.stop()
+            except Exception:  # noqa: BLE001
+                pass
 
 
 def _session_dict(sess) -> dict:
@@ -172,7 +286,21 @@ class HubHandler(BaseHTTPRequestHandler):
             if len(parts) == 4 and parts[:2] == ["api", "sessions"] and parts[3] == "events":
                 return self._sse(parts[2], query)
             if parts == ["api", "stats"]:
-                return self._send_json(200, runs.stats())
+                by = query.get("by") or None
+                kind = query.get("kind") or None
+                if kind is not None and kind not in runs.KINDS:
+                    return self._error(400, f"未知 kind: {kind}")
+                return self._send_json(200, runs.stats(kind=kind, by=by))
+            if parts == ["api", "jobs"]:
+                jobs = self.server.jobs.list() if self.server.jobs is not None else []
+                return self._send_json(200, [j.summary() for j in jobs])
+            if len(parts) == 3 and parts[:2] == ["api", "jobs"]:
+                job = self.server.jobs.get(parts[2]) if self.server.jobs is not None else None
+                if job is None:
+                    return self._error(404, "job not found")
+                return self._send_json(200, job.to_dict())
+            if len(parts) == 4 and parts[:2] == ["api", "jobs"] and parts[3] == "events":
+                return self._sse_job(parts[2], query)
             if parts == ["api", "runs"]:
                 kind = query.get("kind") or None
                 if kind is not None and kind not in runs.KINDS:
@@ -224,6 +352,10 @@ class HubHandler(BaseHTTPRequestHandler):
                 return self._create_session(body)
             if len(parts) == 4 and parts[:2] == ["api", "sessions"]:
                 return self._session_action(parts[2], parts[3], body)
+            if parts == ["api", "jobs"]:
+                return self._create_job(body)
+            if len(parts) == 4 and parts[:2] == ["api", "jobs"] and parts[3] == "cancel":
+                return self._job_cancel(parts[2])
         except Exception as exc:  # noqa: BLE001
             return self._error(500, f"{type(exc).__name__}: {exc}")
         return self._error(404, "not found")
@@ -236,6 +368,8 @@ class HubHandler(BaseHTTPRequestHandler):
             return self._error(401, "unauthorized")
         if len(parts) == 3 and parts[:2] == ["api", "sessions"]:
             return self._delete_session(parts[2])
+        if len(parts) == 3 and parts[:2] == ["api", "jobs"]:
+            return self._delete_job(parts[2])
         return self._error(404, "not found")
 
     # ---------- 具体路由 ----------
@@ -266,8 +400,11 @@ class HubHandler(BaseHTTPRequestHandler):
 
     def _create_session(self, body: dict) -> None:
         kind = str(body.get("kind") or "ctf").strip().lower()
-        if kind != "ctf":
-            return self._error(400, "v0.1 只支持 kind=ctf（cici_lite 只读扫描产物）")
+        if kind not in ("ctf", "lite"):
+            return self._error(400, f"未知 kind: {kind}（支持 ctf / lite）")
+        max_sessions = getattr(self.server, "max_sessions", None)
+        if max_sessions and self.server.registry.count_alive() >= int(max_sessions):
+            return self._error(429, f"会话数已达上限（max_sessions={max_sessions}）；先 stop 一些或调大 --max-sessions")
         workspace = str(body.get("workspace") or ".")
         model = str(body.get("model") or "")
         tag = str(body.get("tag") or "").strip() or self._default_tag(self.server.registry)
@@ -288,6 +425,11 @@ class HubHandler(BaseHTTPRequestHandler):
             "seconds": body.get("seconds"),
             "tag": tag,
         }
+        task = str(body.get("task") or "").strip()
+        if task:
+            options["task"] = task
+        if kind == "ctf" and body.get("ctf"):
+            options["ctf"] = True
         sess = self.server.registry.create(
             kind=kind, tag=tag, workspace=workspace, model=model)
         try:
@@ -296,6 +438,16 @@ class HubHandler(BaseHTTPRequestHandler):
         except Exception as exc:  # noqa: BLE001
             self.server.registry.remove(sess.id)
             return self._error(500, f"启动会话失败：{type(exc).__name__}: {exc}")
+        if kind == "lite" and task:
+            try:
+                sess.proc.user(task)
+            except Exception as exc:  # noqa: BLE001
+                try:
+                    sess.proc.exit()
+                except Exception:  # noqa: BLE001
+                    pass
+                self.server.registry.remove(sess.id)
+                return self._error(500, f"发送任务失败：{type(exc).__name__}: {exc}")
         sess.state = "idle"
         self.server.registry.save()
         return self._send_json(201, {"id": sess.id, "tag": sess.tag})
@@ -325,6 +477,7 @@ class HubHandler(BaseHTTPRequestHandler):
                 except Exception:  # noqa: BLE001
                     pass
         self.server.registry.mark_dead(sess)
+        self.server._notify_end(sess)
         return self._send_json(200, {"ok": True, "id": sid, "state": "dead"})
 
     def _session_action(self, sid: str, action: str, body: dict) -> None:
@@ -423,6 +576,84 @@ class HubHandler(BaseHTTPRequestHandler):
             return
         return self._error(404, "unknown action")
 
+    # ---------- jobs ----------
+    def _create_job(self, body: dict) -> None:
+        if self.server.jobs is None:
+            return self._error(400, "jobs 未启用")
+        try:
+            job = self.server.jobs.create(body)
+        except ValueError as exc:
+            return self._error(400, str(exc))
+        return self._send_json(201, job.to_dict())
+
+    def _job_cancel(self, jid: str) -> None:
+        if self.server.jobs is None:
+            return self._error(400, "jobs 未启用")
+        try:
+            job = self.server.jobs.cancel(jid)
+        except KeyError:
+            return self._error(404, "job not found")
+        return self._send_json(200, job.to_dict())
+
+    def _delete_job(self, jid: str) -> None:
+        if self.server.jobs is None:
+            return self._error(400, "jobs 未启用")
+        try:
+            ok = self.server.jobs.delete(jid)
+        except ValueError as exc:
+            return self._error(409, str(exc))
+        if not ok:
+            return self._error(404, "job not found")
+        return self._send_json(200, {"ok": True, "id": jid})
+
+    def _sse_job(self, jid: str, query: dict) -> None:
+        job = self.server.jobs.get(jid) if self.server.jobs is not None else None
+        if job is None:
+            return self._error(404, "job not found")
+        try:
+            since = int(query.get("since") or 0)
+        except (TypeError, ValueError):
+            since = 0
+        if since < 0:
+            since = 0
+        self.close_connection = True
+        try:
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+            self.send_header("Cache-Control", "no-cache")
+            self.send_header("Connection", "keep-alive")
+            self.end_headers()
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            return
+        q: queue.Queue = queue.Queue()
+        job.subscribe(since, q)
+        try:
+            while True:
+                try:
+                    seq, obj = q.get(timeout=15.0)
+                except queue.Empty:
+                    if job.state in JOB_FINAL:
+                        break
+                    try:
+                        self.wfile.write(b": ping\n\n")
+                        self.wfile.flush()
+                    except (BrokenPipeError, ConnectionResetError, OSError, ValueError):
+                        break
+                    continue
+                event = dict(obj) if isinstance(obj, dict) else {"data": obj}
+                event["seq"] = seq
+                data = json.dumps(event, ensure_ascii=False)
+                chunk = f"id: {seq}\ndata: {data}\n\n".encode("utf-8")
+                try:
+                    self.wfile.write(chunk)
+                    self.wfile.flush()
+                except (BrokenPipeError, ConnectionResetError, OSError, ValueError):
+                    break
+                if job.state in JOB_FINAL and isinstance(obj, dict) and obj.get("event") == "job":
+                    break
+        finally:
+            job.unsubscribe(q)
+
     # ---------- SSE ----------
     def _sse(self, sid: str, query: dict) -> None:
         sess = self.server.registry.get(sid)
@@ -479,17 +710,42 @@ def make_server(
     adapter_factory=None,
     ctf_dir=None,
     log_path=None,
+    notifier=None,
+    notify_cmd: Optional[str] = None,
+    notify_webhook: Optional[str] = None,
+    jobs_dir=None,
+    max_sessions: Optional[int] = None,
+    idle_kill: Optional[float] = None,
+    session_timeout: Optional[float] = None,
+    prune_dead: bool = False,
+    resume_jobs: bool = True,
+    start_background: bool = True,
 ) -> HubHTTPServer:
     if token is None:
         token = os.environ.get("CICI_HUB_TOKEN") or None
     if not _is_loopback(host) and not token:
         raise ValueError("非回环 host 必须设置 --token（或环境变量 CICI_HUB_TOKEN）")
     reg = registry if registry is not None else Registry(state_path=SESSIONS_FILE)
-    return HubHTTPServer(
+    if prune_dead:
+        reg.prune_dead()
+    notif = notifier if notifier is not None else Notifier(cmd=notify_cmd, webhook=notify_webhook)
+    srv = HubHTTPServer(
         (host, int(port)), HubHandler,
         registry=reg, token=token, adapter_factory=adapter_factory,
-        ctf_dir=ctf_dir, log_path=log_path,
+        ctf_dir=ctf_dir, log_path=log_path, notifier=notif,
+        max_sessions=max_sessions, idle_kill=idle_kill,
+        session_timeout=session_timeout,
     )
+    jdir = JOBS_DIR if jobs_dir is None else jobs_dir
+    srv.jobs = JobManager(
+        reg, srv.adapter_factory, jobs_dir=jdir, notify=notif,
+        max_sessions=srv.max_sessions, ctf_dir=srv.ctf_dir,
+        resume=resume_jobs,
+    )
+    reg.on_publish = srv._on_publish
+    if start_background:
+        srv.start_background()
+    return srv
 
 
 def serve(host: str = DEFAULT_HOST, port: int = DEFAULT_PORT,
@@ -498,11 +754,15 @@ def serve(host: str = DEFAULT_HOST, port: int = DEFAULT_PORT,
     host_s, port_n = srv.server_address[:2]
     auth = "token 已启用" if srv.token else "无 token（仅本机）"
     print(f"cici_hub {__version__} http://{host_s}:{port_n} · {auth}", flush=True)
+    print("jobs: %d 个（含未完成续跑）· 通知：%s" % (
+        len(srv.jobs.list()) if srv.jobs is not None else 0,
+        "已启用" if srv.notifier.enabled else "关"), flush=True)
     try:
         srv.serve_forever(poll_interval=0.2)
     except KeyboardInterrupt:
         print("\ncici_hub 已停止", flush=True)
     finally:
+        srv.stop_background()
         try:
             srv.server_close()
         except OSError:

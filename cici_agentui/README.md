@@ -54,6 +54,12 @@ python -m agentui --adapter hub --hub http://127.0.0.1:8787 \
 SSE 收事件并复用 `cici_bridge.translate_line` 翻译；SSE 断线 1s 后按 `since=<last>` 重连。
 `--session` 指定会话；缺省自动复用第一个非 dead 会话，没有则新建；`shutdown()` 只关 SSE，不删会话。
 
+## hub_tui/（hub 专用控制台，独立目录）
+
+`hub_tui/` 是给 `cici_hub` 用的控制台 TUI（会话/任务总览、批量跑题、新建会话、Enter 接入聊天），
+**不属于 agentui 包**（`pyproject.toml` 只打包 `agentui`）：`cd cici_agentui && python3 -m hub_tui --hub http://127.0.0.1:8787`。
+它自带 `HubClient`（urllib），接入聊天时复用本仓的 `agentui --adapter hub --session <id>`；agentui 本体不为它改一行。
+
 ## 命令
 
 上翻阅读时，新消息不会强制把视图拉回底部；按 `Ctrl+End` 回到最新消息。输入历史保留最近 200 条，连续重复项合并；向下翻回当前输入会恢复草稿和光标。首个回复分片直接显示，后续分片按 50 ms 窗口合并刷新，回合结束时立即显示剩余内容。跟随最新消息时，聊天区超过 600 个顶层组件会分批移除最早的显示项；上翻时暂停清理，不影响磁盘上的会话记录。

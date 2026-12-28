@@ -1,6 +1,6 @@
 # Cici Lite
 
-**当前版本 v0.1.0 · 独立版本线 `lite-vX.Y.Z`**
+**当前版本 v0.2.0 · 独立版本线 `lite-vX.Y.Z`**
 
 极简单工具 Agent：只有 `bash`，支持长交互式多轮对话、自动上下文压缩、软中断与 JSONL 续聊。默认是纯标准库 REPL，`--tui` 可切换到单文件 Textual 界面。
 
@@ -60,6 +60,9 @@ python3 -m cici_lite --continue runs/lite-20261228-101500.jsonl
 python3 -m cici_lite --tui
 
 # Windows 启动脚本：powershell -ExecutionPolicy Bypass -File scripts\start-lite.ps1（-Tui 走 Textual）
+
+# JSONL over stdio（给 cici_hub 当子进程驱动：stdin user/cancel/budget/exit，stdout 事件行）
+python3 -m cici_lite --jsonl --workdir . --transcript runs/lite-hub.jsonl
 ```
 
 REPL 提示符为 `你> `，支持 readline 上翻历史。事件行显示 `⚙ bash <命令>`，助手正文直接输出，实际压缩时显示 `· 已压缩上下文`，回合末尾显示步数、成本与上下文条数。

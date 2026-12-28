@@ -8,6 +8,7 @@ from __future__ import annotations
 import fnmatch
 import json
 import os
+import time
 from pathlib import Path
 from typing import Any
 
@@ -324,52 +325,82 @@ def read_file(kind: str, tag: str, name: str, tail: int | None = None) -> str:
 
 
 # ---------- 统计 ----------
-def stats() -> dict:
-    """从 ctf/runs/*/summary.json 聚合。"""
-    base = _runs_dir("ctf")
-    try:
-        entries = list(os.scandir(base))
-    except OSError:
-        entries = []
-    runs = 0
-    ok_count = 0
-    total_cost = 0.0
+def _bucket() -> dict:
+    return {"runs": 0, "ok": 0, "cost": 0.0, "steps": 0}
+
+
+def _add(bucket: dict, row: dict, *, ok: bool, cost: float, steps: int) -> None:
+    bucket["runs"] += 1
+    if ok:
+        bucket["ok"] += 1
+    bucket["cost"] = round(bucket["cost"] + cost, 6)
+    bucket["steps"] += steps
+
+
+def stats(kind: str | None = None, by: str | None = None) -> dict:
+    """聚合所有 Cici 产物（ctf/runs + cici_lite/runs + cici_sandbox/output）。
+
+    返回：
+      runs / ok_rate / total_cost / steps_total   —— ctf 口径（向后兼容旧字段）
+      runs_total                                  —— 所有 kind 合计
+      by_kind   {"ctf": {runs,ok,cost,steps}, "lite": {...}, "sandbox": {...}}
+      by_model  {model: {runs,ok,cost,steps}}
+      by_challenge {challenge: {runs,ok,cost,steps}}
+      by_day    {"YYYY-MM-DD": {runs,ok,cost,steps}}
+      kind / by                                  —— 回显过滤参数
+    `kind` 只统计某一 kind；`by` 仅回显（CLI 用来提示按什么分组）。
+    """
+    if kind is not None and kind not in KINDS:
+        raise ValueError(f"未知 kind: {kind}")
+    rows = list_runs(kind)
+    by_kind: dict[str, dict] = {k: _bucket() for k in KINDS}
     by_model: dict[str, dict] = {}
     by_challenge: dict[str, dict] = {}
-    for entry in entries:
+    by_day: dict[str, dict] = {}
+    ctf_ok = 0
+    ctf_runs = 0
+    ctf_cost = 0.0
+    ctf_steps = 0
+    for row in rows:
+        k = str(row.get("kind") or "")
+        okv = row.get("ok")
+        ok = bool(okv) if okv is not None else False
         try:
-            if not entry.is_dir():
-                continue
-            sp = Path(entry.path) / "summary.json"
-            if not sp.is_file():
-                continue
-            summary = json.loads(sp.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            continue
-        if not isinstance(summary, dict):
-            continue
-        runs += 1
-        ok = bool(summary.get("ok"))
-        if ok:
-            ok_count += 1
-        cost = summary.get("cost")
-        try:
-            cost = float(cost) if cost is not None else 0.0
+            cost = float(row.get("cost") or 0.0)
         except (TypeError, ValueError):
             cost = 0.0
-        total_cost += cost
-        model = str(summary.get("model") or "unknown")
-        challenge = str(summary.get("challenge") or "unknown")
-        for bucket, key in ((by_model, model), (by_challenge, challenge)):
-            row = bucket.setdefault(key, {"runs": 0, "ok": 0, "cost": 0.0})
-            row["runs"] += 1
+        try:
+            steps = int(row.get("steps") or 0)
+        except (TypeError, ValueError):
+            steps = 0
+        _add(by_kind.setdefault(k, _bucket()), row, ok=ok, cost=cost, steps=steps)
+        model = str(row.get("model") or "unknown")
+        challenge = str(row.get("challenge") or row.get("tag") or "unknown")
+        _add(by_model.setdefault(model, _bucket()), row, ok=ok, cost=cost, steps=steps)
+        _add(by_challenge.setdefault(challenge, _bucket()), row, ok=ok, cost=cost, steps=steps)
+        try:
+            day = time.strftime("%Y-%m-%d", time.localtime(float(row.get("mtime") or 0)))
+        except (ValueError, OSError, TypeError):
+            day = "unknown"
+        _add(by_day.setdefault(day, _bucket()), row, ok=ok, cost=cost, steps=steps)
+        if k == "ctf":
+            ctf_runs += 1
+            ctf_cost += cost
+            ctf_steps += steps
             if ok:
-                row["ok"] += 1
-            row["cost"] = round(row["cost"] + cost, 6)
-    return {
-        "runs": runs,
-        "ok_rate": round(ok_count / runs, 4) if runs else 0.0,
-        "total_cost": round(total_cost, 6),
+                ctf_ok += 1
+    out = {
+        "runs": ctf_runs,
+        "ok": ctf_ok,
+        "ok_rate": round(ctf_ok / ctf_runs, 4) if ctf_runs else 0.0,
+        "total_cost": round(ctf_cost, 6),
+        "steps_total": ctf_steps,
+        "runs_total": len(rows),
+        "by_kind": {k: v for k, v in by_kind.items() if v["runs"]},
         "by_model": by_model,
         "by_challenge": by_challenge,
+        "by_day": dict(sorted(by_day.items())),
+        "kind": kind,
+        "by": by,
     }
+    return out
