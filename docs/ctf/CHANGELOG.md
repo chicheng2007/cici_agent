@@ -2,6 +2,18 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本约定见 `VERSIONING.md`。
 
+## [0.56.10] - 2026-12-31
+
+**fix(mcp)：MCP server 子进程不再继承完整环境变量** —— `McpServer.start()` 原来是 `env = dict(os.environ)` 全量继承、只 pop 了 `CICI_FLAG`，
+等于把 `DEEPSEEK_API_KEY` / `QWEN_API_KEY` 这类凭据原样交给每个第三方 MCP server（接一个 server，模型就能让它 `env` 一把读走），
+和 `exec` / `py` / `session` 已有的白名单是两套口径：
+
+- `cici/mcp.py`：子进程 env 改走 `tools/output.py` 的 `clean_env()`——只透传 PATH / HOME / LANG / 代理 等白名单；`CICI_*` 与名字里带 API_KEY / TOKEN / SECRET / PASSWORD / CREDENTIAL / PRIVATE 的一律剔除；`mcp_servers.yaml` 的 `env:` 仍在其上追加（需要密钥的 server 请显式写进去）；dev 模式语义与工具层一致。
+- `tests/ctf/unit/test_mcp.py`：新增 `TestEnvIsolation` 3 条（凭据与 `CICI_*` 不进子进程、白名单变量保留、配置 `env:` 生效）；夹具 `echo_mcp_server.py` 加 `env_names` 工具（只回变量名不回值）。
+- 已核对：这 3 条在旧实现下失败（`DEEPSEEK_API_KEY unexpectedly found`）。
+
+测试数：ctf 629（+3）/ pytest 373 / agentui 172 / cici_lite 30 / Cici Sandbox 42 passed / 6 skipped / Cici-core v2.0.0 277（+11 subtests）。
+
 ## [0.56.9] - 2026-12-28
 
 **chore：删除 cici_hub（整条版本线移除）** —— hub 在实践里没被用起来（批量任务 / 外部会话都要人肉管 daemon，控制台比直接开 TUI 还绕），

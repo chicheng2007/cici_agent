@@ -17,6 +17,10 @@
         env: { DEBUG: "0" }
         enabled: true
 
+配置里的 `env:` 是**追加**：server 子进程默认只继承 `tools/output.py` 的
+`clean_env` 白名单（PATH / HOME / LANG 这类），`CICI_*` 与 API key / token 不会传进去；
+确实需要密钥的 server 请在 `env:` 里显式写。
+
 工具命名：`mcp__<server>__<tool>`——避免和 `exec`、`read_file` 这些撞名。
 """
 from __future__ import annotations
@@ -29,6 +33,8 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+
+from .tools.output import clean_env
 
 #: 单次请求等多久（秒）
 DEFAULT_TIMEOUT = 30.0
@@ -93,7 +99,10 @@ class McpServer:
 
     # -- 生命周期 -------------------------------------------------------
     def start(self) -> None:
-        env = dict(os.environ)
+        # 子进程 env 与 exec / py / session 共用同一套白名单（tools/output.clean_env）：
+        # 只透传 PATH / HOME 这类必要变量，CICI_* 与 API key / token 一律不进。
+        # server 自己需要的变量请在 mcp_servers.yaml 的 `env:` 里显式列出。
+        env = clean_env(dict(os.environ))
         env.pop("CICI_FLAG", None)
         env.update(self.cfg.env)
         try:

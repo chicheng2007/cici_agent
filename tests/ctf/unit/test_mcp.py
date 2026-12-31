@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from cici.mcp import McpHub, McpServer, McpServerConfig, load_config
 
@@ -27,7 +29,7 @@ class TestServer(unittest.TestCase):
     def test_handshake_and_tools(self):
         self.assertEqual(self.srv.server_info.get("name"), "echo-server")
         names = [t.name for t in self.srv.tools]
-        self.assertEqual(names, ["echo", "add"])
+        self.assertEqual(names, ["echo", "add", "env_names"])
 
     def test_tool_full_name(self):
         t = next(t for t in self.srv.tools if t.name == "echo")
@@ -50,6 +52,52 @@ class TestServer(unittest.TestCase):
     def test_close_stops_process(self):
         self.srv.close()
         self.assertFalse(self.srv.alive())
+
+
+class TestEnvIsolation(unittest.TestCase):
+    """server 子进程的 env：只继承白名单 + 配置里显式写的 `env:`。
+
+    以前这里是 `dict(os.environ)` 全量继承，模型随便接一个第三方 MCP server
+    就能把 DEEPSEEK_API_KEY 这类变量读走。
+    """
+
+    def setUp(self):
+        from cici.tools import policy
+        policy.set_dev(False)
+        self.addCleanup(policy.set_dev, False)
+
+    def _env_names(self, c: McpServerConfig) -> set[str]:
+        srv = McpServer(c)
+        srv.start()
+        try:
+            return set(srv.call("env_names", {}).split(","))
+        finally:
+            srv.close()
+
+    def test_secrets_and_cici_vars_not_passed(self):
+        fake = {
+            "DEEPSEEK_API_KEY": "sk-fake",
+            "QWEN_API_KEY": "sk-fake2",
+            "AWS_SECRET_ACCESS_KEY": "fake",
+            "MY_ACCESS_TOKEN": "fake",
+            "CICI_FLAG": "flag{fake}",
+            "CICI_MODEL": "deepseek-flash",
+        }
+        with mock.patch.dict(os.environ, fake, clear=False):
+            os.environ.pop("CICI_ENV_PASSTHROUGH", None)   # 宿主机上开了也不能绕过
+            names = self._env_names(cfg())
+        for key in fake:
+            self.assertNotIn(key, names)
+
+    def test_whitelist_survives(self):
+        names = self._env_names(cfg())
+        self.assertIn("PATH", names)
+
+    def test_config_env_is_added(self):
+        c = cfg()
+        c.env = {"DEBUG": "0"}
+        names = self._env_names(c)
+        self.assertIn("DEBUG", names)
 
 
 class TestHub(unittest.TestCase):

@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
-"""一个极简的 MCP server（stdio JSON-RPC），只提供两个工具：
+"""一个极简的 MCP server（stdio JSON-RPC），只提供三个工具：
 
-    echo(text)    原样返回
-    add(a, b)     返回和
+    echo(text)      原样返回
+    add(a, b)       返回和
+    env_names()     返回进程环境变量名（逗号分隔，不含值）——测 env 隔离用
 
 用来给 cici/mcp.py 做端到端测试，不依赖任何外部包。
 """
 import json
+import os
 import sys
 
 TOOLS = [
@@ -27,6 +29,11 @@ TOOLS = [
             "properties": {"a": {"type": "number"}, "b": {"type": "number"}},
             "required": ["a", "b"],
         },
+    },
+    {
+        "name": "env_names",
+        "description": "返回进程环境变量名",
+        "inputSchema": {"type": "object", "properties": {}},
     },
 ]
 
@@ -53,6 +60,8 @@ def handle(method, params):
             if total == int(total):
                 total = int(total)
             return {"content": [{"type": "text", "text": str(total)}]}
+        if name == "env_names":
+            return {"content": [{"type": "text", "text": ",".join(sorted(os.environ))}]}
         return {"content": [{"type": "text", "text": f"未知工具 {name}"}], "isError": True}
     return None
 
