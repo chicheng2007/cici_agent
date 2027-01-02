@@ -222,6 +222,8 @@ python -m pytest tests/ -q
 当前 183 条（protocol 20 + adapters 14 + pilot 冒烟 78 + update 8 + commands 13 + envfile 6 + menus 8 + multiline 6 + timer 3 + perf 7 + clipboard 4 + models_fetch 6 + 模型标签/无 key 守卫 4 + 目录/歧义/重载 2）。
 
 > `/login` 自定义端点（v0.31.0）：只收 `https://`（`http://` 仅 localhost / 127.0.0.1）；填完 key 后首次向某 host 发送前会要求确认（`y` 才拉模型列表）。`envfile.write_var` 改原子 0600 + fsync，新增 `delete_var` / `write_vars` / `remove_var`。
+> **v0.34.1**：没配 key 的平台模型**不再出现在 `/model` 列表**（原来显示 `— 无 key` 占位）——后端目录里 `has_key=false` 的条目直接过滤；没有后端目录时也按平台/端点 key 过滤。列表为空时提示先 `/login` 配凭据。
+>
 > **v0.34.0（#31 复核）**：`/login` 只做端点/凭据 CRUD —— 删掉 `Ctrl+S` / `*编号` / `action_set_default`，配完凭据**不再写 `CICI_MODEL` / `CICI_DEFAULT_ENDPOINT`**；自定义端点加 **label** 档（可空 = host）、`/models` 清单改**多选**（`[x]` + 「✔ 完成」）、`del <id>` 需**二次确认**且删默认不自动挑、删后调 `backend.reload_model()`；`/model` 行显示 `（站点）模型  [family · 128K · ¥in/out]  ✓/— 无 key`（数据来自后端 `ready.models` 目录），裸名歧义列候选不猜；`_apply_model` **不写 .env**，等后端 `model_changed` 定稿、失败回滚；顶栏 `#model` 槽/就绪行/切换提示统一 `（站点）模型`，**不再按模型名前缀反推平台**。
 >
 > v0.33.0 修：（1）**顶栏显示当前模型 + 厂家**（`◆ （DeepSeek 官方）deepseek-flash`，切模型立刻刷新）；（2）**`/model` 每个条目都带厂家/站点标注**（`（DeepSeek 官方）deepseek-flash`、`（阿里云百炼）glm-5.4`、`（relay-A）m9`），标签按「实际会走哪个平台」给（有官方 key 走官方，否则聚合）；（3）没 key 的模型标 `— 无 key`，**选了会被拒绝、不发给后端也不写 `CICI_MODEL`**；（4）**去掉 `Ctrl+S` 设默认**（`/login` 里误按就改默认），改用输入 `*编号`。

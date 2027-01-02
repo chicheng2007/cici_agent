@@ -1053,13 +1053,15 @@ class AgentUI(App):
         out: list[tuple[str, bool]] = []
         seen: set[str] = set()
         if self._catalog:
+            # 没配 key 的平台的模型不显示（配了 key 才列出来）
             for it in self._catalog:
                 ref = str(it.get("ref") or "")
-                if not ref or ref in seen:
+                if not ref or ref in seen or not it.get("has_key"):
                     continue
                 seen.add(ref)
-                out.append((ref, bool(it.get("has_key"))))
+                out.append((ref, True))
         else:
+            # 没有后端目录（别的后端）：同样只显示配了 key 的
             env = envfile.read_configured()
             for p in LOGIN_PLATFORMS:
                 ready = self._login_ready(p, env)
@@ -1068,11 +1070,15 @@ class AgentUI(App):
                     cm = (env.get("CICI_MODEL") or self._model or "").strip()
                     if cm:
                         models = [cm]
+                if not ready and p["id"] != "custom":
+                    continue                      # 没配 key 的平台不出模型
                 for name in models:
                     if name not in seen:
                         seen.add(name)
-                        out.append((name, ready))
+                        out.append((name, True))
             for eid, ep in _cfg_endpoints(env).items():
+                if not ep.get("api_key"):
+                    continue
                 models = list(ep.get("models") or [])
                 if ep.get("last_model") and ep["last_model"] not in models:
                     models.append(ep["last_model"])
@@ -1080,7 +1086,7 @@ class AgentUI(App):
                     ref = f"{eid}/{m}"
                     if ref not in seen:
                         seen.add(ref)
-                        out.append((ref, bool(ep.get("api_key"))))
+                        out.append((ref, True))
         if self._model and self._model not in seen:
             out.append((self._model, True))
         return out
@@ -1116,7 +1122,8 @@ class AgentUI(App):
     def _open_model_chooser(self) -> None:
         items = self._model_entries()
         if not items:
-            self._sys("[dim]没有可选模型[/]")
+            self._sys("[dim]没有配 key 的模型 —— 先 /login 配凭据（内置平台），"
+                      "或添加自定义端点[/]")
             return
         m = Menu("model", items, self._model_row,
                  on_pick=lambda it: self._apply_model(

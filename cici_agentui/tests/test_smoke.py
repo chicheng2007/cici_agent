@@ -1682,11 +1682,11 @@ def test_model_chooser_lists_key_status_and_selects(monkeypatch, tmp_path):
             await pilot.pause()
             assert app._menu is not None and app._menu.name == "model" and sug.display is True
             content = str(sug.content)
-            assert "deepseek-flash" in content and "qwen4-max" in content
+            assert "deepseek-flash" in content
+            # 没配 key 的平台（百炼）不再出现在列表里
+            assert "qwen4-max" not in content and "glm-5.4" not in content
             ds_line = next(l for l in content.splitlines() if "deepseek-flash" in l)
             assert "●" in ds_line and "✓" in ds_line
-            qw_line = next(l for l in content.splitlines() if "qwen4-max" in l)
-            assert "—" in qw_line
 
             await pilot.press("down")
             await pilot.pause()
@@ -1756,8 +1756,8 @@ def test_model_menu_and_topbar_show_platform_label(monkeypatch, tmp_path):
             ds_line = next(l for l in content.splitlines() if "deepseek-flash" in l)
             assert "DeepSeek 官方" in ds_line and "deepseek" in ds_line
             assert "128K" in ds_line and "¥2/8" in ds_line and "✓" in ds_line
-            qw_line = next(l for l in content.splitlines() if "qwen4-max" in l)
-            assert "阿里云百炼" in qw_line and "无 key" in qw_line
+            # 没 key 的平台（qwen4-max has_key=False）不显示
+            assert "qwen4-max" not in content
             rl_line = next(l for l in content.splitlines() if "minimax 中转" in l)
             assert "m9" in rl_line
             await pilot.press("escape")
