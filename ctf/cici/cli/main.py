@@ -265,8 +265,10 @@ def cmd_resume(args) -> int:
         except Exception:
             tools = []
     specs, dispatch = build(ws, run_dir / "artifacts", tools=tools)
-    llm = OpenAILLM(base_url=providers.base_url_for(provider, env), api_key=key, model=model,
-                    timeout=300, thinking=providers.thinking_supported(provider))
+    _r = providers.resolve_model(model, env)
+    provider, key, model = _r["provider"], (_r["api_key"] or key), _r["model"]
+    llm = OpenAILLM(base_url=_r["base_url"], api_key=_r["api_key"] or key, model=_r["model"],
+                    timeout=300, thinking=providers.thinking_for(provider, _r["model"]))
     rec = Recorder(run_dir / "transcript.jsonl", model=model, state=resume_state)
     kernel, _hooks = assemble.build_kernel(
         llm=llm, dispatch=dispatch, tools=specs,

@@ -54,10 +54,11 @@
 | `0.2.0` | 2026-12-08 | 内核评审（Cici内核评审意见与可行方案.md）落地。骨架未动，只修正确性、返回顺序、 |
 | `0.1.0` | 2026-12-08 | - 内核 cici/core/kernel.py：单线程多轮循环，run(Task) / resume(path) / request_stop() 三个入口。 |
 
-## CTF 版 Cici（agent 线，当前 v0.58.0）
+## CTF 版 Cici（agent 线，当前 v0.59.0）
 
 | 版本 | 日期 | 更新说明 |
 |---|---|---|
+| `0.59.0` | 2026-12-31 | 多端点 + 归一 + 防串 key（#31 P1–P3）：`CICI_ENDPOINTS` / `endpoint/model` / `resolve_model`；`canonical_model` / `family_of` / `price_for` / `thinking_for`；`check_key_host`；`/model` 落盘；provider 端点 CRUD；AgentUI v0.32.0；测试 657 / 177。 |
 | `0.58.0` | 2026-12-31 | 凭证发出边界（#31 P0）：`check_endpoint_url`（https-only，http 仅本机；`CICI_ALLOW_INSECURE_HTTP=1` 逃生）/ `redact` / `list_models` 校验；`envfile` 原子 0600+fsync+`delete_var`+`write_vars`（ctf 与 agentui 同策略）；`clean_env` dev/passthrough 仍剔密钥（`CICI_ENV_EXTRA` 放行）；`provider` 工具拒明文 http；AgentUI v0.31.0 `/login` 拒 http + host 确认；测试 644 / agentui 175。 |
 | `0.57.1` | 2026-12-31 | 曝光（#30）：README 首屏三条卖点 + 30 秒试跑 + 实测对比 + English short summary；新增 `docs/ctf/REPRO.md`。 |
 | `0.57.0` | 2026-12-31 | 上下文窗口自动探测（#32）：`providers.context_window_for`（`CICI_CONTEXT_WINDOW` → `CONTEXT_TOKENS` → 探 `/models`/`/props`/`/health`×0.8 → 128K 兜底），assemble/`swap_llm` 接入；`finish_reason=length` 无 tool_calls 追加「继续」（每 run ≤2 次）；测试 629 → 636。 |
@@ -189,10 +190,11 @@
 | `0.2.0` | 2026-12-08 | 内核评审（Cici内核评审意见与可行方案.md）落地。骨架未动，只修正确性、返回顺序、 |
 | `0.1.0` | 2026-12-08 | - 内核 cici/core/kernel.py：单线程多轮循环，run(Task) / resume(path) / request_stop() 三个入口。 |
 
-## AgentUI（TUI 线，当前 v0.31.0）
+## AgentUI（TUI 线，当前 v0.32.0）
 
 | 版本 | 日期 | 更新说明 |
 |---|---|---|
+| `0.32.0` | 2026-12-31 | 多端点（#31 P1）：`/model` 合并 `CICI_ENDPOINTS` 端点模型（显示 `（站点）model`、发 `endpoint/model`、落盘 `CICI_MODEL`）；`/login` 自定义端点存端点记录 + `del <id>` 删除；`envfile.remove_var`；测试 177。 |
 | `0.31.0` | 2026-12-31 | 凭证边界（#31 P0）：`models_fetch.check_endpoint_url`（https-only，http 仅 localhost）+ `redact`；`/login` 自定义端点 `c_url` 校验 + 首次向 host 发 key 前确认（`c_confirm`）；`envfile` 原子 0600 + fsync + `delete_var` / `write_vars`；测试 175。 |
 | `0.30.0` | 2026-12-28 | 删除 hub 适配器：删 `adapters/hub.py`、`--adapter hub` 与 `--hub/--hub-token/--session/--workspace/--hub-kind` 参数、`tests/test_hub_adapter.py`；测试 177 → 172。 |
 | `0.29.0` | 2026-12-28 | 新增 `adapters/hub.py`（`HubBackend`，`--adapter hub`）：连 `cici_hub` daemon（HTTP 发命令 + SSE 收事件），复用 `cici_bridge.translate_line` 翻译，SSE 断线按 `since` 重连；`--hub` / `--hub-token` / `--session` / `--workspace` / `--hub-kind`；`--adapter hub` 不需要 `--backend`；测试 172 → 177（`test_hub_adapter.py` 5 条）。 |
@@ -285,9 +287,9 @@
 |---|---|
 | `core/` | 内核源码 + 20 个历史版本 + 补丁 + 审核文档 |
 | `core/Cici-core-v2.0.0/` | Cici-core v2.0.0（自主维护，对齐 Pi 风格；原版 v1.7.1 不动） |
-| `ctf/` | CTF 版 Cici（当前 v0.58.0） |
+| `ctf/` | CTF 版 Cici（当前 v0.59.0） |
 | `forensics-kit/` | 取证版工程包（MCP 工具层 + 提示词 + 校验器） |
-| `cici_agentui/` | 通用终端聊天前端（Textual，当前 v0.31.0） |
+| `cici_agentui/` | 通用终端聊天前端（Textual，当前 v0.32.0） |
 | `cici_sandbox/` | 独立通用任务沙箱（Docker，当前 v0.3.0） |
 | `cici_lite/` | 极简单工具长对话 Agent（REPL / 可选 Textual TUI，当前 v0.2.0） |
 | `scripts/` | 一键准备 / 启动 / 安装（`setup.ps1` / `start-tui.ps1` / `start-lite.ps1` / `setup.sh` / `install.ps1` / `install.sh`） |

@@ -39,13 +39,13 @@ Install: `bash scripts/install.sh` (or `scripts\install.ps1` on Windows), then `
 |---|---|---|
 | **`core/`** | **Cici-core：Python 内核**（engine / providers / storage / tools / runtime，277 用例；`history/` 20 个历史版本、`patches/` 20 个补丁、`docs/` 设计说明与 19 份审核；开发者向 · 精简安装不含：`--with core` / `--with-core`，或 `git sparse-checkout add core`） | **v1.7.1** |
 | `core/Cici-core-v2.0.0/` | **Cici-core v2.0.0（自主维护，对齐 Pi 风格）**（thinking 回传 / `bash`·`read`·`write`·`edit` / 输出 50KB·2000 行 / 分段 prompt；原版 v1.7.1 不动；开发者向 · 精简安装不含：`--with core`（`--with-core` 只装 v2），或 `git sparse-checkout add core/Cici-core-v2.0.0`） | **v2.0.0** |
-| `ctf/` | **CTF 版 Cici**：完整解题 agent —— `cici/`（内核 + 工具 + 驱动/装配 + 供应商 + CLI）+ 14 道题（11 misc + web1 + 2 crypto）+ 技能（内置 `ctf/skills/` + 用户/agent 自写 `~/.cici/skills/`，同名优先）+ MCP 接线；`--multi N` 多 solver 并行（默认关）、`update_tools` / `save_skill`（`/settings` 的 `self_tools` 打开后才挂）、bridge `/model` 运行中换模型、单智能体 bridge/chat 通用工作区对话与自动摘要、TUI `/ctf` 切回 CTF 提示词与工具集（`Kernel.set_system`）、`/settings` 开发者模式 `provider` 工具（拉模型列表 / 写 `.env` 并立即换模型）+ 放开全部权限（`tools/policy.py`：文件可越界/读写 `.env`、子进程继承完整环境变量（密钥类仍剔除，`CICI_ENV_EXTRA` 放行），仅 TUI 单 agent bridge，默认关）、内核拆 `context.py` / `guards.py`、bridge 拆包 `cli/bridge/`、文档全量勘误、bridge/chat 接 MCP（`--mcp-config` YAML/JSON）、TUI `/mcp` 查询 MCP 状态、TUI `/team` 团队模式（`/settings` 开 Agent Team 即进入；团队规则经 `Kernel.set_system_suffix` 进 system prompt，主 agent 自主用 team_spawn 分派队友，上限 8 + `CICI_TEAM_MAX`）、Computer Use（`window` 工具：常驻 PowerShell UIA 后端 + 树预算/折叠 + 动作后 delta 校验，`/settings` 开关默认关、仅 Windows） | **v0.58.0** |
+| `ctf/` | **CTF 版 Cici**：完整解题 agent —— `cici/`（内核 + 工具 + 驱动/装配 + 供应商 + CLI）+ 14 道题（11 misc + web1 + 2 crypto）+ 技能（内置 `ctf/skills/` + 用户/agent 自写 `~/.cici/skills/`，同名优先）+ MCP 接线；`--multi N` 多 solver 并行（默认关）、`update_tools` / `save_skill`（`/settings` 的 `self_tools` 打开后才挂）、bridge `/model` 运行中换模型、单智能体 bridge/chat 通用工作区对话与自动摘要、TUI `/ctf` 切回 CTF 提示词与工具集（`Kernel.set_system`）、`/settings` 开发者模式 `provider` 工具（拉模型列表 / 写 `.env` 并立即换模型）+ 放开全部权限（`tools/policy.py`：文件可越界/读写 `.env`、子进程继承完整环境变量（密钥类仍剔除，`CICI_ENV_EXTRA` 放行），仅 TUI 单 agent bridge，默认关）、内核拆 `context.py` / `guards.py`、bridge 拆包 `cli/bridge/`、文档全量勘误、bridge/chat 接 MCP（`--mcp-config` YAML/JSON）、TUI `/mcp` 查询 MCP 状态、TUI `/team` 团队模式（`/settings` 开 Agent Team 即进入；团队规则经 `Kernel.set_system_suffix` 进 system prompt，主 agent 自主用 team_spawn 分派队友，上限 8 + `CICI_TEAM_MAX`）、Computer Use（`window` 工具：常驻 PowerShell UIA 后端 + 树预算/折叠 + 动作后 delta 校验，`/settings` 开关默认关、仅 Windows） | **v0.59.0** |
 | `forensics-kit/` | **取证版 Cici 用的工程包**（美亚杯 / 数证杯电子取证赛道）：MCP 工具层（6 profile / 31 工具）+ 四角色提示词 + 答案格式校验器（精简安装不含：`--with forensics-kit`） | — |
 | `cici_agentui/` | **通用终端聊天前端**（Textual，淡蓝×淡紫）：协议 v1 / Backend 接口 / 适配器（demo、通用 JSONL、cici bridge）/ app / menus / update / widgets；命令 `/settings` `/resume` `/multi` `/team` `/ctf` `/model` `/mcp` `/login` `/update` `/reload`；忙线中可插话（下一步生效）；设置存 `~/.cici_tui_settings.json`（self_tools / team / computer_use / dev / tips）；`/login` 填 URL+key 后自动拉模型清单弹菜单（失败才手输）；输入支持多行（Enter 发送 / Shift+Enter 换行 / 行尾 `\` 续行）；顶栏右上角实时显示思考/输出计时 + 顶栏 `#mode` 当前模式：通用/⚑ CTF（+ 团队/蜂群×N，dev 开时追加 ⚠ 开发者模式）；群聊 `◆ 队友` 发言；图标在 `assets/`（每条版本线一套双色：TUI 淡蓝×淡紫 · Lite 薄荷绿×青 · Sandbox 橙×黄 · core 银灰×靛蓝） | v0.30.0 |
 | [`cici_sandbox/`](cici_sandbox/README.md) | **独立通用沙箱**：一次性 Linux 容器运行 Shell / Python，显式传入文件、按任务导出结果；提供 CLI 与 Python API（可选，不接管 Agent；精简安装不含：`--with cici_sandbox`） | v0.3.0 |
 | [`cici_lite/`](cici_lite/README.md) | **极简单工具 Agent**：只有 bash，长交互式多轮对话、自动压缩、软中断、JSONL 续聊；标准库 REPL + 可选 Textual TUI；`--jsonl` 协议供外部驱动器当子进程（独立 Lite 版本线；精简安装不含：`--with cici_lite`） | v0.2.0 |
 | `scripts/` | **一键准备 / 启动 / 单行安装器**：`setup.ps1` / `setup.sh` / `start-tui.ps1` / `start-lite.ps1` / `install.ps1` / `install.sh`；桌面快捷方式：`Cici TUI.lnk`（装了 `cici_lite` 还建 `Cici Lite.lnk`），各用本线双色 cici 图标（蓝×紫 / 绿×青）；`start-tui.ps1` 自动切进 Windows Terminal（失败降级，`-NoWt` 关）；右键「使用 PowerShell 运行」会自动停住窗口（`-NoPause` 关） | — |
-| `tests/` | **ctf 的测试工具**：644 unittest + 373 pytest + fuzz + 出题/验收脚本 + bench 基线（精简安装不含；`--with tests` / `-With tests` 或 `git sparse-checkout add tests`） | — |
+| `tests/` | **ctf 的测试工具**：657 unittest + 373 pytest + fuzz + 出题/验收脚本 + bench 基线（精简安装不含；`--with tests` / `-With tests` 或 `git sparse-checkout add tests`） | — |
 | `docs/` | **工程文档**：CTF 版 Cici 的 KERNEL / TOOLS / CLI / CHANGELOG / 观察 / 报告 / 审核（精简安装不含：`--with docs`） | — |
 
 ```
@@ -137,8 +137,8 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1
    - Windows PowerShell：`powershell -ExecutionPolicy Bypass -File scripts\setup.ps1`
    - 要跑测试加 `--test` / `-Test`：装了哪些就测哪些 —— 子项目自带测试（agentui / cici_lite / cici_sandbox，目录存在才跑）+ `tests/` 存在时跑 ctf unit/legacy（精简安装没有 `tests/`，提示跳过；要跑先 `--with tests -Test` / `git sparse-checkout add tests`）；任一套失败退出 1
    - 通过判据（退出码 0；没装的组件自然不跑；Docker 未开时 sandbox 的 Docker 集成用例 skip）：
-     - Linux / WSL：unittest `644 OK`、legacy `373 passed`、agentui `175 passed`、cici_lite `30 passed`、cici_sandbox `42 passed / 6 skipped`
-     - Windows：unittest 允许若干 skipped（PTY 类只在 POSIX 跑）、legacy `373 passed`、agentui `175 passed`、cici_lite `30 passed`（无 Textual 时 TUI 用例 skip）、cici_sandbox `48 passed / 2 skipped`（开 Docker Desktop 时）
+     - Linux / WSL：unittest `657 OK`、legacy `373 passed`、agentui `177 passed`、cici_lite `30 passed`、cici_sandbox `42 passed / 6 skipped`
+     - Windows：unittest 允许若干 skipped（PTY 类只在 POSIX 跑）、legacy `373 passed`、agentui `177 passed`、cici_lite `30 passed`（无 Textual 时 TUI 用例 skip）、cici_sandbox `48 passed / 2 skipped`（开 Docker Desktop 时）
    - 之后一律用 `.venv` 里的 python：`.venv/bin/python`（WSL）/ `.venv\Scripts\python.exe`（Windows）
 
 2. **填 API key**（必须向用户要，不要自己编）
@@ -244,7 +244,7 @@ Textual TUI（淡蓝 × 淡紫）。核心只认 protocol 规范化事件，后�
 ```bash
 pip install pytest
 cd ctf
-python3 -m unittest discover -s ../tests/ctf/unit    # 644 用例
+python3 -m unittest discover -s ../tests/ctf/unit    # 657 用例
 python3 -m pytest ../tests/ctf/legacy -q            # 373 用例
 ```
 

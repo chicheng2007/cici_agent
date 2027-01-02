@@ -136,8 +136,9 @@ def context_window_for(model: str, base_url: str = "", api_key: str = "", *,
     if raw.isdigit() and int(raw) > 0:
         return int(raw)
     model = str(model or "")
-    if model in CONTEXT_TOKENS:
-        return int(CONTEXT_TOKENS[model])
+    canon = canonical_model(model)
+    if canon in CONTEXT_TOKENS:
+        return int(CONTEXT_TOKENS[canon])
     base = str(base_url or "").strip().rstrip("/")
     if not detect or not base or not model:
         return CONTEXT_WINDOW_FALLBACK
@@ -155,6 +156,82 @@ def context_window_for(model: str, base_url: str = "", api_key: str = "", *,
     if cached:
         return max(1, int(cached * CONTEXT_DETECT_MARGIN))
     return CONTEXT_WINDOW_FALLBACK
+
+
+# ---------- 厂家模型名归一 + 能力查表（#31 P2） ----------
+#: 中转常见 `vendor/model`、大小写差异 → 归一到 CONTEXT_TOKENS / MODEL_PRICES 的键
+def canonical_model(model: str) -> str:
+    """模型名归一：去 `vendor/` 前缀、去空格、转小写；能对上表键就返回表键原名。"""
+    raw = str(model or "").strip()
+    if "/" in raw and not raw.startswith(("http://", "https://")):
+        raw = raw.rsplit("/", 1)[-1]
+    raw = raw.strip()
+    low = raw.lower()
+    table = {k.lower(): k for k in list(MODEL_PRICES) + list(CONTEXT_TOKENS)}
+    if low in table:
+        return table[low]
+    return low
+
+
+def family_of(model: str) -> str:
+    """厂家家族：deepseek / glm / kimi / minimax / qwen / ''。"""
+    m = canonical_model(model).lower()
+    for fam, prefixes in (
+        ("deepseek", ("deepseek",)),
+        ("glm", ("glm", "chatglm")),
+        ("kimi", ("kimi", "moonshot")),
+        ("minimax", ("minimax",)),
+        ("qwen", ("qwen", "qwq")),
+    ):
+        if any(m.startswith(p) for p in prefixes):
+            return fam
+    return ""
+
+
+def price_for(model: str) -> dict:
+    """按归一后的模型名查价（MODEL_PRICES）；查不到 FALLBACK_PRICE。"""
+    return MODEL_PRICES.get(canonical_model(model), FALLBACK_PRICE)
+
+
+def thinking_for(provider: str, model: str = "") -> bool:
+    """是否发 DeepSeek 风格 thinking 字段：能认出模型家族就按家族（unknown 退回 provider 判断）。"""
+    fam = family_of(model) if model else ""
+    if fam:
+        return fam in ("deepseek", "glm")
+    return thinking_supported(provider)
+
+
+# ---------- 防串 key（#31 P3）：host ↔ key ----------
+#: 各家官方 key 变量 → 官方 host（官方 key 只该发到官方 host；中转请用它自己的 key）
+VENDOR_KEY_HOSTS = (
+    ("DEEPSEEK_API_KEY", "api.deepseek.com"),
+    ("QWEN_API_KEY", "dashscope.aliyuncs.com"),
+    ("GLM_API_KEY", "open.bigmodel.cn"),
+    ("KIMI_API_KEY", "api.moonshot.cn"),
+    ("MINIMAX_API_KEY", "api.minimaxi.com"),
+)
+
+
+def check_key_host(base_url: str, api_key: str, env: dict | None = None) -> None:
+    """请求前断言：官方 key 不许发到非官方 host（除非 CICI_ALLOW_CROSS=1）。违规抛 ProviderError。"""
+    env = env if env is not None else load_env()
+    if env_bool("CICI_ALLOW_CROSS", False):
+        return
+    key = str(api_key or "").strip()
+    if not key or is_placeholder_key(key):
+        return
+    host = url_host(base_url)
+    if not host:
+        return
+    for var, official in VENDOR_KEY_HOSTS:
+        v = str(env.get(var) or "").strip()
+        if not v or is_placeholder_key(v) or v != key:
+            continue
+        if host == official or host.endswith("." + official):
+            return
+        raise ProviderError(
+            f"拒绝跨站发送密钥：这个 api_key 是 {var} 的官方 key，但 base_url 指向 {host}"
+            f"（官方 host 是 {official}）。中转站请用它自己的 key；确认要发请设 CICI_ALLOW_CROSS=1")
 
 
 #: 允许明文 http 的主机（仅本机调试用；其余一律 https）
@@ -206,6 +283,131 @@ def redact(text: str, *, limit: int = 400) -> str:
     for pat, rep in _SECRET_PATTERNS:
         s = pat.sub(rep, s)
     return s[:limit]
+
+
+# ---------- 多端点（CICI_ENDPOINTS）：站点升为一等公民（#31 P1） ----------
+ENDPOINTS_VAR = "CICI_ENDPOINTS"
+
+
+def load_endpoints(env: dict | None = None) -> dict[str, dict]:
+    """读 `CICI_ENDPOINTS`（JSON）：`{id: {label, base_url, api_key, models: [...], last_model}}`。
+
+    解析失败 / 非对象一律当空（不抛），字段缺失给默认值。
+    """
+    env = env if env is not None else load_env()
+    raw = str(env.get(ENDPOINTS_VAR) or "").strip()
+    if not raw:
+        return {}
+    try:
+        obj = json.loads(raw)
+    except (ValueError, TypeError):
+        return {}
+    if not isinstance(obj, dict):
+        return {}
+    out: dict[str, dict] = {}
+    for k, v in obj.items():
+        if not isinstance(v, dict):
+            continue
+        eid = str(k).strip()
+        if not eid:
+            continue
+        models = v.get("models") if isinstance(v.get("models"), list) else []
+        out[eid] = {
+            "label": (str(v.get("label") or eid).strip() or eid),
+            "base_url": str(v.get("base_url") or "").strip(),
+            "api_key": str(v.get("api_key") or "").strip(),
+            "models": [str(x).strip() for x in models if str(x).strip()],
+            "last_model": str(v.get("last_model") or "").strip(),
+        }
+    return out
+
+
+def save_endpoints(endpoints: dict, path=None):
+    """把端点表写回 `.env` 的 `CICI_ENDPOINTS`（原子 0600，走 envfile）。"""
+    from . import envfile          # 延迟导入：envfile 反过来 import providers.ROOT
+    data = {}
+    for k, v in (endpoints or {}).items():
+        eid = str(k).strip()
+        if not eid:
+            continue
+        data[eid] = {
+            "label": str(v.get("label") or eid),
+            "base_url": str(v.get("base_url") or "").strip(),
+            "api_key": str(v.get("api_key") or "").strip(),
+            "models": [str(x) for x in (v.get("models") or []) if str(x).strip()],
+            "last_model": str(v.get("last_model") or "").strip(),
+        }
+    text = json.dumps(data, ensure_ascii=False, sort_keys=True)
+    return envfile.write_var(ENDPOINTS_VAR, text, path)
+
+
+def parse_model_ref(ref: str) -> tuple[str | None, str]:
+    """`endpoint/model` → (endpoint, model)；没有端点前缀 → (None, model)。"""
+    r = str(ref or "").strip()
+    if "/" in r and not r.startswith(("http://", "https://")):
+        head, _, tail = r.partition("/")
+        head, tail = head.strip(), tail.strip()
+        if head and tail:
+            return head, tail
+    return None, r
+
+
+def resolve_model(ref: str, env: dict | None = None) -> dict:
+    """解析模型引用，返回 `{ref, endpoint, label, base_url, api_key, model, provider}`。
+
+    优先级：`endpoint/model`（CICI_ENDPOINTS 里的端点）→ 默认端点（`CICI_DEFAULT_ENDPOINT`）→
+    旧写法（provider_of + base_url_for + key_for）。未知端点抛 ProviderError（列出已配端点）。
+    """
+    env = env if env is not None else load_env()
+    ref = str(ref or "").strip()
+    eid, model = parse_model_ref(ref)
+    eps = load_endpoints(env)
+    if eid is not None:
+        if eid not in eps:
+            known = "、".join(sorted(eps)) or "（无）"
+            raise ProviderError(f"未知端点 {eid}（CICI_ENDPOINTS 里只有：{known}）")
+        ep = eps[eid]
+        check_key_host(ep["base_url"], ep["api_key"], env)
+        return {"ref": ref, "endpoint": eid, "label": ep["label"], "base_url": ep["base_url"],
+                "api_key": ep["api_key"], "model": model, "provider": provider_of(model, env)}
+    def_eid = str(env.get("CICI_DEFAULT_ENDPOINT") or "").strip()
+    if def_eid and def_eid in eps:
+        ep = eps[def_eid]
+        check_key_host(ep["base_url"], ep["api_key"], env)
+        return {"ref": f"{def_eid}/{model}", "endpoint": def_eid, "label": ep["label"],
+                "base_url": ep["base_url"], "api_key": ep["api_key"], "model": model,
+                "provider": provider_of(model, env)}
+    prov = provider_of(model, env)
+    base, key = base_url_for(prov, env), key_for(prov, env)
+    check_key_host(base, key, env)
+    return {"ref": model, "endpoint": None, "label": prov,
+            "base_url": base, "api_key": key,
+            "model": model, "provider": prov}
+
+
+def model_choices(env: dict | None = None) -> list[dict]:
+    """所有可选模型：内置平台默认模型 + CICI_ENDPOINTS 各端点的 models / last_model。
+
+    每项 `{ref, endpoint, label, model, provider}`（ref 可直接写进 CICI_MODEL / `/model`）。
+    """
+    env = env if env is not None else load_env()
+    out: list[dict] = []
+    seen: set[str] = set()
+
+    def add(ref: str, endpoint, label: str, model: str) -> None:
+        if not model or ref in seen:
+            return
+        seen.add(ref)
+        out.append({"ref": ref, "endpoint": endpoint, "label": label, "model": model,
+                    "provider": provider_of(model, env)})
+
+    for eid, ep in load_endpoints(env).items():
+        label = ep["label"] or eid
+        for m in ep["models"]:
+            add(f"{eid}/{m}", eid, label, m)
+        if ep["last_model"]:
+            add(f"{eid}/{ep['last_model']}", eid, label, ep["last_model"])
+    return out
 
 
 #: 每个 provider 需要的环境变量名（报错时直接告诉用户填哪个）
@@ -283,14 +485,14 @@ def _provider_key(provider: str, env: dict[str, str]) -> str:
 
 
 def provider_of(model: str, env: dict | None = None) -> str:
-    """前缀路由：有对应官方 key 才直连，没有就回退百炼（老行为不变）。"""
-    m = str(model).lower()
+    """前缀路由：先归一（去 `vendor/` 前缀/大小写），有对应官方 key 才直连，没有就回退百炼。"""
+    m = canonical_model(model).lower()
     e = env or {}
-    if m.startswith("deepseek-"):
+    if m.startswith("deepseek"):
         return "deepseek"
-    if m.startswith("glm-") and e.get("GLM_API_KEY"):
+    if m.startswith(("glm", "chatglm")) and e.get("GLM_API_KEY"):
         return "glm"
-    if (m.startswith("kimi-") or m.startswith("moonshot")) and e.get("KIMI_API_KEY"):
+    if (m.startswith("kimi") or m.startswith("moonshot")) and e.get("KIMI_API_KEY"):
         return "kimi"
     if m.startswith("minimax") and e.get("MINIMAX_API_KEY"):
         return "minimax"

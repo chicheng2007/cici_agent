@@ -126,14 +126,20 @@ class Session:
             mcp=self.mcp_hub, computer_use=True)
         self.specs_all = specs_all
         self.dispatch_all = dispatch_all
+        try:
+            _r = providers.resolve_model(model, env)
+        except providers.ProviderError as _e:
+            _emit({"kind": "fatal", "data": {"error": str(_e)}})
+            return False
         self.llm = OpenAILLM(
-            base_url=providers.base_url_for(provider, env), api_key=key,
-            model=model, timeout=300, thinking=providers.thinking_supported(provider),
+            base_url=_r["base_url"], api_key=_r["api_key"] or key,
+            model=_r["model"], timeout=300,
+            thinking=providers.thinking_for(_r["provider"], _r["model"]),
             reasoning_effort=getattr(args, "reasoning_effort", None))
         self.budget = Budget(
             steps=(args.steps if (args.steps or 0) > 0 else None),
             cost=args.cost, seconds=args.seconds,
-            **providers.MODEL_PRICES.get(model, providers.FALLBACK_PRICE))
+            **providers.price_for(model))
         self.state.update({
             "multi": max(0, int(getattr(args, "multi", 0) or 0)),
             "kernel": None, "pending_resume": None,
@@ -164,11 +170,20 @@ class Session:
         return True
 
     def _make_llm(self):
+        try:
+            r = providers.resolve_model(self.model, self.env)
+        except providers.ProviderError:
+            r = None
+        if r is not None and r.get("endpoint"):
+            # CICI_ENDPOINTS 端点：base_url / api_key 取端点记录；body 的 model 只填模型 id
+            return OpenAILLM(base_url=r["base_url"], api_key=r["api_key"] or self.key,
+                             model=r["model"], timeout=300,
+                             thinking=providers.thinking_for(r["provider"], r["model"]))
         prov = providers.provider_of(self.model, self.env)
         key = providers.key_for(prov, self.env) or self.key
         return OpenAILLM(base_url=providers.base_url_for(prov, self.env), api_key=key,
                          model=self.model, timeout=300,
-                         thinking=providers.thinking_supported(prov))
+                         thinking=providers.thinking_for(prov, self.model))
 
     # ---------- MCP
     def _mcp_config_path(self) -> Path:
@@ -395,12 +410,34 @@ class Session:
             msg = self.tool_rt.apply(names, k)
             _emit({"kind": "status", "data": {"text": msg}})
 
+    def _persist_default_model(self, ref: str) -> None:
+        """`/model` 选中的模型落盘为默认（写 CICI_MODEL=<ref>）；只在已有 ctf/.env 时写（不在测试/无配置时凭空造文件）。"""
+        try:
+            path = envfile.env_path()
+            if not path.is_file():
+                return
+            if ref:
+                envfile.write_var("CICI_MODEL", ref, path)
+        except Exception:  # noqa: BLE001
+            pass
+
     def on_model(self, name: str) -> None:
         name = str(name or "").strip()
         if not name:
             return
-        prov = providers.provider_of(name, self.env)
-        nkey = providers.key_for(prov, self.env)
+        try:
+            r = providers.resolve_model(name, self.env)
+        except providers.ProviderError as e:
+            _emit({"kind": "status", "data": {"text": f"切换失败：{e}"}})
+            return
+        prov = r["provider"]
+        body_model = r["model"]
+        if r.get("endpoint"):
+            nkey = r["api_key"]
+            nbase = r["base_url"]
+        else:
+            nkey = providers.key_for(prov, self.env)
+            nbase = providers.base_url_for(prov, self.env)
         if not nkey:
             _emit({"kind": "status", "data": {
                 "text": f"切换失败：{prov} 没有 key（在 /login 里配）"}})
@@ -408,20 +445,21 @@ class Session:
         self.state["model"] = name
         self.model = name
         if self.llm is not None:
-            self.llm.model = name
-        if prov != self.provider or nkey != self.key:
+            self.llm.model = body_model
+        if prov != self.provider or nkey != self.key or (self.llm is not None and getattr(self.llm, "base_url", None) != nbase):
             self.llm = OpenAILLM(
-                base_url=providers.base_url_for(prov, self.env), api_key=nkey, model=name,
-                timeout=300, thinking=providers.thinking_supported(prov),
+                base_url=nbase, api_key=nkey, model=body_model,
+                timeout=300, thinking=providers.thinking_for(prov, body_model),
                 reasoning_effort=getattr(self.args, "reasoning_effort", None))
             self.provider = prov
             self.key = nkey
         k = self.state.get("kernel") or self.kernel
         if k is not None:
-            assemble.swap_llm(k, self.state.get("hooks"), self.llm, name)
+            assemble.swap_llm(k, self.state.get("hooks"), self.llm, body_model)
         if self.team is not None:
-            self.team.model = name
+            self.team.model = body_model
             self.team.provider = prov
+        self._persist_default_model(name)
         _emit({"kind": "status", "data": {"text": f"模型已切换：{name}（{prov}）"}})
 
     # ---------- 开发者模式 provider 工具
@@ -431,21 +469,29 @@ class Session:
 
     def _reload_llm(self, model: str) -> str | None:
         """按当前 self.env 重建 LLM 并挂到 kernel/compactor（/model 与 provider set 共用）。"""
-        prov = providers.provider_of(model, self.env)
-        key = providers.key_for(prov, self.env)
+        try:
+            r = providers.resolve_model(model, self.env)
+        except providers.ProviderError as e:
+            return str(e)
+        prov = r["provider"]
+        body_model = r["model"]
+        if r.get("endpoint"):
+            key, base = r["api_key"], r["base_url"]
+        else:
+            key, base = providers.key_for(prov, self.env), providers.base_url_for(prov, self.env)
         if not key:
             return f"{prov} 没有 key"
-        self.llm = OpenAILLM(base_url=providers.base_url_for(prov, self.env), api_key=key,
-                             model=model, timeout=300,
-                             thinking=providers.thinking_supported(prov),
+        self.llm = OpenAILLM(base_url=base, api_key=key,
+                             model=body_model, timeout=300,
+                             thinking=providers.thinking_for(prov, body_model),
                              reasoning_effort=getattr(self.args, "reasoning_effort", None))
         self.model, self.provider, self.key = model, prov, key
         self.state["model"] = model
         k = self.state.get("kernel")
         if k is not None:
-            assemble.swap_llm(k, self.state.get("hooks"), self.llm, model)
+            assemble.swap_llm(k, self.state.get("hooks"), self.llm, body_model)
         if self.team is not None:
-            self.team.model = model
+            self.team.model = body_model
             self.team.provider = prov
         return None
 
@@ -454,11 +500,53 @@ class Session:
         base_url = str(args.get("base_url") or "").strip()
         api_key = str(args.get("api_key") or "").strip()
         model = str(args.get("model") or "").strip()
+        endpoint = str(args.get("endpoint") or "").strip()
         env = providers.load_env()
         eff_base = base_url or (env.get("CICI_BASE_URL") or "").strip() or providers.base_url_for(
-            providers.provider_of(model or env.get("CICI_MODEL") or "deepseek-flash", env), env)
+            providers.provider_of(model or providers.parse_model_ref(env.get("CICI_MODEL") or "")[1]
+                                  or "deepseek-flash", env), env)
         eff_key = api_key or providers.key_for(
-            providers.provider_of(model or env.get("CICI_MODEL") or "deepseek-flash", env), env)
+            providers.provider_of(model or providers.parse_model_ref(env.get("CICI_MODEL") or "")[1]
+                                  or "deepseek-flash", env), env)
+
+        if act in ("endpoints", "list-endpoints"):
+            eps = providers.load_endpoints(env)
+            if not eps:
+                return ("provider: 还没有自定义端点（provider(action=set, endpoint=<id>, base_url=…, "
+                        "api_key=…, model=…) 新增）")
+            lines = [f"自定义端点 {len(eps)} 个："]
+            for eid, ep in eps.items():
+                ms = "、".join(ep["models"][:6]) + ("…" if len(ep["models"]) > 6 else "")
+                lines.append(f"- {eid}（{ep['label']}）{ep['base_url']} · key={self._mask_key(ep['api_key'])}"
+                             f" · 模型={ms or '（未拉取）'} · last={ep['last_model'] or '-'}")
+            lines.append("当前模型：" + str(self.state.get("model") or "-"))
+            return "\n".join(lines)
+
+        if act == "delete":
+            if not endpoint:
+                return "provider: delete 需要 endpoint=<id>（provider(action=endpoints) 查看）"
+            eps = providers.load_endpoints(env)
+            if endpoint not in eps:
+                return f"provider: 未知端点 {endpoint}（已配：{'、'.join(sorted(eps)) or '无'}）"
+            eps.pop(endpoint, None)
+            providers.save_endpoints(eps)
+            notes = [f"已删除端点 {endpoint}"]
+            if str(env.get("CICI_DEFAULT_ENDPOINT") or "").strip() == endpoint:
+                if eps:
+                    nxt = sorted(eps)[0]
+                    envfile.write_var("CICI_DEFAULT_ENDPOINT", nxt)
+                    notes.append(f"默认端点切到 {nxt}")
+                else:
+                    envfile.remove_var("CICI_DEFAULT_ENDPOINT")
+                    notes.append("已无自定义端点，清掉 CICI_DEFAULT_ENDPOINT")
+            cur_ref = str(self.state.get("model") or "")
+            head, _m = providers.parse_model_ref(cur_ref)
+            if head == endpoint:
+                envfile.remove_var("CICI_MODEL")
+                notes.append("CICI_MODEL 已清（原模型在被删端点上），请用 /model 另选")
+            self.env = providers.load_env()
+            return "provider: " + "；".join(notes)
+
         if act == "models":
             if not eff_key:
                 return "provider: 没有 api_key（传 api_key 或先配好 .env）"
@@ -470,10 +558,58 @@ class Session:
             except Exception as e:
                 return f"provider: 拉模型列表失败：{providers.redact(str(e))}"
             head = f"可用模型（{len(ms)} 个，{eff_base}）"
-            body = "\n".join(("● " if m == self.model else "  ") + m for m in ms[:40])
+            cur = providers.parse_model_ref(self.model)[1] if self.model else ""
+            body = "\n".join(("● " if m == cur else "  ") + m for m in ms[:40])
             more = f"\n… 还有 {len(ms) - 40} 个（用关键词过滤或直接用 id）" if len(ms) > 40 else ""
             return head + "\n" + body + more
+
         if act == "set":
+            if endpoint:
+                # 多端点：追加/更新 CICI_ENDPOINTS 里的记录（不覆盖其它端点 / 不碰旧 CICI_BASE_URL）
+                if base_url:
+                    bad = providers.check_endpoint_url(base_url)
+                    if bad:
+                        return f"provider: {bad}"
+                eps = providers.load_endpoints(env)
+                ep = dict(eps.get(endpoint) or {"label": endpoint, "base_url": "", "api_key": "",
+                                               "models": [], "last_model": ""})
+                if base_url:
+                    ep["base_url"] = base_url.rstrip("/")
+                if api_key:
+                    ep["api_key"] = api_key
+                label = str(args.get("label") or "").strip()
+                if label:
+                    ep["label"] = label
+                if not ep["base_url"]:
+                    return f"provider: 新端点 {endpoint} 需要 base_url"
+                if model:
+                    if model not in ep["models"]:
+                        ep["models"].append(model)
+                    ep["last_model"] = model
+                eps[endpoint] = ep
+                providers.save_endpoints(eps)
+                envfile.write_var("CICI_DEFAULT_ENDPOINT", endpoint)
+                if model:
+                    ref = f"{endpoint}/{model}"
+                    envfile.write_var("CICI_MODEL", ref)
+                    self.env = providers.load_env()
+                    err = self._reload_llm(ref)
+                    if err:
+                        return f"provider: 端点已保存，但切换失败：{providers.redact(err)}"
+                    _emit({"kind": "status", "data": {"text": f"模型已切换：{ref}（{self.provider}）"}})
+                    return (f"已保存端点 {endpoint}（{ep['base_url']}）并切换：model={model} · "
+                            f"key={self._mask_key(ep['api_key'])}（立即生效，写入 ctf/.env 的 CICI_ENDPOINTS）")
+                self.env = providers.load_env()
+                ms = ""
+                try:
+                    got = providers.list_models(ep["base_url"], ep["api_key"])
+                    ep["models"] = sorted(set(ep["models"]) | set(got))
+                    eps[endpoint] = ep
+                    providers.save_endpoints(eps)
+                    ms = "；可用模型：" + "、".join(got[:20]) + ("…" if len(got) > 20 else "")
+                except Exception as e:
+                    ms = f"；拉模型列表失败：{providers.redact(str(e))}"
+                return f"已保存端点 {endpoint}（{ep['base_url']}）{ms}；再用 provider(action=set, endpoint={endpoint}, model=…) 选定"
             if base_url:
                 bad = providers.check_endpoint_url(base_url)
                 if bad:
@@ -500,12 +636,12 @@ class Session:
                         + ("…" if len(ms) > 30 else "") + "；再用 provider(action=set, model=…) 选定")
             err = self._reload_llm(model)
             if err:
-                return f"provider: 已写入 .env，但切换失败：{err}"
+                return f"provider: 已写入 .env，但切换失败：{providers.redact(err)}"
             _emit({"kind": "status", "data": {"text": f"模型已切换：{model}（{self.provider}）"}})
             return (f"已切换：provider={self.provider} · model={model} · base_url={self.llm.base_url}"
                     + (f" · key={self._mask_key(self.key)}" if api_key else "")
                     + "（立即生效，已写入 ctf/.env）")
-        return "provider: 未知 action（可选 models / set）"
+        return "provider: 未知 action（可选 models / set / delete / endpoints）"
 
     def take_inbox(self):
         """等一条用户消息/None；期间收到 /resume 优先返回 ("resume", None)。"""
@@ -545,11 +681,17 @@ class Session:
         self.ws = r["ws"]
         self.model = r["model"] or self.state.get("model") or self.model
         self.state["model"] = self.model
-        self.provider = providers.provider_of(self.model, self.env)
-        self.key = providers.key_for(self.provider, self.env) or self.key
+        try:
+            _rr = providers.resolve_model(self.model, self.env)
+            self.provider = _rr["provider"]
+            self.key = ((_rr["api_key"] if _rr.get("endpoint") else None)
+                        or providers.key_for(self.provider, self.env) or self.key)
+        except providers.ProviderError:
+            self.provider = providers.provider_of(self.model, self.env)
+            self.key = providers.key_for(self.provider, self.env) or self.key
         if self.team is not None:
             self.team.ws = self.ws
-            self.team.model = self.model
+            self.team.model = providers.parse_model_ref(self.model)[1]
             self.team.provider = self.provider
         self._start_mcp(self.ws)
         specs_all, dispatch_all = build(
@@ -562,7 +704,7 @@ class Session:
         self.tool_rt.dispatch_all = dispatch_all
         self.llm = OpenAILLM(base_url=providers.base_url_for(self.provider, self.env),
                              api_key=self.key, model=self.model, timeout=300,
-                             thinking=providers.thinking_supported(self.provider))
+                             thinking=providers.thinking_for(self.provider, self.model))
         self.rec = Recorder(r["transcript"], model=self.model,
                             state=r.get("resume_state"))
         _, prompt_specs = self.tool_rt.specs_for(self.state["tools"])

@@ -117,8 +117,10 @@ def chat_once(args) -> int:
         print("! MCP: " + "; ".join(mcp_hub.errors), file=sys.stderr)
     specs, dispatch = build(ws, run_dir / "artifacts",
                             tools=["files", "py"], mcp=mcp_hub)
-    llm = OpenAILLM(base_url=providers.base_url_for(provider, env), api_key=key,
-                    model=model, timeout=300, thinking=providers.thinking_supported(provider),
+    r = providers.resolve_model(model, env)
+    provider, key, model = r["provider"], (r["api_key"] or key), r["model"]
+    llm = OpenAILLM(base_url=r["base_url"], api_key=r["api_key"] or key,
+                    model=r["model"], timeout=300, thinking=providers.thinking_for(provider, r["model"]),
                     reasoning_effort=getattr(args, "reasoning_effort", None))
     rec = Recorder(run_dir / "transcript.jsonl", model=model)
     inbox: queue.Queue[str | None] = queue.Queue()
@@ -157,7 +159,7 @@ def chat_once(args) -> int:
             budget=Budget(
                 steps=(args.steps if (args.steps or 0) > 0 else None),
                 cost=args.cost, seconds=args.seconds,
-                **providers.MODEL_PRICES.get(model, providers.FALLBACK_PRICE),
+                **providers.price_for(model),
             ),
         ))
     finally:

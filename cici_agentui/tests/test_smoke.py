@@ -791,9 +791,14 @@ def test_login_custom_endpoint_flow(monkeypatch, tmp_path):
             await submit("my-model")
             assert app._login is None
             env = envfile.read_configured(p)
-            assert env["CICI_BASE_URL"] == "https://example.com/v1"
-            assert env["CICI_API_KEY"] == "sk-custom-123456"
-            assert env["CICI_MODEL"] == "my-model"
+            # v0.31.0（#31 P1）：自定义端点存 CICI_ENDPOINTS 记录，不再覆盖 CICI_BASE_URL/API_KEY
+            assert "CICI_BASE_URL" not in env and "CICI_API_KEY" not in env
+            eps = json.loads(env["CICI_ENDPOINTS"])
+            assert eps["example"]["base_url"] == "https://example.com/v1"
+            assert eps["example"]["api_key"] == "sk-custom-123456"
+            assert eps["example"]["models"] == ["my-model"]
+            assert env["CICI_DEFAULT_ENDPOINT"] == "example"
+            assert env["CICI_MODEL"] == "example/my-model"
 
     _run(run())
 
@@ -837,9 +842,12 @@ def test_login_custom_auto_fetch_models_and_pick(monkeypatch, tmp_path):
             await pilot.pause()
             assert app._menu is None
             env = envfile.read_configured(p)
-            assert env["CICI_BASE_URL"] == "https://example.com/v1"
-            assert env["CICI_API_KEY"] == "sk-custom-123456"
-            assert env["CICI_MODEL"] == "m1"
+            eps = json.loads(env["CICI_ENDPOINTS"])
+            assert eps["example"]["base_url"] == "https://example.com/v1"
+            assert eps["example"]["api_key"] == "sk-custom-123456"
+            assert eps["example"]["models"] == ["m1", "m2"]
+            assert eps["example"]["last_model"] == "m1"
+            assert env["CICI_MODEL"] == "example/m1"
 
     _run(run())
 
@@ -874,9 +882,10 @@ def test_login_custom_fetch_fail_falls_back_to_manual(monkeypatch, tmp_path):
             await submit("my-model")
             assert app._login is None
             env = envfile.read_configured(p)
-            assert env["CICI_BASE_URL"] == "https://example.com/v1"
-            assert env["CICI_API_KEY"] == "sk-custom-123456"
-            assert env["CICI_MODEL"] == "my-model"
+            eps = json.loads(env["CICI_ENDPOINTS"])
+            assert eps["example"]["base_url"] == "https://example.com/v1"
+            assert eps["example"]["api_key"] == "sk-custom-123456"
+            assert env["CICI_MODEL"] == "example/my-model"
 
     _run(run())
 
@@ -2229,5 +2238,69 @@ def test_tips_setting_can_disable_rotation(tmp_path, monkeypatch):
             app._toggle_setting("tips")
             await pilot.pause()
             assert "💡" in str(tip.content)
+
+    _run(run())
+
+
+def test_model_entries_include_endpoints_and_apply_persists(tmp_path, monkeypatch):
+    p = _tmp_env(monkeypatch, tmp_path)
+    from agentui import envfile
+    eps = {"relay-a": {"label": "relay-A", "base_url": "https://a.example/v1",
+                       "api_key": "sk-aaaaaaaaaaaa", "models": ["m9", "deepseek-v4-pro"],
+                       "last_model": "m9"}}
+    envfile.write_var("CICI_ENDPOINTS", json.dumps(eps), p)
+    backend = ScriptedBackend()
+    app = AgentUI(backend=backend)
+
+    async def run():
+        async with app.run_test(size=(100, 30)) as pilot:
+            await pilot.pause()
+            entries = app._model_entries()
+            refs = [e[0] for e in entries]
+            assert "relay-a/m9" in refs and "relay-a/deepseek-v4-pro" in refs
+            assert app._model_display["relay-a/m9"] == "（relay-A）m9"
+            app._apply_model("relay-a/m9")
+            await pilot.pause()
+
+    _run(run())
+    assert backend.models[-1] == "relay-a/m9"          # 发给后端的是 ref
+    assert envfile.read_configured(p)["CICI_MODEL"] == "relay-a/m9"   # 落盘为默认
+
+
+def test_login_delete_endpoint(tmp_path, monkeypatch):
+    p = _tmp_env(monkeypatch, tmp_path)
+    from agentui import envfile
+    eps = {"relay-a": {"label": "relay-A", "base_url": "https://a.example/v1",
+                       "api_key": "sk-aaaaaaaaaaaa", "models": ["m9"], "last_model": "m9"},
+           "relay-b": {"label": "relay-B", "base_url": "https://b.example/v1",
+                       "api_key": "sk-bbbbbbbbbbbb", "models": ["m1"], "last_model": "m1"}}
+    envfile.write_var("CICI_ENDPOINTS", json.dumps(eps), p)
+    envfile.write_var("CICI_DEFAULT_ENDPOINT", "relay-a", p)
+    envfile.write_var("CICI_MODEL", "relay-a/m9", p)
+    app = AgentUI(backend=ScriptedBackend())
+
+    async def run():
+        async with app.run_test(size=(100, 30)) as pilot:
+            await pilot.pause()
+            entry = app.query_one("#entry", ChatInput)
+            entry.value = "/login"
+            await pilot.press("enter")
+            await pilot.pause()
+            assert app._login and app._login.get("stage") == "pick"
+            entry.value = "del relay-a"
+            await pilot.press("enter")
+            await pilot.pause()
+            cfg = envfile.read_configured(p)
+            left = json.loads(cfg["CICI_ENDPOINTS"])
+            assert list(left) == ["relay-b"]
+            assert "sk-aaaaaaaaaaaa" not in cfg["CICI_ENDPOINTS"]
+            assert cfg["CICI_DEFAULT_ENDPOINT"] == "relay-b"
+            assert "CICI_MODEL" not in cfg
+            entry.value = "del nope"
+            await pilot.press("enter")
+            await pilot.pause()
+            entry.value = "q"
+            await pilot.press("enter")
+            await pilot.pause()
 
     _run(run())

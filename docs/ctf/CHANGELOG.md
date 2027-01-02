@@ -2,6 +2,16 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本约定见 `VERSIONING.md`。
 
+## [0.59.0] - 2026-12-31
+
+**feat（issue #31 P1–P3）：多端点 `CICI_ENDPOINTS` + 厂家模型名归一 + 防串 key**
+
+- **P1 多端点**（`providers.py`）：`load_endpoints / save_endpoints / parse_model_ref / resolve_model / model_choices`。`.env` 可写 `CICI_ENDPOINTS`（JSON：`{id: {label, base_url, api_key, models: [...], last_model}}`，数量不限）；`CICI_MODEL` 支持 `endpoint/model` 引用（`/model <ref>` 同）；`CICI_DEFAULT_ENDPOINT` 让裸模型名走默认端点；未知端点 `ProviderError` 并列出已配端点；旧 `CICI_BASE_URL/CICI_API_KEY/CICI_MODEL` 写法全程兼容。`bridge`（`prepare` / `_make_llm` / `on_model` / `_reload_llm` / `do_resume`）与 `chat` / `main` / `runner` 建 LLM 都改 `resolve_model`：endpoint 的 base_url/api_key 取端点记录，**HTTP body 的 model 只填模型 id**（`relay-a/deepseek-v4-pro` → body `deepseek-v4-pro`）。`/model` 切换后把默认写回 `.env`（`CICI_MODEL=<ref>`，只在已有 `ctf/.env` 时写，避免测试/无配置时凭空造文件）。`provider` 工具新增：`action=endpoints`（列出端点 + 掩码 key + last_model）、`action=set, endpoint=<id>, base_url=…, api_key=…[, model/label]`（追加/更新端点记录，自动拉模型列表并入 `models`、写 `CICI_DEFAULT_ENDPOINT`；带 model 则连同 `CICI_MODEL=<id>/<model>` 并立即切换）、`action=delete, endpoint=<id>`（删记录 + 删/切默认端点 + 若 `CICI_MODEL` 指向它则清掉）。
+- **P2 厂家模型名归一**（`providers.py`）：`canonical_model`（去 `vendor/` 前缀、大小写折叠、命中 `MODEL_PRICES`/`CONTEXT_TOKENS` 表键）、`family_of`（deepseek/glm/kimi/minimax/qwen）、`price_for(model)`、`thinking_for(provider, model)`、`context_window_for` 查表先归一、`provider_of` 归一后判前缀（`deepseek/deepseek-v4-pro` → deepseek；`Qwen/Qwen4-Max` → bailian）。价格/上下文/thinking 三张表对中转的 `vendor/model`、`Pro/deepseek-ai/DeepSeek-V4-Pro`、大小写差异都能命中；`thinking` 改按模型家族（中转买 deepseek/glm 也会开）。wire 到 session / runner / chat / main 的价目与 thinking 判定。
+- **P3 防串 key**（`providers.py`）：`check_key_host(base_url, api_key, env)` —— 若 api_key 等于某个官方 key（`DEEPSEEK_API_KEY` / `QWEN_API_KEY` / `GLM_API_KEY` / `KIMI_API_KEY` / `MINIMAX_API_KEY`）而 base_url host 不是对应官方域名（含子域），抛 `ProviderError("拒绝跨站发送密钥：…")`；`CICI_ALLOW_CROSS=1` 才放行。`resolve_model` 三个分支（endpoint / 默认端点 / legacy）都过这道断言 → 「官方 key + 中转 URL」的误配在发请求前就被拦住。
+- **`cici_agentui` v0.32.0**：`/model` 菜单合并 `CICI_ENDPOINTS` 各端点模型（展示 `（站点label）model`，选中发 `endpoint/model` 给后端）， `_apply_model` 把选择写回 `CICI_MODEL`（落盘默认）；`/login` 自定义端点改为写 `CICI_ENDPOINTS` 记录（`label=host`、`models` 存整张清单、`last_model`）+ `CICI_DEFAULT_ENDPOINT` + `CICI_MODEL=<id>/model`（不再覆盖 `CICI_BASE_URL/CICI_API_KEY`，可多端点共存）；`/login` 菜单列出已有端点并支持 `del <端点id>` 删除（key 一起删；删默认端点自动切到下一个、指向它的 `CICI_MODEL` 清掉）；`envfile.remove_var`。
+- 测试：ctf +13（`test_endpoints.py` 8：端点表往返 / 解析 / resolve 三分支 + 未知端点 / model_choices / on_model 走端点 key+base 且 body 只填 id / 落盘 / 未知端点报错 / provider 端点 CRUD 含 http 拒绝与删默认切端点；`test_credentials_p2.py` 5：归一 / 家族+thinking+价格 / 上下文归一 / provider_of 归一 / host↔key 三例）→ **657**；agentui +2（/model 含端点模型与落盘、/login `del` 端点）→ **177**。
+
 ## [0.58.0] - 2026-12-31
 
 **feat（issue #31 P0）：凭证发出边界 —— 端点 URL 策略 / envfile 0600 原子写 + delete_var / dev 密钥过滤 / 错误脱敏**

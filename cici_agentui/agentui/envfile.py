@@ -102,6 +102,11 @@ def write_var(key: str, value: str, path: Path | None = None) -> Path:
     return write_vars({key: value}, path=path)
 
 
+def remove_var(key: str, path: Path | None = None) -> Path:
+    """删掉 `KEY=…` 行（原子 0600 写回）。"""
+    return write_vars({}, deletes=(key,), path=path)
+
+
 def write_vars(updates: dict[str, str], *, deletes=(), path: Path | None = None) -> Path:
     p = path or env_path()
     text = p.read_text(encoding="utf-8") if p.exists() else ENV_HEADER

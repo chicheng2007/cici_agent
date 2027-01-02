@@ -1,6 +1,6 @@
 # CTF agent 缺口清单
 
-> 记录：2026-12-20（2026-12-31 复核至 v0.58.0）· 对照 `ctf/`（v0.58.0）现状盘点；测试 644 unittest + 373 pytest
+> 记录：2026-12-20（2026-12-31 复核至 v0.59.0）· 对照 `ctf/`（v0.59.0）现状盘点；测试 657 unittest + 373 pytest
 > 现有：多步循环（预算 / 预算耗尽收尾 / 停滞 / 脱困 / 压缩 / 交互）+ 多 solver 并行（run/bridge --multi、TUI /multi）+ 工具（`exec`、`read_file`、`write_file`、`list_dir`、`session` PTY 会话工具、`py` 常驻解释器、`elf_evidence` ELF 静态证据采集、`disasm` 反汇编、`http` HTTP 工具、MCP 工具、`get_hint`、`skill`、`window`（Computer Use，仅 Windows、`/settings` 默认关））+ 14 道题（11 misc + web1 + 2 crypto，flag 判据自动判）+ writeup / compare / bench / resume / probe。
 
 ## 缺口（按重要度）
@@ -17,6 +17,7 @@
 ## 已补（近期落地，均有 commit / CHANGELOG 佐证）
 
 - **MCP server 子进程 env 白名单**（issue #9）→ v0.56.10（`mcp.py` 走 `clean_env`，key/token 不再进子进程；+3 测试）
+- **凭证与端点绑定**（issue #31）→ v0.58.0（P0：https 策略 / envfile 0600 原子 + delete_var / clean_env 密钥过滤 + `CICI_ENV_EXTRA` / 脱敏 / `/login` host 确认）+ v0.59.0（P1：`CICI_ENDPOINTS` 多端点 + `endpoint/model` + provider 端点 CRUD；P2：`canonical_model` / `family_of` / `price_for` / `thinking_for` 归一；P3：`check_key_host` 防串 key）
 - **上下文窗口探测 + `CICI_CONTEXT_WINDOW` 兜底 + length 追加继续**（issue #32）→ v0.57.0（`providers.context_window_for`：env → 表 → 探 `/models`/`/props`/`/health`×0.8 → 128K；assemble/swap_llm 接入；+7 测试）
 - **安装区分精简 / 全量 + 组件自选** → v0.56.1（默认精简只装 `ctf` + `cici_agentui` + `scripts`（约 6MB）；`--with` / `--only` / `--full` / `--with-core`（Windows `-With` / `-Only` / `-Full` / `-WithCore`）+ 终端交互编号菜单；`setup --test` 按已装组件跑；新增 `scripts/start-lite.ps1`；hub 线已删除（见 v0.56.9））
 - **TUI 回合 tok/s** → v0.56.0 / AgentUI v0.28.0（内核 `awaiting_input` / `done` 事件 data 带可选 `usage` 回合累计；bridge 原样转发；AgentUI 适配器透传 ask usage，收尾行追加 `in N / out N / X.X tok/s`（completion_tokens / 回合耗时），无 usage 格式不变；agentui 测试 172）

@@ -24,6 +24,33 @@ from . import __version__, clipboard, envfile, models_fetch, protocol
 from .backend import Backend
 from .menus import SUGGEST_VISIBLE, Menu, suggest_window
 from .runs_list import list_runs
+def _cfg_endpoints(env: dict) -> dict:
+    """读 ctf/.env 的 CICI_ENDPOINTS（JSON）：{id: {label, base_url, api_key, models, last_model}}。"""
+    import json
+    raw = str((env or {}).get("CICI_ENDPOINTS") or "").strip()
+    if not raw:
+        return {}
+    try:
+        obj = json.loads(raw)
+    except (ValueError, TypeError):
+        return {}
+    if not isinstance(obj, dict):
+        return {}
+    out: dict = {}
+    for k, v in obj.items():
+        if not isinstance(v, dict):
+            continue
+        eid = str(k).strip()
+        if eid:
+            out[eid] = {
+                "label": str(v.get("label") or eid),
+                "base_url": str(v.get("base_url") or ""),
+                "api_key": str(v.get("api_key") or ""),
+                "models": [str(x) for x in (v.get("models") or []) if str(x).strip()],
+                "last_model": str(v.get("last_model") or ""),
+            }
+    return out
+
 from .settings import DEFAULTS, load_settings, save_settings
 from .update import (RAW_VERSION_URL, REPO_ROOT, git_check_update, git_pull,
                      local_ctf_version, remote_version)
@@ -971,6 +998,22 @@ class AgentUI(App):
                 else:
                     seen[name] = len(out)
                     out.append((name, ready))
+        # CICI_ENDPOINTS（#31 P1）：多端点模型，ref = endpoint/model；展示用 "（label）model"
+        disp = getattr(self, "_model_display", None)
+        if disp is None:
+            disp = self._model_display = {}
+        for eid, ep in _cfg_endpoints(env).items():
+            label = ep.get("label") or eid
+            models = list(ep.get("models") or [])
+            if ep.get("last_model") and ep["last_model"] not in models:
+                models.append(ep["last_model"])
+            for m in models:
+                ref = f"{eid}/{m}"
+                if ref in seen:
+                    continue
+                seen[ref] = len(out)
+                out.append((ref, bool(ep.get("api_key"))))
+                disp[ref] = f"（{label}）{m}"
         if self._model and self._model not in seen:
             out.append((self._model, True))
         return out
@@ -980,7 +1023,8 @@ class AgentUI(App):
         mark = f"[{BLUE}]›[/]" if hi else " "
         current = "●" if name == self._model else " "
         ok = "✓" if ready else "—"
-        return f"{mark} {current} {i + 1}. {escape(name)}  {ok}"
+        shown = (getattr(self, "_model_display", {}) or {}).get(name, name)
+        return f"{mark} {current} {i + 1}. {escape(shown)}  {ok}"
 
     def _open_model_chooser(self) -> None:
         items = self._model_entries()
@@ -1008,9 +1052,15 @@ class AgentUI(App):
             self._sys(f"[{ERR}]切换模型失败: {escape(str(exc))}[/]", ERR, "sys-err")
             return
         self._model = name
+        try:
+            p = envfile.env_path()
+            if p.is_file():
+                envfile.write_var("CICI_MODEL", name, p)     # 落盘为默认（/model 也能改默认）
+        except Exception:
+            pass
         if self._menu is not None:
             self._close_menu()
-        self._sys(f"[{DIM}]· 模型 → {escape(name)}（下一步生效）[/]")
+        self._sys(f"[{DIM}]· 模型 → {escape(name)}（下一步生效；已记为默认 CICI_MODEL）[/]")
 
     def _cmd_model(self, arg: str) -> None:
         name = arg.strip()
@@ -1146,7 +1196,16 @@ class AgentUI(App):
             ok = "✓" if self._login_ready(p, env) else "—"
             models = " / ".join(p["models"]) if p["models"] else (env.get("CICI_MODEL") or "自定义")
             lines.append(f"{mark} {star} {i + 1}  {escape(p['name']):<18} {ok}  {escape(models)}")
-        lines.append("↑↓ 移动 · Ctrl+S 设为默认（或输入 *编号） · 数字 = 配置 key · Esc/q 取消")
+        eps = _cfg_endpoints(env)
+        if eps:
+            cur = (env.get("CICI_MODEL") or "")
+            lines.append("自定义端点（CICI_ENDPOINTS）：")
+            for eid, ep in eps.items():
+                star = "● " if cur.startswith(eid + "/") else "  "
+                lines.append(f"  {star}{escape(eid)}  {escape(ep['base_url'])}  "
+                             f"{len(ep['models'])} 个模型  key={mask_key(ep['api_key'])}")
+        lines.append("↑↓ 移动 · Ctrl+S 设为默认（或输入 *编号） · 数字 = 配置 key · "
+                     "del <端点id> 删除自定义端点 · Esc/q 取消")
         w = self.query_one("#suggest", Static)
         w.update("\n".join(lines))
         w.display = True
@@ -1207,7 +1266,9 @@ class AgentUI(App):
                 return
         self._login = None
         self._set_secret(False)
-        self._login_model_ctx = dict(ctx or {})
+        _ctx = dict(ctx or {})
+        _ctx["models"] = list(models)          # 记住整张清单，选完之后写进 CICI_ENDPOINTS
+        self._login_model_ctx = _ctx
         self._open_menu(Menu("login-models", list(models), self._login_model_row,
                              on_pick=self._login_model_pick,
                              hint="↑↓ 移动 · Enter/数字 选择 · q/Esc 取消"))
@@ -1223,6 +1284,61 @@ class AgentUI(App):
         if self._login is not None:
             self._finish_login()
 
+    def _login_delete_endpoint(self, eid: str) -> None:
+        """`/login` → `del <端点id>`：删掉 CICI_ENDPOINTS 里的整条记录（key 一起删）。"""
+        import json
+        env = envfile.read_configured()
+        eps = dict(_cfg_endpoints(env))
+        eid = str(eid or "").strip()
+        if not eid:
+            self._sys(f"[{ERR}]用法：del <端点id>（现有：{'、'.join(eps) or '无'}）[/]", ERR, "sys-err")
+            return
+        if eid not in eps:
+            self._sys(f"[{ERR}]没有端点 {escape(eid)}（现有：{'、'.join(eps) or '无'}）[/]",
+                      ERR, "sys-err")
+            return
+        eps.pop(eid, None)
+        envfile.write_var("CICI_ENDPOINTS", json.dumps(eps, ensure_ascii=False, sort_keys=True))
+        notes = [f"已删除端点 {eid}（key 一起删）"]
+        if str(env.get("CICI_DEFAULT_ENDPOINT") or "").strip() == eid:
+            if eps:
+                nxt = sorted(eps)[0]
+                envfile.write_var("CICI_DEFAULT_ENDPOINT", nxt)
+                notes.append(f"默认端点 → {nxt}")
+            else:
+                envfile.remove_var("CICI_DEFAULT_ENDPOINT")
+                notes.append("已无自定义端点")
+        cur = str(env.get("CICI_MODEL") or "")
+        if cur.startswith(eid + "/"):
+            envfile.remove_var("CICI_MODEL")
+            notes.append("CICI_MODEL 已清，请用 /model 另选")
+        self._sys(f"[{BLUE}]✓ " + "；".join(notes) + "[/]")
+        self._render_login_menu()
+
+    def _save_custom_endpoint(self, url: str, key: str, model: str, models=None) -> str:
+        """自定义端点存档到 CICI_ENDPOINTS（多端点，不覆盖已有的）；CICI_MODEL 写成 endpoint/model。"""
+        import json
+        env = envfile.read_configured()
+        eps = dict(_cfg_endpoints(env))
+        host = models_fetch.url_host(url) or "custom"
+        base_id = "".join(ch for ch in host.split(".")[0] if ch.isalnum()) or "custom"
+        eid, n = base_id, 1
+        while eid in eps and str(eps[eid].get("base_url") or "").rstrip("/") != str(url).rstrip("/"):
+            n += 1
+            eid = f"{base_id}{n}"
+        rec = dict(eps.get(eid) or {})
+        keep = list(rec.get("models") or [])
+        for m in list(models or []) + [model]:
+            if m and m not in keep:
+                keep.append(m)
+        rec.update({"label": host, "base_url": str(url).rstrip("/"), "api_key": key,
+                    "models": keep, "last_model": model})
+        eps[eid] = rec
+        envfile.write_var("CICI_ENDPOINTS", json.dumps(eps, ensure_ascii=False, sort_keys=True))
+        envfile.write_var("CICI_DEFAULT_ENDPOINT", eid)
+        envfile.write_var("CICI_MODEL", f"{eid}/{model}")
+        return eid
+
     def _login_model_pick(self, item) -> None:
         model = str(item or "").strip()
         if not model:
@@ -1231,12 +1347,10 @@ class AgentUI(App):
         if ctx.get("pid") == "custom":
             url = str(ctx.get("url") or "")
             key = str(ctx.get("key") or "")
-            envfile.write_var("CICI_BASE_URL", url)
-            envfile.write_var("CICI_API_KEY", key)
-            envfile.write_var("CICI_MODEL", model)
+            eid = self._save_custom_endpoint(url, key, model, models=ctx.get("models"))
             self._sys(
-                f"[{BLUE}]✓ 已保存自定义端点：CICI_BASE_URL={escape(url)} · "
-                f"CICI_API_KEY={mask_key(key)} · CICI_MODEL={escape(model)}[/] —— /restart 生效")
+                f"[{BLUE}]✓ 已保存端点 {escape(eid)}（{escape(url)}）· key={mask_key(key)} · "
+                f"CICI_MODEL={escape(eid + '/' + model)}[/] —— 多端点可用 /model 切换；/restart 生效")
         else:
             envfile.write_var("CICI_MODEL", model)
             self._sys(f"[{BLUE}]✓ 已保存默认模型：CICI_MODEL={escape(model)}[/] —— /restart 或新会话生效")
@@ -1253,6 +1367,9 @@ class AgentUI(App):
                 self._sys("[dim]已取消 /login[/]")
                 return
             raw = text.strip()
+            if low.startswith(("del ", "delete ", "删除 ")):
+                self._login_delete_endpoint(raw.split(None, 1)[1].strip())
+                return
             set_def = False
             idx = None
             if raw.startswith("*") and raw[1:].strip().isdigit():
@@ -1354,12 +1471,10 @@ class AgentUI(App):
                 return
             url = self._login.get("url", "")
             key = self._login.get("key", "")
-            envfile.write_var("CICI_BASE_URL", url)
-            envfile.write_var("CICI_API_KEY", key)
-            envfile.write_var("CICI_MODEL", text)
+            eid = self._save_custom_endpoint(url, key, text)
             self._sys(
-                f"[{BLUE}]✓ 已保存自定义端点：CICI_BASE_URL={escape(url)} · "
-                f"CICI_API_KEY={mask_key(key)} · CICI_MODEL={escape(text)}[/] —— /restart 生效")
+                f"[{BLUE}]✓ 已保存端点 {escape(eid)}（{escape(url)}）· key={mask_key(key)} · "
+                f"CICI_MODEL={escape(eid + '/' + text)}[/] —— 多端点可用 /model 切换；/restart 生效")
             self._finish_login()
             return
 

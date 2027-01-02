@@ -26,7 +26,7 @@ from ..drivers import (annotate_tool_result, assemble, make_check, make_escape,
 from ..mcp import McpHub, McpServerConfig, load_config
 from ..providers import (BASES, CONTEXT_TOKENS, FALLBACK_PRICE, MODEL_PRICES,
                          NEEDED_VARS, base_url_for, env_bool, is_placeholder_key,
-                         key_for, load_env, provider_of, thinking_supported)
+                         key_for, load_env, provider_of, thinking_supported, price_for, thinking_for)
 from ..skills import SkillBook, load_skills
 from ..tools import build
 from .hide import hide_paths, recover_stale_hides, unhide
@@ -386,8 +386,10 @@ def _run_once_impl(spec: RunSpec, on_event=None, lc: _RunLifecycle | None = None
                             skills=(skill_book if ("skills" in enabled and len(skill_book)) else None),
                             mcp=(McpHub(spec.mcp_servers, cwd=ws)
                                  if ("mcp" in enabled and spec.mcp_servers) else None))
-    llm = OpenAILLM(base_url=base_url_for(provider, env), api_key=key, model=spec.model,
-                    timeout=300, thinking=bool(spec.thinking and thinking_supported(provider)),
+    _r = providers.resolve_model(spec.model, env)
+    provider, key = _r["provider"], (_r["api_key"] or key)
+    llm = OpenAILLM(base_url=_r["base_url"], api_key=_r["api_key"] or key, model=_r["model"],
+                    timeout=300, thinking=bool(spec.thinking and thinking_for(provider, _r["model"])),
                     reasoning_effort=spec.reasoning_effort,
                     temperature=spec.temperature)
     rec = Recorder(run_dir / "transcript.jsonl", model=spec.model)
@@ -494,7 +496,7 @@ def _run_once_impl(spec: RunSpec, on_event=None, lc: _RunLifecycle | None = None
             workspace=ws,
             success=make_check(spec.expect or None, spec.expect_sha256 or None),
             budget=Budget(steps=spec.steps, cost=spec.cost,
-                          seconds=spec.seconds, **MODEL_PRICES.get(spec.model, FALLBACK_PRICE)),
+                          seconds=spec.seconds, **price_for(spec.model)),
         ))
     elapsed = time.monotonic() - t0
 
@@ -502,7 +504,7 @@ def _run_once_impl(spec: RunSpec, on_event=None, lc: _RunLifecycle | None = None
     summary = {
         "run": tag, "provider": provider, "model": spec.model,
         "reasoning_effort": (resolve_reasoning_effort(spec.reasoning_effort)
-                             if thinking_supported(provider) else None),
+                             if thinking_for(provider, spec.model) else None),
         "temperature": spec.temperature,
         "reasoning_chars_total": reasoning_chars_total,
         "reasoning_chars_avg": (reasoning_chars_total / reasoning_segments
