@@ -2,6 +2,20 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本约定见 `VERSIONING.md`。
 
+## [0.62.0] - 2026-12-31
+
+**feat（issue #34）：审计闭环协议 `core/audit.py` —— 盲审指令 / 预判-对账（0 LLM）/ VETO 配额 + 强制提交 / 良性对照 rubric**
+
+默认关闭：`CICI_AUDIT_PROTOCOL=1` 才生效（不改 `run / chat / bridge / --multi / /team` 默认路径）。工作目录 `<ws>/.cici-audit/`（`rubric.json` / `predictions.jsonl` / `reconcile.json` / `audits.jsonl` / `evidence/`）。
+
+- **R4 良性对照 rubric**：`write_rubric(ws, items)`（每条 `{id, check, benign_control?}`；`benign_control=True` 的条目表示「必须判 PASS」的对照样本），`load_rubric`。
+- **R2 预判-对账（0 LLM）**：`validate_prediction / add_prediction / load_predictions` —— 预判必须有 `id` + `cmd` + 可判定条件（`expect_exit` + `expect_contains` / `invariant`）；空泛 invariant（「应该没问题 / 差不多 / 正常…」）当场拒；`reconcile(ws, only_id=…)` 按预判在 ws 里跑命令（`subprocess.run`，超时 30s）比对退出码与 `expect_contains`，结果写 `reconcile.json`，**全程不调 LLM**（函数签名无 llm/model）；`veto_any(ws)` 把对账失败的条目变成 VETO 候选（带 `{cmd, exit_code, want, output_excerpt}`）；`save_evidence(ws, name, data)` 落盘证据 + `.sha256`。
+- **R3 VETO 配额 + 强制提交**：`record_audit`（`PASS|VETO` + `reason` + `evidence_ref`，落 `audits.jsonl` 带 round/max_veto）、`veto_count / quota_exhausted`、`next_verdict(ws, requested=…, max_veto=2)` —— 配额用满后再来 VETO 一律改成 **`FORCED_SUBMIT` + `forced_submit=True` + `verify_status=UNVERIFIED`**（不让审计无限扣着不交）；PASS → `VERIFIED`。
+- **R1 盲审指令**：`blind_instruction(ws, max_veto=2)` 只含 rubric（标出良性对照）+ `evidence/` 清单 + 流程（先独立落 `audit_verdict` 再看 claim / VETO 配额 / 对账靠确定性脚本），**不含 `claim.json` 内容、不含操作方 task/黑板**。`drivers/team.py` 的 `spawn()`：`CICI_AUDIT_PROTOCOL=1` 时 `verify` 角色的 instruction 换成 `blind_instruction`（不再把操作方的 task 原文塞给审计）。
+- 测试 `tests/ctf/unit/core/test_audit_protocol.py` 6 条：开关 / rubric + 良性对照 + 非法拒绝；预判校验（泛 invariant、缺字段、非整数退出码）；对账（成功 / contains 不匹配 / 非零退出 / 落盘 / `veto_any` / `only_id` / 签名无 llm）；VETO 配额（2 次后第 3 次 → FORCED_SUBMIT + UNVERIFIED，PASS → VERIFIED）；盲审指令不含 claim 内容 + 含 rubric/evidence/配额 + sha256；audits.jsonl 落盘与 round 递增。
+
+测试数：ctf 686 → **692**（+6）；其余不变。
+
 ## [0.61.2] - 2026-12-31
 
 **chore（issue #33）：仓库改名 `cici_agent` → `cici-harness`** —— 交付的是 harness（承托任意模型的壳：provider 抽象 + 工具运行时 + 驱动装配 + 会话壳），不是某个固定 agent；GitHub 上仓库已改名（旧 URL / clone / issue 链接 301 跳转）。

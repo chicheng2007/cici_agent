@@ -111,6 +111,15 @@ class TeamManager:
                  f"【共享黑板】{self.ws / BOARD_REL} —— 先读它（没有就先建）；"
                  "有确定发现/结论就追加一行（角色 + 结论）。\n"
                  "【汇报】结束时 3 行内说清：结论 / 证据 / 未解决。")
+        # 审计闭环协议（#34，CICI_AUDIT_PROTOCOL=1 才生效）：verify 角色盲审 ——
+        # 只给 rubric + evidence 清单，不给操作方的 task/claim/黑板内容（防锚定偏差）。
+        if role == "verify":
+            try:
+                from ..core import audit as _audit
+                if _audit.enabled():
+                    instr = _audit.blind_instruction(self.ws)
+            except Exception:  # noqa: BLE001
+                pass
         rec_path = self.recorder_dir / f"{self.tag}-t{i}" / "transcript.jsonl"
         try:
             rec_path.parent.mkdir(parents=True, exist_ok=True)
