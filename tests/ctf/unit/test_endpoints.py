@@ -115,6 +115,27 @@ class TestBridgeEndpoints(unittest.TestCase):
                 s.on_model("relay-b/deepseek-v4-pro")
             self.assertEqual(envfile.read_configured(p)["CICI_MODEL"], "relay-b/deepseek-v4-pro")
 
+    def test_persist_default_model_skips_when_no_key(self):
+        """没 key 的模型不写成默认（否则下次启动默认就连到没 key 的平台）。"""
+        with tempfile.TemporaryDirectory() as d:
+            env = {"DEEPSEEK_API_KEY": "sk-main-123456",
+                   "CICI_ENDPOINTS": __import__("json").dumps(_env_json())}
+            s, p = self._s(env, d)
+            p.write_text("CICI_MODEL=deepseek-flash\n", encoding="utf-8")
+            with mock.patch.object(envfile, "env_path", lambda: p):
+                s.on_model("glm-5.4")            # 没有 GLM_API_KEY
+            self.assertEqual(envfile.read_configured(p)["CICI_MODEL"], "deepseek-flash")
+
+    def test_persist_default_model_writes_when_key_present(self):
+        with tempfile.TemporaryDirectory() as d:
+            env = {"DEEPSEEK_API_KEY": "sk-main-123456",
+                   "CICI_ENDPOINTS": __import__("json").dumps(_env_json())}
+            s, p = self._s(env, d)
+            p.write_text("CICI_MODEL=deepseek-flash\n", encoding="utf-8")
+            with mock.patch.object(envfile, "env_path", lambda: p):
+                s.on_model("deepseek-v4-pro")    # 同 provider 有 key
+            self.assertEqual(envfile.read_configured(p)["CICI_MODEL"], "deepseek-v4-pro")
+
     def test_on_model_unknown_endpoint_reports_error(self):
         with tempfile.TemporaryDirectory() as d:
             s, p = self._s({"CICI_ENDPOINTS": __import__("json").dumps(_env_json())}, d)

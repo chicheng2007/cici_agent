@@ -2,6 +2,14 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本约定见 `VERSIONING.md`。
 
+## [0.62.2] - 2026-12-31
+
+**fix（#31 续修·根因）：没 key 的模型不再被写成默认 `CICI_MODEL`；bridge 测试不再污染仓库真 `ctf/.env`**
+
+- `cli/bridge/session.py::_persist_default_model`：先 `resolve_model(ref)` 查有没有真 key（占位符不算），**没 key 直接不写** —— 之前 `/model` 切到没配 key 的平台会把 `CICI_MODEL` 落盘，下次启动默认就连到那个没 key 的平台（本机 `.env` 里 `CICI_MODEL=MiniMax-M4` 却没有 `MINIMAX_API_KEY` 就是这么来的）。
+- 落盘路径：`envfile.env_path()` 被显式指定/打过 patch 就用它，否则跟 `runner.ROOT` 走 —— bridge 测试 patch 了 `runner.ROOT` 之后不再写进仓库真正的 `ctf/.env`（之前跑一遍全量测试会把 `.env` 的 `CICI_MODEL` 改成测试里的模型）。
+- 测试：`tests/ctf/unit/test_endpoints.py` +2（没 key 不写默认 / 有 key 才写）；ctf 700 → **702**。本机 `ctf/.env` `CICI_MODEL` 已恢复为 `deepseek-flash`（唯一有 key 的平台）。
+
 ## [0.62.1] - 2026-12-31
 
 **fix（#31 续修）：`CICI_MODEL` 指向没配 key 的平台时不再直接 fatal，自动回退到「有 key 的平台」默认模型；`probe` 错误响应体落盘前脱敏**

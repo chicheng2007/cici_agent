@@ -421,13 +421,24 @@ class Session:
             _emit({"kind": "status", "data": {"text": msg}})
 
     def _persist_default_model(self, ref: str) -> None:
-        """`/model` 选中的模型落盘为默认（写 CICI_MODEL=<ref>）；只在已有 ctf/.env 时写（不在测试/无配置时凭空造文件）。"""
+        """`/model` 选中的模型落盘为默认（写 CICI_MODEL=<ref>）；只在已有 ctf/.env 时写（不在测试/无配置时凭空造文件）。
+
+        **只有能用（有 key）的模型才写**：不把没配 key 的模型记成默认，
+        否则下次启动默认就连到没 key 的平台（MiniMax 那次就是这么来的）。
+        """
         try:
-            path = envfile.env_path()
-            if not path.is_file():
+            # 路径：envfile.env_path() 被显式指定/打过 patch 就用它；否则跟 runner.ROOT 走
+            # （测试 patch runner.ROOT 后不再写到仓库真 .env）
+            _default = Path(providers.ROOT) / ".env"
+            _ep = Path(envfile.env_path())
+            path = _ep if _ep != _default else Path(runner.ROOT) / ".env"
+            if not path.is_file() or not ref:
                 return
-            if ref:
-                envfile.write_var("CICI_MODEL", ref, path)
+            r = providers.resolve_model(ref, self.env)
+            has_key = bool(r.get("api_key")) and not providers.is_placeholder_key(r.get("api_key"))
+            if not has_key:
+                return
+            envfile.write_var("CICI_MODEL", ref, path)
         except Exception:  # noqa: BLE001
             pass
 
