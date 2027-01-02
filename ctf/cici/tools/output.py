@@ -51,26 +51,56 @@ _SECRET_MARKERS = ("API_KEY", "APIKEY", "TOKEN", "SECRET", "PASSWORD", "PASSWD",
                    "CREDENTIAL", "PRIVATE")
 
 
+def _env_extra(env: dict[str, str]) -> set[str]:
+    """`CICI_ENV_EXTRA=NAME1,NAME2`：显式放行的变量名（大写集合）。"""
+    raw = str(env.get("CICI_ENV_EXTRA") or "")
+    return {x.strip().upper() for x in raw.split(",") if x.strip()}
+
+
+def _is_secret_name(k: str) -> bool:
+    ku = str(k or "").upper()
+    return any(m in ku for m in _SECRET_MARKERS)
+
+
 def clean_env(env: dict[str, str], *, passthrough: bool | None = None) -> dict[str, str]:
     """只保留白名单变量的值，其余一律不传给子进程。
 
     不做这一步，模型一句 `exec: env` 就能把 API key / 数据库连接串 / SSH 私钥
     打进 JSONL 和上下文。黑名单不可靠：新供应商的变量名永远在你的名单之外。
     需要调试时设 `CICI_ENV_PASSTHROUGH=1`。
+
+    dev 模式 / passthrough：其余变量照传，但**密钥类名字仍然剔除**（API_KEY / TOKEN /
+    SECRET / PASSWORD / PASSWD / CREDENTIAL / PRIVATE）—— 真需要放某个，把它写进
+    `CICI_ENV_EXTRA=NAME1,NAME2`（两种模式都生效）。
     """
+    extra = _env_extra(env)
+
+    def _keep(k: str) -> bool:
+        ku = k.upper()
+        if ku == "CICI_ENV_EXTRA":          # 控制变量自身不传
+            return False
+        return ku in extra or not _is_secret_name(k)
+
     if passthrough is None and is_dev():
-        return dict(env)          # dev 模式：原样继承（含 CICI_* / 密钥变量）
+        # dev：放行全部变量（含 CICI_*），但密钥类名字仍剔除（除非在 CICI_ENV_EXTRA 里显式列出）
+        return {k: v for k, v in env.items() if _keep(k)}
     if passthrough is None:
         passthrough = env.get("CICI_ENV_PASSTHROUGH") == "1"
     if passthrough:
-        return {k: v for k, v in env.items() if not k.upper().startswith("CICI_")}
+        return {k: v for k, v in env.items()
+                if _keep(k) and (k.upper() in extra or not k.upper().startswith("CICI_"))}
 
     out: dict[str, str] = {}
     for k, v in env.items():
         ku = k.upper()
+        if ku == "CICI_ENV_EXTRA":
+            continue
+        if ku in extra:
+            out[k] = v
+            continue
         if ku.startswith("CICI_"):
             continue
-        if any(m in ku for m in _SECRET_MARKERS):
+        if _is_secret_name(k):
             continue
         if any(ku.startswith(p) for p in ENV_ALLOW_PREFIX):
             out[k] = v

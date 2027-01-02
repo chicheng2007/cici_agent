@@ -1,7 +1,10 @@
-"""ctf/.env 读写（纯文本行，保注释保顺序）。"""
+"""ctf/.env 读写（纯文本行，保注释保顺序）。与 ctf/cici/envfile.py 同策略：
+mkstemp 同目录 → write → flush + fsync → chmod 0600 → os.replace；`delete_var` 删行保注释。"""
 from __future__ import annotations
 
+import os
 import re
+import tempfile
 from pathlib import Path
 
 ENV_HEADER = "# ctf/.env —— 由 TUI /login 生成/修改（.gitignore 已忽略，别提交）\n"
@@ -56,14 +59,55 @@ def set_var(text: str, key: str, value: str) -> str:
     return "\n".join(out) + "\n"
 
 
+def delete_var(text: str, key: str) -> str:
+    pat = re.compile(r"^\s*" + re.escape(key) + r"\s*=")
+    out = [line for line in text.splitlines() if not pat.match(line)]
+    return ("\n".join(out) + "\n") if out else ""
+
+
 def read_configured(path: Path | None = None) -> dict[str, str]:
     p = path or env_path()
     return parse(p.read_text(encoding="utf-8")) if p.exists() else {}
 
 
+def _atomic_write(p: Path, text: str) -> None:
+    p.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=p.name + ".", suffix=".tmp", dir=str(p.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(text)
+            fh.flush()
+            try:
+                os.fsync(fh.fileno())
+            except OSError:
+                pass
+        try:
+            os.chmod(tmp, 0o600)
+        except OSError:
+            pass
+        os.replace(tmp, p)
+        try:
+            os.chmod(p, 0o600)
+        except OSError:
+            pass
+    finally:
+        try:
+            if os.path.exists(tmp):
+                os.unlink(tmp)
+        except OSError:
+            pass
+
+
 def write_var(key: str, value: str, path: Path | None = None) -> Path:
+    return write_vars({key: value}, path=path)
+
+
+def write_vars(updates: dict[str, str], *, deletes=(), path: Path | None = None) -> Path:
     p = path or env_path()
     text = p.read_text(encoding="utf-8") if p.exists() else ENV_HEADER
-    p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(set_var(text, key, value), encoding="utf-8")
+    for k, v in (updates or {}).items():
+        text = set_var(text, k, v)
+    for k in deletes or ():
+        text = delete_var(text, k)
+    _atomic_write(p, text)
     return p

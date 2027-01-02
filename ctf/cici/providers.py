@@ -3,8 +3,10 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import socket
 import threading
+import urllib.parse
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -155,6 +157,57 @@ def context_window_for(model: str, base_url: str = "", api_key: str = "", *,
     return CONTEXT_WINDOW_FALLBACK
 
 
+#: 允许明文 http 的主机（仅本机调试用；其余一律 https）
+LOCAL_HTTP_HOSTS = ("localhost", "127.0.0.1", "::1")
+
+
+def url_host(url: str) -> str:
+    """取 URL 的 host（小写；解析失败返回空串）。"""
+    try:
+        return (urllib.parse.urlparse(str(url or "").strip()).hostname or "").lower()
+    except Exception:
+        return ""
+
+
+def check_endpoint_url(url: str) -> str | None:
+    """端点 URL 策略（凭证发出边界）：允许返回 None，否则返回中文原因。
+
+    - 只允许 `https://`；
+    - `http://` 仅限 localhost / 127.0.0.1 / ::1（本地自签 / 本地端口）；
+    - 显式 `CICI_ALLOW_INSECURE_HTTP=1` 才放开任意 http（文档里写明风险）。
+    """
+    u = str(url or "").strip()
+    if not u:
+        return "base_url 为空"
+    low = u.lower()
+    if not low.startswith(("http://", "https://")):
+        return "base_url 须以 https:// 开头（本地端点可用 http://localhost / http://127.0.0.1）"
+    if low.startswith("https://"):
+        return None
+    if env_bool("CICI_ALLOW_INSECURE_HTTP", False):
+        return None
+    host = url_host(u)
+    if host in LOCAL_HTTP_HOSTS:
+        return None
+    return (f"拒绝明文 http 端点（host={host or '?'}）：API key 会以明文发出。"
+            "请改 https://；本地调试用 localhost / 127.0.0.1，或显式设 CICI_ALLOW_INSECURE_HTTP=1")
+
+
+_SECRET_PATTERNS = (
+    (re.compile(r"(?i)(bearer\s+)[A-Za-z0-9._\-]{8,}"), r"\1***"),
+    (re.compile(r"sk-[A-Za-z0-9_\-]{6,}"), "sk-***"),
+    (re.compile(r"\b[A-Za-z0-9_\-]{32,}\b"), "***"),
+)
+
+
+def redact(text: str, *, limit: int = 400) -> str:
+    """把错误文本里像密钥的片段（Bearer … / sk-… / ≥32 位长串）替换成 *** 并截断。"""
+    s = str(text or "")
+    for pat, rep in _SECRET_PATTERNS:
+        s = pat.sub(rep, s)
+    return s[:limit]
+
+
 #: 每个 provider 需要的环境变量名（报错时直接告诉用户填哪个）
 NEEDED_VARS = {
     "deepseek": ["DEEPSEEK_API_KEY", "CICI_API_KEY"],
@@ -277,6 +330,9 @@ def list_models(base_url: str, api_key: str, *, timeout: float = 10.0,
     base = str(base_url or "").strip().rstrip("/")
     if not base:
         raise ProviderError("缺少 base_url（检查 .env 的 CICI_BASE_URL 或传入 base_url）")
+    bad = check_endpoint_url(base)
+    if bad:
+        raise ProviderError(bad)
     url = base + "/models"
     req = urllib.request.Request(
         url, headers={"Authorization": f"Bearer {str(api_key or '').strip()}",
@@ -291,21 +347,21 @@ def list_models(base_url: str, api_key: str, *, timeout: float = 10.0,
             raise ProviderError(f"key 无效或无权限（HTTP {code}）；检查 api_key 与 base_url") from e
         if code == 404:
             raise ProviderError("该端点不支持 /models（HTTP 404）；检查 base_url（是否漏了 /v1）") from e
-        raise ProviderError(f"HTTP {code}：{getattr(e, 'reason', '')}；检查 key 与 base_url") from e
+        raise ProviderError(f"HTTP {code}：{redact(str(getattr(e, 'reason', '')))}；检查 key 与 base_url") from e
     except (socket.timeout, TimeoutError) as e:
         raise ProviderError(f"请求超时（{timeout:g}s）；检查网络与 base_url") from e
     except urllib.error.URLError as e:
         reason = getattr(e, "reason", e)
         if isinstance(reason, (socket.timeout, TimeoutError)):
             raise ProviderError(f"请求超时（{timeout:g}s）；检查网络与 base_url") from e
-        raise ProviderError(f"连接失败：{reason}；检查 base_url") from e
+        raise ProviderError(f"连接失败：{redact(str(reason))}；检查 base_url") from e
     except OSError as e:
         raise ProviderError(f"连接失败：{e}") from e
     try:
         text = raw.decode("utf-8", errors="replace") if isinstance(raw, (bytes, bytearray)) else str(raw)
         obj = json.loads(text)
     except (ValueError, TypeError) as e:
-        raise ProviderError(f"响应不是合法 JSON：{e}") from e
+        raise ProviderError(f"响应不是合法 JSON：{redact(str(e))}") from e
     items = None
     if isinstance(obj, dict):
         items = obj.get("data")

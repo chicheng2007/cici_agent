@@ -772,13 +772,19 @@ def test_login_custom_endpoint_flow(monkeypatch, tmp_path):
             await submit("not-a-url")
             assert app._login["stage"] == "c_url"
             texts = [str(s.content) for s in app.query(Static)]
-            assert any("http:// 或 https://" in t for t in texts)
+            assert any("https://" in t for t in texts)
+            # 明文 http 远端也被拒（#31 P0）
+            await submit("http://relay.example.com/v1")
+            assert app._login["stage"] == "c_url"
 
             await submit("https://example.com/v1")
             assert app._login["stage"] == "c_key"
             assert secret.display is True
             assert entry.display is False
             await submit("sk-custom-123456")
+            # 首次向该 host 发 key 前要确认一次
+            assert app._login["stage"] == "c_confirm"
+            await submit("y")
             assert app._login["stage"] == "c_model"
             assert secret.display is False
             assert entry.display is True
@@ -820,6 +826,7 @@ def test_login_custom_auto_fetch_models_and_pick(monkeypatch, tmp_path):
             await submit("6")
             await submit("https://example.com/v1")
             await submit("sk-custom-123456")
+            await submit("y")                      # 确认把 key 发给这个 host
             assert await _until(lambda: app._menu is not None and app._menu.name == "login-models",
                                 pilot)
             assert seen == [("https://example.com/v1", "sk-custom-123456")]
@@ -860,6 +867,7 @@ def test_login_custom_fetch_fail_falls_back_to_manual(monkeypatch, tmp_path):
             await submit("6")
             await submit("https://example.com/v1")
             await submit("sk-custom-123456")
+            await submit("y")
             assert await _until(lambda: any("拉不到模型列表" in str(s.content)
                                             for s in app.query(Static)), pilot)
             assert app._login is not None and app._login["stage"] == "c_model"

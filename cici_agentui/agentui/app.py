@@ -71,7 +71,7 @@ SETTINGS_ITEMS = [
     ("team", "Agent Team（/team）", "打开即进入团队模式（= /team on）：主 agent 自己用 team_spawn 分派队友（共享黑板 .cici-team/board.md，最多 8 个、默认 12 步；默认关）"),
     ("computer_use", "Computer Use（窗口操控）", "打开后 agent 可用 window 工具：列窗口 / 读控件树 / 触发控件 / 输入 / 按键 / 剪贴板（仅 Windows，会动鼠标键盘；默认关）"),
     ("tips", "提示轮播", "输入框上方轮播功能提示（/ctf、/team、/multi…）；关掉后不显示（默认开）"),
-    ("dev", "开发者模式", "放开全部限制：允许 agent 配置供应商（provider 工具）、读写 .env / 密钥等敏感文件、访问工作区外路径、子进程继承完整环境变量（含 API key）；key 会进对话记录，默认关"),
+    ("dev", "开发者模式", "放开全部限制：允许 agent 配置供应商（provider 工具）、读写 .env / 密钥等敏感文件、访问工作区外路径、子进程继承完整环境变量（密钥类名字仍剔除，CICI_ENV_EXTRA 显式放行）；key 会进对话记录，默认关"),
 ]
 
 # (name, args, 说明)
@@ -1097,7 +1097,7 @@ class AgentUI(App):
                 self._sys(
                     f"[{ERR}]" + escape(
                         "⚠ 开发者模式已开启：agent 可以读写 .env / 密钥等敏感文件、"
-                        "访问工作区外路径、子进程继承完整环境变量（含 API key），也能自行配置模型供应商；"
+                        "访问工作区外路径、子进程继承完整环境变量（密钥类名字仍剔除，CICI_ENV_EXTRA 可显式放行），也能自行配置模型供应商；"
                         "密钥可能进入对话记录与 transcript。用完请在 /settings 关闭。") + "[/]",
                     ERR, "sys-err")
             else:
@@ -1178,6 +1178,17 @@ class AgentUI(App):
         cur = envfile.read_configured().get("CICI_MODEL", "")
         now = "● " if str(model) == cur else "  "
         return f"{mark} {i + 1}. {now}{escape(str(model))}"
+
+    def _begin_custom_fetch(self, key: str) -> None:
+        """自定义端点：key 已确认 → 拉模型列表（失败可手输模型名）。"""
+        self._login["key"] = key
+        self._login["stage"] = "c_model"
+        self._set_secret(False)
+        self._login_prompt("正在拉取模型列表…")
+        self._sys("[dim]正在拉取模型列表…[/]")
+        ctx = {"pid": "custom", "url": self._login.get("url", ""), "key": key}
+        threading.Thread(target=self._fetch_login_models,
+                         args=(ctx["url"], key, ctx), daemon=True).start()
 
     def _fetch_login_models(self, base_url: str, key: str, ctx: dict | None = None) -> None:
         try:
@@ -1292,10 +1303,12 @@ class AgentUI(App):
             return
 
         if stage == "c_url":
-            if not (text.startswith("http://") or text.startswith("https://")):
-                self._sys(f"[{ERR}]Base URL 须以 http:// 或 https:// 开头，请重输[/]", ERR, "sys-err")
+            bad = models_fetch.check_endpoint_url(text.strip())
+            if bad:
+                self._sys(f"[{ERR}]{escape(bad)}[/]", ERR, "sys-err")
+                self._login_prompt("输入 CICI_BASE_URL（https:// 或 http://localhost）")
                 return
-            self._login["url"] = text
+            self._login["url"] = text.strip()
             self._login["stage"] = "c_key"
             self._set_secret(True)
             self._sys("[dim]输入 CICI_API_KEY（输入不回显）[/]")
@@ -1307,13 +1320,32 @@ class AgentUI(App):
                 self._sys("[dim]key 不能为空，请重新粘贴[/]")
                 return
             self._login["key"] = text
-            self._login["stage"] = "c_model"
-            self._set_secret(False)
-            self._login_prompt("正在拉取模型列表…")
-            self._sys("[dim]正在拉取模型列表…[/]")
-            ctx = {"pid": "custom", "url": self._login.get("url", ""), "key": text}
-            threading.Thread(target=self._fetch_login_models,
-                             args=(ctx["url"], text, ctx), daemon=True).start()
+            host = models_fetch.url_host(self._login.get("url", ""))
+            confirmed = getattr(self, "_login_confirmed_hosts", None)
+            if confirmed is None:
+                confirmed = self._login_confirmed_hosts = set()
+            if host and host not in confirmed:
+                # 凭证发出边界：第一次向某个 host 发 key 前要人确认一次
+                self._login["stage"] = "c_confirm"
+                self._set_secret(False)
+                self._sys(f"[{BLUE}]⚠ 即将把 API key 发给 host = {escape(host)}（拉取模型列表）[/]")
+                self._login_prompt(f"确认向 {host} 发送 API key？输入 y 继续，其他取消")
+                return
+            self._begin_custom_fetch(text)
+            return
+
+        if stage == "c_confirm":
+            if text.strip().lower() in ("y", "yes", "确认", "是", "1"):
+                host = models_fetch.url_host(self._login.get("url", ""))
+                if host:
+                    confirmed = getattr(self, "_login_confirmed_hosts", None)
+                    if confirmed is None:
+                        confirmed = self._login_confirmed_hosts = set()
+                    confirmed.add(host)
+                self._begin_custom_fetch(self._login.get("key", ""))
+                return
+            self._sys("[dim]已取消（未向该 host 发送 key）[/]")
+            self._cancel_login()
             return
 
         if stage == "c_model":

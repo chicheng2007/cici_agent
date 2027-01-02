@@ -1,6 +1,6 @@
 # Cici CLI
 
-> 版本：ctf v0.57.1
+> 版本：ctf v0.58.0
 > 入口：`python3 -m cici <子命令>`（`tests/ctf/scripts/run_task.py` / `tests/ctf/scripts/probe.py` 保留为兼容包装）
 
 ---
@@ -122,11 +122,11 @@ python3 -m cici bridge --workdir ./work --model deepseek-flash [--multi 3] [--to
   （进 system prompt）；`on` 时额外回 status「已进入团队模式：主 agent 可调用 team_spawn 自己分派队友
   （/team off 退出模式）」。未开启时 `team` 请求只回一条 status 提示。
 - stdin `{"type":"setting","key":"dev","on":true}`：开关开发者模式（默认关）；写 `settings.dev` 并回
-  `dev = 开/关` + 「开发者模式已开启：文件可越界/读写 .env 密钥、子进程继承完整环境变量（含 key）；谨慎」/
+  `dev = 开/关` + 「开发者模式已开启：文件可越界/读写 .env 密钥、子进程继承完整环境变量（密钥类名字仍剔除，CICI_ENV_EXTRA 放行）；谨慎」/
   「开发者模式已关闭：权限恢复默认限制」status，按最新设置重算 kernel 工具（`settings.dev` 为真时给主 agent 追加
   `provider` 工具：`action=models` 拉模型列表 / `action=set` 写 `ctf/.env` 并立即切换会话模型；key 会进对话记录，
   返回只回显前4****后4）。**v0.55.0 起同时放开 tools 层全部权限**：`tools/policy.set_dev` 打开后
-  `files.resolve` 绕过拒绝名单与工作区边界、`clean_env` 原样继承完整环境变量；`prepare` 按 `settings.dev` 设置、
+  `files.resolve` 绕过拒绝名单与工作区边界、`clean_env` dev 放行全部变量但密钥类名字仍剔除（除非 `CICI_ENV_EXTRA` 显式列出）；`prepare` 按 `settings.dev` 设置、
   `run()` finally 复位为关。只影响当前 bridge 进程（TUI 单 agent），`run`/`batch`/`chat` 不读该设置；
   READY 的 `settings` 带 `dev: false`。
 - stdin `{"type":"setting","key":"computer_use","on":true}`：开关 Computer Use（`window` 工具，默认关；仅 Windows）；

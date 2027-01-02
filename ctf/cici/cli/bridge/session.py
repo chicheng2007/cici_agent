@@ -462,17 +462,22 @@ class Session:
         if act == "models":
             if not eff_key:
                 return "provider: 没有 api_key（传 api_key 或先配好 .env）"
+            bad = providers.check_endpoint_url(eff_base)
+            if bad:
+                return f"provider: {bad}"
             try:
                 ms = providers.list_models(eff_base, eff_key)
             except Exception as e:
-                return f"provider: 拉模型列表失败：{e}"
+                return f"provider: 拉模型列表失败：{providers.redact(str(e))}"
             head = f"可用模型（{len(ms)} 个，{eff_base}）"
             body = "\n".join(("● " if m == self.model else "  ") + m for m in ms[:40])
             more = f"\n… 还有 {len(ms) - 40} 个（用关键词过滤或直接用 id）" if len(ms) > 40 else ""
             return head + "\n" + body + more
         if act == "set":
-            if base_url and not base_url.startswith(("http://", "https://")):
-                return "provider: base_url 须以 http:// 或 https:// 开头"
+            if base_url:
+                bad = providers.check_endpoint_url(base_url)
+                if bad:
+                    return f"provider: {bad}"
             if base_url:
                 envfile.write_var("CICI_BASE_URL", base_url.rstrip("/"))
             if api_key:
@@ -488,7 +493,8 @@ class Session:
                                                providers.key_for("bailian", self.env)
                                                or self.env.get("CICI_API_KEY", ""))
                 except Exception as e:
-                    return (f"provider: 已保存 base_url/key，但拉模型列表失败：{e}；"
+                    return (f"provider: 已保存 base_url/key，但拉模型列表失败："
+                            f"{providers.redact(str(e))}；"
                             "用 provider(action=models) 重试或直接给 model")
                 return ("已保存 base_url/key。可用模型：" + "、".join(ms[:30])
                         + ("…" if len(ms) > 30 else "") + "；再用 provider(action=set, model=…) 选定")

@@ -2,6 +2,17 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本约定见 `VERSIONING.md`。
 
+## [0.58.0] - 2026-12-31
+
+**feat（issue #31 P0）：凭证发出边界 —— 端点 URL 策略 / envfile 0600 原子写 + delete_var / dev 密钥过滤 / 错误脱敏**
+
+- `cici/providers.py`：新增 `check_endpoint_url(url)` / `url_host(url)` / `redact(text, limit=400)`。**只允许 `https://`**；`http://` 仅限 `localhost / 127.0.0.1 / ::1`（本机调试），其它主机一律拒（错误里说明 host 与 `CICI_ALLOW_INSECURE_HTTP=1` 逃生开关）。`list_models` 请求前先过策略，HTTP 错误 reason / 连接原因 / JSON 解析错误都走 `redact`（`Bearer …` / `sk-…` / ≥32 位长串 → `***`）。
+- `cici/envfile.py` 重写：写入改成同目录 `tempfile.mkstemp` → `flush` + `os.fsync` → `chmod 0600` → `os.replace` → 再 `chmod 0600`（旧文件 0644 也会收紧；并发不互相踩、不留 `.tmp`）；新增 `delete_var(text, key)`（删行保注释）与 `write_vars(updates, deletes=…)` 一次原子写多键；`cici_agentui/agentui/envfile.py` 同步成同一策略 + `delete_var` / `write_vars`。
+- `cici/tools/output.py`：`clean_env` 在 **dev 模式 / `CICI_ENV_PASSTHROUGH=1`** 下仍把密钥类名字（`API_KEY / APIKEY / TOKEN / SECRET / PASSWORD / PASSWD / CREDENTIAL / PRIVATE`）剔除；需要放某个就写 `CICI_ENV_EXTRA=NAME1,NAME2`（三种模式都生效；`CICI_ENV_EXTRA` 自身不传给子进程）。passthrough 下 `CICI_*` 仍不传（沿用旧语义）。
+- `cici/cli/bridge/session.py`：`provider` 工具 `action=set` / `action=models` 都先过 `check_endpoint_url`（明文 http 远端被拒），失败信息走 `redact`。
+- `cici_agentui`（v0.31.0）：`models_fetch.check_endpoint_url / url_host / redact`（`fetch_models` 自己拒明文 http 远端）；`/login` 自定义端点 `c_url` 用同一策略校验，`c_key` 之后**首次向某 host 发 key 前要确认一次**（`c_confirm`：输入 `y` 才拉模型列表，否则取消不发）。
+- 测试：ctf +8（`test_credentials_p0.py`：URL 策略 / 逃生开关 / `list_models` 无网拒 http / 脱敏 / envfile 0600+无 `.tmp`+`delete_var`+`write_vars` / `clean_env` dev+extra / `provider` 工具拒 http）、`test_policy_dev.py` 与 `test_bridge_session.py` 按新语义更新 → 636 → **644**；agentui 172 → **175**（envfile 0600+`delete_var`、`models_fetch` 策略+脱敏、`/login` 拒 http + host 确认）。
+
 ## [0.57.1] - 2026-12-31
 
 **docs（issue #30 曝光/涨星）：README 首屏说服力 + 可复现实测 + 英文摘要** ——

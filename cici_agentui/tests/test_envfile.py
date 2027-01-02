@@ -50,3 +50,18 @@ def test_is_placeholder():
         assert envfile.is_placeholder(bad) is True, bad
     for good in ("sk-abc123def456", "sk-testkey123", "sk-custom-123456"):
         assert envfile.is_placeholder(good) is False, good
+
+
+def test_atomic_0600_delete_var_and_write_vars(tmp_path):
+    import os
+    import stat
+    p = tmp_path / ".env"
+    envfile.write_var("DEEPSEEK_API_KEY", "sk-abc123456", p)
+    if os.name != "nt":
+        assert stat.S_IMODE(p.stat().st_mode) == 0o600
+    envfile.write_vars({"CICI_MODEL": "m1", "CICI_BASE_URL": "https://x/v1"},
+                       deletes=("DEEPSEEK_API_KEY",), path=p)
+    assert envfile.read_configured(p) == {"CICI_MODEL": "m1", "CICI_BASE_URL": "https://x/v1"}
+    assert [x.name for x in tmp_path.iterdir()] == [".env"]      # 无 .tmp 残留
+    assert envfile.delete_var("# c\nA=1\nB=2\n", "A") == "# c\nB=2\n"
+    assert envfile.delete_var("A=1\n", "NOPE") == "A=1\n"

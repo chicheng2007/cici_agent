@@ -530,8 +530,10 @@ class TestBridgeSession(unittest.TestCase):
         s = bridge_mod.Session(_args())
         with mock.patch.object(sess.envfile, "write_var") as wv:
             out = s.on_provider({"action": "set", "base_url": "ftp://x", "model": "m"})
-        self.assertIn("http:// 或 https://", out)
+        self.assertIn("https://", out)        # v0.58.0（#31 P0）：非 https / 非本机 http 一律拒
         wv.assert_not_called()
+        out2 = s.on_provider({"action": "set", "base_url": "http://relay.example.com/v1", "model": "m"})
+        self.assertIn("拒绝明文 http", out2)
         self.assertIn("未知 action", s.on_provider({"action": "nope"}))
 
     def test_on_provider_set_url_only_clears_model_and_lists(self):

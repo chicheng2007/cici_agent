@@ -83,3 +83,28 @@ def test_fetch_models_bad_json_or_shape_raises(monkeypatch):
         raise AssertionError("should raise")
     except RuntimeError as e:
         assert "data/models" in str(e)
+
+
+def test_endpoint_url_policy(monkeypatch):
+    assert models_fetch.check_endpoint_url("https://api.deepseek.com") is None
+    assert models_fetch.check_endpoint_url("http://localhost:1234/v1") is None
+    assert models_fetch.check_endpoint_url("http://127.0.0.1:8080/v1") is None
+    bad = models_fetch.check_endpoint_url("http://relay.example.com/v1")
+    assert bad and "拒绝明文 http" in bad
+    assert "https://" in models_fetch.check_endpoint_url("ftp://x")
+    # fetch_models 自己也会拒（不发请求）
+    def boom(*a, **kw):
+        raise AssertionError("不该发请求")
+    monkeypatch.setattr(models_fetch.urllib.request, "urlopen", boom)
+    try:
+        models_fetch.fetch_models("http://relay.example.com/v1", "sk-abcdef123456")
+        raise AssertionError("应该拒绝")
+    except RuntimeError as exc:
+        assert "拒绝明文 http" in str(exc) and "sk-abcdef123456" not in str(exc)
+
+
+def test_redact_and_host_helpers():
+    assert models_fetch.url_host("https://Relay.Example.com/v1") == "relay.example.com"
+    assert models_fetch.url_host("not a url") == ""
+    out = models_fetch.redact("Bearer sk-abcdef123456 " + "z" * 40)
+    assert "sk-abcdef123456" not in out and "z" * 40 not in out

@@ -80,7 +80,7 @@ agent 可自改工具集，并在工具含 `skills` 时把新技能写到 `~/.ci
 第三项 `computer_use`「Computer Use（窗口操控）」（默认关；打开后 cici bridge 给 agent 挂 `window` 工具：
 列窗口 / 读控件树 / 触发控件 / 输入 / 按键 / 剪贴板；仅 Windows，会真实移动鼠标键盘）；
 第四项 `tips`「提示轮播」（默认开；输入框上方轮播功能提示（/ctf、/team、/multi…）；关掉后不显示且暂停定时器）；
-第五项 `dev`「开发者模式」（默认关；**放开全部限制**：打开后 cici bridge 给主 agent 挂 `provider` 工具，agent 可自己填 Base URL + API key、拉模型列表并切换当前会话模型；同时工具层放行 .env / 密钥等敏感文件、工作区外路径，子进程继承完整环境变量（含 API key）；**key 会进对话记录**，只在可信环境打开；仅 TUI 单 agent 会话生效；打开时给出红色警告并常驻顶栏 `⚠ 开发者模式`；启动即开着则开场提示一次）。
+第五项 `dev`「开发者模式」（默认关；**放开全部限制**：打开后 cici bridge 给主 agent 挂 `provider` 工具（端点 URL 仍只收 https / localhost http，`provider set` 拒明文 http），agent 可自己填 Base URL + API key、拉模型列表并切换当前会话模型；同时工具层放行 .env / 密钥等敏感文件、工作区外路径，子进程继承完整环境变量（含 API key）；**key 会进对话记录**，只在可信环境打开；仅 TUI 单 agent 会话生效；打开时给出红色警告并常驻顶栏 `⚠ 开发者模式`；启动即开着则开场提示一次）。
 设置与 agent 改过的工具集持久化在 `~/.cici_tui_settings.json`（用户主目录，不在仓库里，`/update`
 拉代码不会清）；下次 `/restart`、重开 TUI 自动沿用（multi 不接 self_tools/update_tools）。
 `/update` 在后台执行 `git pull --ff-only` 更新仓库，结果显示为一行系统消息；
@@ -213,6 +213,8 @@ AgentUI(backend=MyBackend()).run()
 python -m pytest tests/ -q
 ```
 
-当前 172 条（protocol 20 + adapters 14 + pilot 冒烟 75 + update 8 + commands 13 + envfile 5 + menus 8 + multiline 6 + timer 3 + perf 7 + clipboard 4 + models_fetch 4）。
+当前 175 条（protocol 20 + adapters 14 + pilot 冒烟 76 + update 8 + commands 13 + envfile 6 + menus 8 + multiline 6 + timer 3 + perf 7 + clipboard 4 + models_fetch 6）。
+
+> `/login` 自定义端点（v0.31.0）：只收 `https://`（`http://` 仅 localhost / 127.0.0.1）；填完 key 后首次向某 host 发送前会要求确认（`y` 才拉模型列表）。`envfile.write_var` 改原子 0600 + fsync，新增 `delete_var` / `write_vars`。
 
 License: MIT，见仓库根 [LICENSE](../LICENSE)。

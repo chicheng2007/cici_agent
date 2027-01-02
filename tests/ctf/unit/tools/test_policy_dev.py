@@ -22,11 +22,15 @@ class TestDevPolicy(unittest.TestCase):
         (self.ws / ".env").write_text("DEEPSEEK_API_KEY=sk-secret\n", encoding="utf-8")
 
     def test_clean_env_passthrough_only_in_dev(self):
-        env = {"PATH": "/bin", "DEEPSEEK_API_KEY": "k", "CICI_API_KEY": "x"}
+        # v0.58.0（#31 P0）：dev 放行全部变量，但密钥类名字（API_KEY / TOKEN / …）仍剔除，
+        # 需要的话用 CICI_ENV_EXTRA 显式放行。
+        env = {"PATH": "/bin", "DEEPSEEK_API_KEY": "k", "CICI_API_KEY": "x", "CICI_MODEL": "m"}
         policy.set_dev(False)
         self.assertEqual(clean_env(env), {"PATH": "/bin"})
         policy.set_dev(True)
-        self.assertEqual(clean_env(env), env)
+        self.assertEqual(clean_env(env), {"PATH": "/bin", "CICI_MODEL": "m"})
+        self.assertEqual(clean_env({**env, "CICI_ENV_EXTRA": "DEEPSEEK_API_KEY"}),
+                         {"PATH": "/bin", "CICI_MODEL": "m", "DEEPSEEK_API_KEY": "k"})
         policy.set_dev(False)
         self.assertEqual(clean_env(env), {"PATH": "/bin"})
 
