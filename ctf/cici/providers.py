@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 import socket
+import threading
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -52,6 +53,107 @@ CONTEXT_TOKENS = {
     "kimi-k3.1-pro": 256_000,
     "MiniMax-M4": 200_000,
 }
+
+#: 上下文窗口兜底（没配环境变量、不在表里、端点也探不到时）
+CONTEXT_WINDOW_FALLBACK = 128_000
+#: 探测值打折：压缩器的 chars/3.2 估算对中文 / hex 偏低，留余量
+CONTEXT_DETECT_MARGIN = 0.8
+_CTX_CACHE: dict[tuple[str, str], int | None] = {}
+_CTX_CACHE_LOCK = threading.Lock()
+
+
+def _ctx_json(url: str, api_key: str, timeout: float = 3.0) -> dict | None:
+    try:
+        req = urllib.request.Request(url, headers={
+            "Authorization": f"Bearer {str(api_key or '').strip()}",
+            "Accept": "application/json",
+            "User-Agent": "cici-providers"})
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            obj = json.loads(resp.read().decode("utf-8", "replace"))
+        return obj if isinstance(obj, dict) else None
+    except Exception:
+        return None
+
+
+def _pos_int(v) -> int:
+    try:
+        n = int(v or 0)
+    except (TypeError, ValueError):
+        return 0
+    return n if n > 0 else 0
+
+
+def detect_context(base_url: str, api_key: str, model: str, *,
+                   timeout: float = 3.0) -> int | None:
+    """向端点探测模型上下文窗口（失败静默返回 None）：
+
+    - `GET {base}/models`：`data[].context_length` / `max_model_len` / `context_window` / `meta.n_ctx`
+    - `GET {root}/props`：`default_generation_settings.n_ctx`（llama.cpp；root = base 去掉 /v1）
+    - `GET {root}/health`：`max_context`（Basalt）
+    """
+    base = str(base_url or "").strip().rstrip("/")
+    model = str(model or "")
+    if not base or not model:
+        return None
+    obj = _ctx_json(base + "/models", api_key, timeout)
+    for it in (obj or {}).get("data") or []:
+        if not isinstance(it, dict) or it.get("id") != model:
+            continue
+        meta = it.get("meta") if isinstance(it.get("meta"), dict) else {}
+        n = _pos_int(it.get("context_length") or it.get("max_model_len")
+                     or it.get("context_window") or meta.get("n_ctx"))
+        if n:
+            return n
+    root = base[:-3] if base.endswith("/v1") else base
+    if root != base:
+        props = _ctx_json(root + "/props", api_key, timeout)
+        gen = (props or {}).get("default_generation_settings") if isinstance(props, dict) else None
+        n = _pos_int(gen.get("n_ctx") if isinstance(gen, dict) else None)
+        if n:
+            return n
+        health = _ctx_json(root + "/health", api_key, timeout)
+        n = _pos_int(health.get("max_context") if isinstance(health, dict) else None)
+        if n:
+            return n
+    return None
+
+
+def clear_context_cache() -> None:
+    with _CTX_CACHE_LOCK:
+        _CTX_CACHE.clear()
+
+
+def context_window_for(model: str, base_url: str = "", api_key: str = "", *,
+                       detect: bool = True, timeout: float = 3.0) -> int:
+    """上下文窗口（估 token 触发压缩用）：显式 env → 查表 → 端点探测(×0.8) → 兜底 128K。
+
+    优先级：`CICI_CONTEXT_WINDOW`（手工兜底，最高）> `CONTEXT_TOKENS` 表（已知云模型）>
+    探测端点（按 (base_url, model) 缓存，失败也缓存，静默）> `CONTEXT_WINDOW_FALLBACK`。
+    """
+    raw = str(os.environ.get("CICI_CONTEXT_WINDOW") or "").strip()
+    if raw.isdigit() and int(raw) > 0:
+        return int(raw)
+    model = str(model or "")
+    if model in CONTEXT_TOKENS:
+        return int(CONTEXT_TOKENS[model])
+    base = str(base_url or "").strip().rstrip("/")
+    if not detect or not base or not model:
+        return CONTEXT_WINDOW_FALLBACK
+    key = (base, model)
+    with _CTX_CACHE_LOCK:
+        if key in _CTX_CACHE:
+            cached = _CTX_CACHE[key]
+            hit = True
+        else:
+            cached, hit = None, False
+    if not hit:
+        cached = detect_context(base, api_key, model, timeout=timeout)
+        with _CTX_CACHE_LOCK:
+            _CTX_CACHE[key] = cached
+    if cached:
+        return max(1, int(cached * CONTEXT_DETECT_MARGIN))
+    return CONTEXT_WINDOW_FALLBACK
+
 
 #: 每个 provider 需要的环境变量名（报错时直接告诉用户填哪个）
 NEEDED_VARS = {

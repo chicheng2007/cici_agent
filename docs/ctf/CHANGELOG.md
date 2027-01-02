@@ -2,6 +2,17 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本约定见 `VERSIONING.md`。
 
+## [0.57.0] - 2026-12-31
+
+**feat：上下文窗口自动探测 + `CICI_CONTEXT_WINDOW` 兜底；`finish_reason=length` 且无工具调用时追加「继续」（issue #32）**
+
+- `cici/providers.py`：新增 `detect_context(base_url, api_key, model)` / `context_window_for(model, base_url, api_key)` / `clear_context_cache()` / `CONTEXT_WINDOW_FALLBACK = 128_000` / `CONTEXT_DETECT_MARGIN = 0.8`。取值优先级：**`CICI_CONTEXT_WINDOW`（手工兜底，最高）→ `CONTEXT_TOKENS` 表（6 个已知云模型）→ 探测端点 → 兜底 128K**。探测（超时 3s，失败静默，按 `(base_url, model)` 缓存、失败也缓存）：`GET {base}/models` 的 `data[].context_length / max_model_len / context_window / meta.n_ctx`；base 以 `/v1` 结尾时再试 `GET {root}/props` 的 `default_generation_settings.n_ctx`（llama.cpp）与 `GET {root}/health` 的 `max_context`（Basalt）；探测值 ×0.8（压缩器 `chars/3.2` 估算对中文 / hex 偏低，留余量）。
+- `cici/drivers/assemble.py`：`build_kernel` 与 `swap_llm` 不再 `CONTEXT_TOKENS.get(model, 128_000)`，改用 `_llm_window(llm, model)`（取 llm 的 `base_url` / `api_key` 调 `context_window_for`）→ 接本地端点（Basalt / vLLM / llama.cpp）实际窗口 32K 时压缩器按 ~26K 触发，不再等到 112K；`/model` 换模型也会重新取窗口。
+- `cici/core/kernel.py`：`finish_reason=length` 且**没有** tool_calls 时不再把半截输出当最终答复 —— 追加一条 user 提示「被截断，请从断点继续」并 `continue`（emit `llm_truncated` 事件 `action=continue`），每 run 最多 2 次，超过（或之后正常答复）清零照旧收尾；带 tool_calls 的 `length` 仍走原「整批不执行、让模型重发」分支。
+- 测试 `tests/ctf/unit/test_context_window.py` 7 条：env > 表 > 探测 > 兜底 优先级、四种探测响应形状 + ×0.8 + 缓存（含失败缓存）、`detect=False` 不发请求、`build_kernel`/`swap_llm` 同步窗口、length 无调用追加一次继续 / 最多两次 / 带 tool_calls 行为不变。
+
+测试数：ctf 629 → 636 / pytest 373 / agentui 172 / cici_lite 30 / Cici Sandbox 42 passed / 6 skipped / Cici-core v2.0.0 277（+11 subtests）。
+
 ## [0.56.11] - 2026-12-31
 
 **docs（issue #29 可发现性）：仓库元数据 + README 顶部定位段** —— 仓库 About 从「cc自研」改成 `本地运行的 CTF / 取证 Autonomous Agent：外部判据闭环、三层 guard、prompt-cache 安全压缩、可选多 Agent 编排`，topics 补 8 个（ctf / ai-agent / security / llm / multi-agent / python / terminal / forensics），homepage 指向站点；README 顶部（路径说明下、版本大表前）加 3 段定位：一句话是什么 + 核心机制（外部判据在环、L1/L2/L3 guard、按题注入工具与规则、prompt-cache 安全压缩、可选 /team 与 --multi）。零代码改动。

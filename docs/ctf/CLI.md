@@ -1,6 +1,6 @@
 # Cici CLI
 
-> 版本：ctf v0.56.11
+> 版本：ctf v0.57.0
 > 入口：`python3 -m cici <子命令>`（`tests/ctf/scripts/run_task.py` / `tests/ctf/scripts/probe.py` 保留为兼容包装）
 
 ---
@@ -159,7 +159,7 @@ python3 -m cici bridge --workdir ./work --model deepseek-flash [--multi 3] [--to
   （回合累计：`prompt_tokens` / `completion_tokens` / `cache_hit_tokens` / `cache_miss_tokens` /
   `reasoning_tokens` / `total_tokens`）；bridge 原样转发，TUI 收尾行显示 `in N / out N / X.X tok/s`。
 - 自动上下文压缩：bridge / `cici chat` 的单 agent 交互会话挂 `drivers.compact.Compactor`（按模型上下文窗口触发，
-  `CONTEXT_TOKENS`）；超窗口时把较早历史压成摘要，成功后注入宿主状态（`step / cwd / solved / failed_routes`）。
+  `providers.context_window_for`：`CICI_CONTEXT_WINDOW` → 表 → 端点探测 → 128K）；超窗口时把较早历史压成摘要，成功后注入宿主状态（`step / cwd / solved / failed_routes`）。
   bridge 把内核 `compacted` 事件转成 status：`上下文已压缩：before → after 条`（失败为 `压缩未生效`）。
 - `ready` 事件：
   `{"kind":"ready","run":"…","workspace":"…","model":"…","engine":"cici","engine_version":"<版本>",

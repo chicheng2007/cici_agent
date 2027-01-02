@@ -1,6 +1,6 @@
 # Cici 内核文档
 
-> 版本：ctf v0.56.11（2026-12-31）
+> 版本：ctf v0.57.0（2026-12-31）
 > 对应代码：`cici/core/kernel.py`、`cici/core/context.py`、`cici/core/guards.py`、`cici/core/llm.py`、`cici/core/events.py`、`cici/core/record.py`
 > 测试：`tests/ctf/unit`（629 用例，其中 `unit/core` 166；`cd ctf && python3 -m unittest discover -s ../tests/ctf/unit`）
 
@@ -417,7 +417,8 @@ kernel.report_external_usage("compact", usage_dict)
 
 ### 6.6 ctf 侧接入（runner / bridge / chat）
 
-- `drivers.compact.Compactor` 作为 `before_call`，按 `runner.CONTEXT_TOKENS.get(model, 128_000)` 算窗口；
+- `drivers.compact.Compactor` 作为 `before_call`，窗口由 `providers.context_window_for(model, base_url, api_key)` 取
+  （`CICI_CONTEXT_WINDOW` → `CONTEXT_TOKENS` → 探端点 `/models`·`/props`·`/health`×0.8 → 128K 兜底；v0.57.0）；
   压缩成功后 `state_facts` 用共用 `compact.state_facts_of(kernel, step, cwd)` 注入宿主状态
   （`step / cwd / solved / failed_routes`）。
 - `runner` / `bridge` / `chat` 都挂 `compactor.on_usage = kernel.report_external_usage`。

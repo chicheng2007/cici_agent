@@ -2,7 +2,7 @@
 
 本地运行的 CTF 解题 agent。给它一个题目目录，它自己看文件、跑命令、写脚本、拿 flag。
 
-**当前版本 v0.56.11**（ctf 版 Cici；详见 [`docs/ctf/CHANGELOG.md`](../docs/ctf/CHANGELOG.md)）。
+**当前版本 v0.57.0**（ctf 版 Cici；详见 [`docs/ctf/CHANGELOG.md`](../docs/ctf/CHANGELOG.md)）。
 配套：TUI 前端 `../cici_agentui/`（AgentUI）、Python 内核 `../core/`（v1.7.1 / v2.0.0，见文末相关项目）。
 
 ---
@@ -76,6 +76,7 @@ TUI 里也可以直接 `/login` 选平台粘贴 key（写进 `ctf/.env`，`Ctrl+
 - `CICI_MODEL`：`chat` / `bridge` 不给 `--model` 时的默认模型（TUI `/login` 的 Ctrl+S 写它）。
 - `CICI_API_KEY` 是「全局覆盖」（优先级最高）—— 只配一家或自定义端点时用；**两家都配时别填它**，会顶掉另一家的 key。
 - `CICI_REASONING_EFFORT`：覆盖发给 DeepSeek/GLM 的 `reasoning_effort`（默认 `high`）。
+- `CICI_CONTEXT_WINDOW=<tokens>`：手工指定上下文窗口（最高优先级；不设时按已知模型表 → 端点探测（`/models`·`/props`·`/health`，×0.8）→ 128K 兜底）。
 - `CICI_REPLAY_REASONING=0`：关掉推理回放（默认开：对齐 Pi 让模型接着想；本次实测 reasoning 37.9k→19.4k、缓存 96.4%；v0.28.2 的默认关是在输出太小/前缀不稳前提下测的）。
 - `CICI_STREAM=0`：关回非流式（默认 SSE 流式）；`CICI_STREAM_IDLE_TIMEOUT`：流空闲判死秒数（默认 120）。
 - 真实环境变量优先于 `.env`：`DEEPSEEK_API_KEY=sk-... python3 -m cici run challenges/misc1 --hint A` 也认。
@@ -164,10 +165,10 @@ ctf/
 - `../core/Cici-core-v2.0.0/` —— Cici-core v2.0.0（自主维护，对齐 Pi 风格；thinking 回传 / `bash`·`read`·`write`·`edit`）
 - `../cici_agentui/` —— 通用终端聊天前端（TUI，agentui v0.30.0；经 `cici bridge` 接入）
 - `../forensics-kit/` —— 取证版 Cici 的工程包（MCP 工具层 + 提示词层）
-- `../tests/` —— ctf 的测试工具（629 + 373 用例、fuzz、脚本、bench 基线；unit 含 4 条文档防回归 + 2 条脚本检查）
+- `../tests/` —— ctf 的测试工具（636 + 373 用例、fuzz、脚本、bench 基线；unit 含 4 条文档防回归 + 2 条脚本检查）
 - `../docs/` —— 工程文档（KERNEL / TOOLS / CLI / CHANGELOG / 观察 / 报告 / 审核 / GAPS）
 
-> 测试：`cd ctf && python3 -m unittest discover -s ../tests/ctf/unit`（629 用例）+
+> 测试：`cd ctf && python3 -m unittest discover -s ../tests/ctf/unit`（636 用例）+
 > `python3 -m pytest ../tests/ctf/legacy -q`（373 用例）；agentui 172、cici_lite 30、cici_sandbox 42+6 与 core v2 277+11 另见 [`../tests/README.md`](../tests/README.md)。
 
 License: MIT，见仓库根 [LICENSE](../LICENSE)。

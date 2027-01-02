@@ -259,6 +259,8 @@ class Kernel:
         }
         self._stop = False
         self._solved: bool = False
+        #: finish_reason=length 且无工具调用时追加「继续」的次数（每 run 最多 2 次）
+        self._length_nudges = 0
         self._solved_answer: str | None = None
         self._meter_blind = 0
         self._pending_usage: list[tuple[str, dict]] = []
@@ -317,6 +319,7 @@ class Kernel:
         self._repeat.reset()
         self._stage.reset()
         self._answer_streak = 0
+        self._length_nudges = 0
         try:
             msgs = self._initial_messages(task)
         except FormatError as e:
@@ -481,6 +484,22 @@ class Kernel:
                     self._record("fatal", step, {"error": "empty answer"})
                     return self._finish("fatal", None, msgs, step, usage_total, cost,
                                         error="模型返回空答复（无 content、无 tool_calls）")
+                # 输出撞 token 上限（finish_reason=length）且没有工具调用：半截内容不能当结论，
+                # 追加一轮「继续」（每 run 最多 2 次；超过就当普通答复收尾，避免空转）。
+                if msg.get("_finish_reason") == "length" and self._length_nudges < 2:
+                    self._length_nudges += 1
+                    self._emit("llm_truncated", step, action="continue",
+                               nudge=self._length_nudges, chars=len(text))
+                    nudge = {
+                        "role": "user",
+                        "content": ("上一条回复撞到输出 token 上限被截断。请从断点继续写（不要重复已写内容）；"
+                                    "若要调用工具，请重新给出完整参数。"),
+                    }
+                    self._record("message", step, nudge)
+                    msgs.append(nudge)
+                    run_tail.append(nudge)
+                    continue
+                self._length_nudges = 0
                 solved_now = self._mark_solved(task, run_tail, step, text)
                 if solved_now and not (self.interactive and self.inbox is not None):
                     return self._finish("success", text, msgs, step, usage_total, cost)

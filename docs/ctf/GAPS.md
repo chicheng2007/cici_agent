@@ -1,6 +1,6 @@
 # CTF agent 缺口清单
 
-> 记录：2026-12-20（2026-12-31 复核至 v0.56.11）· 对照 `ctf/`（v0.56.11）现状盘点；测试 629 unittest + 373 pytest
+> 记录：2026-12-20（2026-12-31 复核至 v0.57.0）· 对照 `ctf/`（v0.57.0）现状盘点；测试 636 unittest + 373 pytest
 > 现有：多步循环（预算 / 预算耗尽收尾 / 停滞 / 脱困 / 压缩 / 交互）+ 多 solver 并行（run/bridge --multi、TUI /multi）+ 工具（`exec`、`read_file`、`write_file`、`list_dir`、`session` PTY 会话工具、`py` 常驻解释器、`elf_evidence` ELF 静态证据采集、`disasm` 反汇编、`http` HTTP 工具、MCP 工具、`get_hint`、`skill`、`window`（Computer Use，仅 Windows、`/settings` 默认关））+ 14 道题（11 misc + web1 + 2 crypto，flag 判据自动判）+ writeup / compare / bench / resume / probe。
 
 ## 缺口（按重要度）
@@ -16,6 +16,8 @@
 
 ## 已补（近期落地，均有 commit / CHANGELOG 佐证）
 
+- **MCP server 子进程 env 白名单**（issue #9）→ v0.56.10（`mcp.py` 走 `clean_env`，key/token 不再进子进程；+3 测试）
+- **上下文窗口探测 + `CICI_CONTEXT_WINDOW` 兜底 + length 追加继续**（issue #32）→ v0.57.0（`providers.context_window_for`：env → 表 → 探 `/models`/`/props`/`/health`×0.8 → 128K；assemble/swap_llm 接入；+7 测试）
 - **安装区分精简 / 全量 + 组件自选** → v0.56.1（默认精简只装 `ctf` + `cici_agentui` + `scripts`（约 6MB）；`--with` / `--only` / `--full` / `--with-core`（Windows `-With` / `-Only` / `-Full` / `-WithCore`）+ 终端交互编号菜单；`setup --test` 按已装组件跑；新增 `scripts/start-lite.ps1`；hub 线已删除（见 v0.56.9））
 - **TUI 回合 tok/s** → v0.56.0 / AgentUI v0.28.0（内核 `awaiting_input` / `done` 事件 data 带可选 `usage` 回合累计；bridge 原样转发；AgentUI 适配器透传 ask usage，收尾行追加 `in N / out N / X.X tok/s`（completion_tokens / 回合耗时），无 usage 格式不变；agentui 测试 172）
 - **开发者模式放开全部权限** → v0.55.0 / AgentUI v0.27.1（`tools/policy.py` 进程级开关 `set_dev`/`is_dev`；dev 时 `clean_env` 原样继承完整环境变量、`files.resolve` 绕过拒绝名单与工作区边界、`write_file` 越界提示显示绝对路径；bridge `prepare` 按 `settings.dev` 设开关、`on_setting("dev")` 即时切换 + 开启/关闭文案、`run()` finally 复位；仅 TUI 单 agent bridge 生效；agentui 开发者模式设置文案说明放开全部限制；AgentUI v0.27.2 打开开发者模式给红色警告 + 顶栏常驻 `⚠ 开发者模式`，启动即开着则开场提醒一次，agentui 测试 170）

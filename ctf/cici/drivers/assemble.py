@@ -10,8 +10,15 @@ from pathlib import Path
 from typing import Any, Callable
 
 from ..core import Kernel, Recorder
-from ..providers import CONTEXT_TOKENS, env_bool
+from ..providers import context_window_for, env_bool
 from . import compact as _compact
+
+
+def _llm_window(llm, model: str) -> int:
+    """按当前 llm 的 (base_url, api_key) 取上下文窗口（env → 表 → 探测 → 128K）。"""
+    base = getattr(llm, "base_url", "") or ""
+    key = getattr(llm, "api_key", "") or ""
+    return context_window_for(model or str(getattr(llm, "model", "") or ""), base, key)
 
 
 @dataclass
@@ -42,7 +49,7 @@ def build_kernel(*, llm, dispatch, system: str, tools: list[dict] | None = None,
     compactor = None
     if o.compact:
         compactor = _compact.Compactor(
-            llm, context_tokens=CONTEXT_TOKENS.get(o.model, 128_000),
+            llm, context_tokens=_llm_window(llm, o.model),
             general_chat=o.general_chat)
     box: dict[str, Any] = {}
     facts_cwd = o.facts_cwd or str(o.ws)
@@ -82,4 +89,4 @@ def swap_llm(kernel: Kernel, hooks: dict | None, llm, model: str) -> None:
     c = hooks.get("compactor")
     if c is not None:
         c.llm = llm
-        c.context_tokens = CONTEXT_TOKENS.get(model, 128_000)
+        c.context_tokens = _llm_window(llm, model)
