@@ -1641,7 +1641,10 @@ def test_ready_without_engine_keeps_topbar_blank():
     _run(run())
 
 
-def test_model_command_direct():
+def test_model_command_direct(monkeypatch, tmp_path):
+    # 别读本机真 .env（CI 上没有 DEEPSEEK_API_KEY 会误判无 key）
+    p = _tmp_env(monkeypatch, tmp_path)
+    p.write_text("DEEPSEEK_API_KEY=sk-real-key-123456\n", encoding="utf-8")
     backend = ScriptedBackend()
     app = AgentUI(backend=backend)
 

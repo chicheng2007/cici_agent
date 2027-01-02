@@ -222,6 +222,8 @@ python -m pytest tests/ -q
 当前 184 条（protocol 20 + adapters 14 + pilot 冒烟 78 + update 8 + commands 13 + envfile 6 + menus 8 + multiline 6 + timer 3 + perf 7 + clipboard 4 + models_fetch 6 + 模型标签/无 key 守卫 4 + 目录/歧义/重载 2）。
 
 > `/login` 自定义端点（v0.31.0）：只收 `https://`（`http://` 仅 localhost / 127.0.0.1）；填完 key 后首次向某 host 发送前会要求确认（`y` 才拉模型列表）。`envfile.write_var` 改原子 0600 + fsync，新增 `delete_var` / `write_vars` / `remove_var`。
+> **v0.35.1**：`test_model_command_direct` 走 `_tmp_env`（不依赖本机 .env，CI 稳定）。
+>
 > **v0.35.0（#31 追评）**：`/model` 行窗口/价格按兜底值时加 `*`（提示行解释：可在端点声明 `context_window` / `price_in` / `price_out`）；目录窗口与压缩同口径（后端探测）；本地回环端点空 key 放行；`/login` 帮助文案修正。
 >
 > **v0.34.1**：没配 key 的平台模型**不再出现在 `/model` 列表**（原来显示 `— 无 key` 占位）——后端目录里 `has_key=false` 的条目直接过滤；没有后端目录时也按平台/端点 key 过滤。列表为空时提示先 `/login` 配凭据。

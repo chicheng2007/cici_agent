@@ -200,10 +200,11 @@
 | `0.2.0` | 2026-12-08 | 内核评审（Cici内核评审意见与可行方案.md）落地。骨架未动，只修正确性、返回顺序、 |
 | `0.1.0` | 2026-12-08 | - 内核 cici/core/kernel.py：单线程多轮循环，run(Task) / resume(path) / request_stop() 三个入口。 |
 
-## AgentUI（TUI 线，当前 v0.35.0）
+## AgentUI（TUI 线，当前 v0.35.1）
 
 | 版本 | 日期 | 更新说明 |
 |---|---|---|
+| `0.35.1` | 2026-12-31 | #31 复核补钉：`test_model_command_direct` 改走 `_tmp_env` + 配 key（不再读本机真 .env，CI 无 key 环境必红的问题修掉）；同类用例扫了一遍无别的漏网。测试 184。 |
 | `0.35.0` | 2026-12-31 | #31 追评：`/model` 兜底窗口/价格加 `*` + 提示行；本地回环端点空 key 放行；`/login` 帮助文案修正。测试 184。 |
 | `0.34.1` | 2026-12-31 | 没配 key 的平台模型不再出现在 `/model` 列表（过滤目录里 `has_key=false` 的条目；无目录时按平台/端点 key 过滤；空列表提示先配凭据）。 |
 | `0.34.0` | 2026-12-31 | #31 复核：`/login` 只管端点/凭据（去掉 Ctrl+S、`*编号`、设默认；加 label、模型多选、删端点二次确认 + reload_model）；`/model` 显示 `（站点）模型 [family·窗口·价格]`（数据来自后端目录，不反推平台）、不写 .env 等 `model_changed`、裸名歧义报错；测试 183。 |
@@ -303,7 +304,7 @@
 | `core/Cici-core-v2.0.0/` | Cici-core v2.0.0（自主维护，对齐 Pi 风格；原版 v1.7.1 不动） |
 | `ctf/` | CTF 版 Cici（当前 v0.64.0） |
 | `forensics-kit/` | 取证版工程包（MCP 工具层 + 提示词 + 校验器） |
-| `cici_agentui/` | 通用终端聊天前端（Textual，当前 v0.35.0） |
+| `cici_agentui/` | 通用终端聊天前端（Textual，当前 v0.35.1） |
 | `cici_sandbox/` | 独立通用任务沙箱（Docker，当前 v0.3.0） |
 | `cici_lite/` | 极简单工具长对话 Agent（REPL / 可选 Textual TUI，当前 v0.2.0） |
 | `scripts/` | 一键准备 / 启动 / 安装（`setup.ps1` / `start-tui.ps1` / `start-lite.ps1` / `setup.sh` / `install.ps1` / `install.sh`） |
