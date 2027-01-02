@@ -118,7 +118,7 @@ class TestToolRegistryGuards(unittest.TestCase):
                 json.dumps(fn.get("parameters") or {}, ensure_ascii=False)   # 可序列化
                 names.append(fn["name"])
             self.assertIn("exec", names)
-            for n in ("read_file", "write_file", "list_dir"):
+            for n in ("read_file", "write_file", "edit_file", "list_dir"):
                 self.assertIn(n, names)
             self.assertIn("py", names)
             self.assertIn("elf_evidence", names)

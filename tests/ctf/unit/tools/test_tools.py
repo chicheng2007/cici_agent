@@ -32,7 +32,7 @@ class TestSpecs(ToolCase):
     def test_four_tools(self):
         self.assertEqual(set(TOOL_NAMES), {"exec"})
         names = {s["function"]["name"] for s in self.specs}
-        self.assertEqual(names, {"exec", "read_file", "write_file", "list_dir"})
+        self.assertEqual(names, {"exec", "read_file", "write_file", "edit_file", "list_dir"})
         for s in self.specs:
             fn = s["function"]
             self.assertIn("description", fn)

@@ -1,4 +1,4 @@
-"""文件工具：read_file / write_file / list_dir。
+"""文件工具：read_file / write_file / edit_file / list_dir。
 
 两条边界：
 1. 路径 resolve 后必须落在 workspace 内（`.env` 这类密钥文件名额外拒绝）。
@@ -7,6 +7,8 @@
 from __future__ import annotations
 
 import fnmatch
+import os
+import threading
 from pathlib import Path
 from typing import Callable
 
@@ -16,7 +18,7 @@ from .policy import is_dev
 DEFAULT_READ_LINES = 200
 MAX_READ_LINES = 2000
 
-SNIPPET = "读写工作区文件（read_file / write_file / list_dir）"
+SNIPPET = "读写工作区文件（read_file / write_file / edit_file / list_dir）"
 GUIDELINES = ["大文件分段读。"]
 TOOL_META = {
     "read_file": {
@@ -26,6 +28,10 @@ TOOL_META = {
     "write_file": {
         "snippet": "写文件（覆盖/追加）",
         "guidelines": [],
+    },
+    "edit_file": {
+        "snippet": "多段唯一替换编辑文件",
+        "guidelines": ["改已有文件用 edit_file（省 token），别整份 write_file 覆盖。"],
     },
     "list_dir": {
         "snippet": "列出目录",
@@ -170,7 +176,7 @@ def write_file(
                       data=(f"内容太大（{len(data) / 1024 / 1024:.1f} MB > "
                             f"{MAX_WRITE_FILE_BYTES // 1024 // 1024} MB），请分段写").encode())
     p.parent.mkdir(parents=True, exist_ok=True)
-    with p.open("ab" if m == "a" else "wb") as fh:
+    with _path_lock(p), p.open("ab" if m == "a" else "wb") as fh:
         fh.write(data)
     try:
         shown = p.relative_to(workspace.resolve())
@@ -178,6 +184,96 @@ def write_file(
         shown = p
     body = f"已{'追加' if m == 'a' else '写入'} {shown}（{len(data)} 字节）"
     return render(tool="write_file", call=path, data=body.encode(), exit_code=0)
+
+
+#: 同文件写串行（#24）：write_file / edit_file 按解析后的绝对路径各持一把锁
+_PATH_LOCKS: dict[str, "threading.Lock"] = {}
+_PATH_LOCKS_GUARD = threading.Lock()
+
+
+def _path_lock(p: Path) -> "threading.Lock":
+    key = str(p)
+    with _PATH_LOCKS_GUARD:
+        lock = _PATH_LOCKS.get(key)
+        if lock is None:
+            lock = threading.Lock()
+            _PATH_LOCKS[key] = lock
+        return lock
+
+
+def edit_file(
+    path: str,
+    edits,
+    *,
+    workspace: Path,
+    deny: tuple[str, ...] = DEFAULT_DENY,
+) -> str:
+    """多段唯一替换（#24）：edits=[{"old": "...", "new": "..."}]，每段 old 必须在文件里**恰好出现一次**。
+
+    任一段不唯一 / 为空 / 未找到 → 整批不写（原子：先校验全部再落盘）；同文件写串行。
+    """
+    try:
+        p = resolve(workspace, path, deny=deny)
+    except PathError as e:
+        return render(tool="edit_file", call=path, data=str(e).encode(), exit_code=1)
+    if not p.is_file():
+        return render(tool="edit_file", call=path, data=f"文件不存在：{path}".encode(), exit_code=1)
+    if isinstance(edits, str):
+        import json
+        try:
+            edits = json.loads(edits)
+        except (ValueError, TypeError):
+            return render(tool="edit_file", call=path,
+                          data="edits 必须是 JSON 数组：[{\"old\": \"…\", \"new\": \"…\"}]".encode(),
+                          exit_code=1)
+    if not isinstance(edits, list) or not edits:
+        return render(tool="edit_file", call=path,
+                      data="edits 不能为空：给 [{old, new}, …]".encode(), exit_code=1)
+    with _path_lock(p):
+        try:
+            text = p.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as e:
+            return render(tool="edit_file", call=path,
+                          data=f"读取失败：{type(e).__name__}: {e}".encode(), exit_code=1)
+        cur = text
+        for i, ed in enumerate(edits):
+            if not isinstance(ed, dict):
+                return render(tool="edit_file", call=path,
+                              data=f"第 {i + 1} 段不是对象：给 {{old, new}}".encode(), exit_code=1)
+            old = ed.get("old")
+            new = ed.get("new")
+            if not isinstance(old, str) or not old or not isinstance(new, str):
+                return render(tool="edit_file", call=path,
+                              data=f"第 {i + 1} 段 old/new 必须是非空字符串（new 可为空串=删除）".encode(),
+                              exit_code=1)
+            n = cur.count(old)
+            if n != 1:
+                hint = "没找到" if n == 0 else f"出现 {n} 次（不唯一，请多带上下文）"
+                return render(tool="edit_file", call=path,
+                              data=f"第 {i + 1} 段 old {hint}，整批未写".encode(), exit_code=1)
+            cur = cur.replace(old, new, 1)
+        data = cur.encode("utf-8")
+        if len(data) > MAX_WRITE_FILE_BYTES:
+            return render(tool="edit_file", call=path,
+                          data=f"结果太大（{len(data) / 1024 / 1024:.1f} MB），拒绝写入".encode(),
+                          exit_code=1)
+        tmp = p.with_name(p.name + ".cici-edit.tmp")
+        try:
+            tmp.write_bytes(data)
+            os.replace(tmp, p)
+        except OSError as e:
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+            return render(tool="edit_file", call=path,
+                          data=f"写入失败：{type(e).__name__}: {e}".encode(), exit_code=1)
+    try:
+        shown = p.relative_to(workspace.resolve())
+    except ValueError:
+        shown = p
+    body = f"已编辑 {shown}：{len(edits)} 段替换（{len(text.encode('utf-8'))} → {len(data)} 字节）"
+    return render(tool="edit_file", call=path, data=body.encode(), exit_code=0)
 
 
 def list_dir(
@@ -242,6 +338,32 @@ WRITE_SPEC = {
     },
 }
 
+EDIT_SPEC = {
+    "type": "function",
+    "function": {
+        "name": "edit_file",
+        "description": ("按段替换编辑已有文件：edits=[{old,new}]，每段 old 必须在文件里恰好出现一次"
+                        "（不唯一/未找到就整批不写）。比整份 write_file 省 token，改大文件优先用它。"),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "path": {"type": "string", "description": "相对工作区根目录的路径"},
+                "edits": {
+                    "type": "array",
+                    "description": "要替换的段；new 给空串表示删除",
+                    "items": {
+                        "type": "object",
+                        "properties": {"old": {"type": "string"}, "new": {"type": "string"}},
+                        "required": ["old", "new"],
+                    },
+                },
+            },
+            "required": ["path", "edits"],
+        },
+    },
+}
+
+
 LIST_SPEC = {
     "type": "function",
     "function": {
@@ -268,6 +390,11 @@ def register(reg: Registry, ctx: BuildContext) -> None:
                 str(args.get("path") or ""),
                 str(args.get("content") or ""),
                 mode=str(args.get("mode") or "w"),
+                workspace=ctx.workspace, deny=ctx.deny))
+    reg.add("edit_file", EDIT_SPEC,
+            lambda args: edit_file(
+                str(args.get("path") or ""),
+                args.get("edits"),
                 workspace=ctx.workspace, deny=ctx.deny))
     reg.add("list_dir", LIST_SPEC,
             lambda args: list_dir(

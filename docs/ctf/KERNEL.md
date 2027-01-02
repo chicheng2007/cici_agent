@@ -1,6 +1,6 @@
 # Cici 内核文档
 
-> 版本：ctf v0.60.0（2026-12-31）
+> 版本：ctf v0.61.0（2026-12-31）
 > 对应代码：`cici/core/kernel.py`、`cici/core/context.py`、`cici/core/guards.py`、`cici/core/llm.py`、`cici/core/events.py`、`cici/core/record.py`
 > 测试：`tests/ctf/unit`（629 用例，其中 `unit/core` 166；`cd ctf && python3 -m unittest discover -s ../tests/ctf/unit`）
 

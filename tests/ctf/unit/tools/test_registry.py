@@ -134,7 +134,7 @@ class TestBuildAssembly(unittest.TestCase):
                 file_specs, _ = build(td, tools=[flag])
                 self.assertEqual(
                     {s["function"]["name"] for s in file_specs},
-                    {"exec", "read_file", "write_file", "list_dir"},
+                    {"exec", "read_file", "write_file", "edit_file", "list_dir"},
                     flag,
                 )
 

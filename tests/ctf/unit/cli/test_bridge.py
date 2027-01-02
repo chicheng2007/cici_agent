@@ -209,7 +209,7 @@ class _ToolKernel:
 
 class TestToolRuntime(unittest.TestCase):
     SPECS = [_spec(n) for n in (
-        "exec", "read_file", "write_file", "list_dir", "py", "elf_evidence",
+        "exec", "read_file", "write_file", "edit_file", "list_dir", "py", "elf_evidence",
         "disasm", "http", "session", "skill")]
 
     def _rt(self, self_tools=False):

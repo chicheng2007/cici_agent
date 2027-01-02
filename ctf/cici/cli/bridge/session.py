@@ -859,9 +859,36 @@ class Session:
         }})
         return 0
 
+    def _write_manifest(self) -> None:
+        """运行清单（#11/#16）：runs/<tag>/manifest.json —— 模式 / 工具 / 设置 / 预算，便于复现与续跑对齐。"""
+        try:
+            import json as _json
+            import time as _time
+            payload = {
+                "tag": self.tag, "engine": "cici", "engine_version": cici_version,
+                "model": self.state.get("model") or self.model,
+                "provider": self.provider,
+                "ctf_mode": bool(self.state.get("ctf_mode")),
+                "team_mode": bool(self.state.get("team_mode")),
+                "multi": int(self.state.get("multi") or 0),
+                "tools": list(self.state.get("tools") or []),
+                "settings": dict(self.state.get("settings") or {}),
+                "workspace": str(self.ws),
+                "budget": {"steps": getattr(self.budget, "steps", None),
+                           "cost": getattr(self.budget, "cost", None),
+                           "seconds": getattr(self.budget, "seconds", None)},
+                "created_at": _time.time(),
+            }
+            if self.run_dir is not None:
+                (self.run_dir / "manifest.json").write_text(
+                    _json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        except Exception:  # noqa: BLE001
+            pass
+
     # ---------- 主循环
     def run(self) -> int:
         self.kernel, self.rec = self.make_kernel(self.initial_sel)
+        self._write_manifest()
         self.state["kernel"] = self.kernel
         # 初始工具集随 ready 下发（不先发 tools 事件，避免把 TUI 本地保存的工具集冲掉）
         self.tool_rt.apply(self.initial_sel, self.kernel, notify=False)

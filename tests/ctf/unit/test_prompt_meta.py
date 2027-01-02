@@ -17,7 +17,7 @@ class TestToolMetadata(unittest.TestCase):
             self.assertIsInstance(getattr(mod, "GUIDELINES", None), list, mod.__name__)
 
     def test_tool_meta_shape_and_order(self):
-        names = ["exec", "read_file", "write_file", "list_dir", "py",
+        names = ["exec", "read_file", "write_file", "edit_file", "list_dir", "py",
                  "elf_evidence", "disasm", "http", "session", "mcp__srv__tool"]
         meta = tool_meta(names)
         self.assertEqual([m["name"] for m in meta], names)
