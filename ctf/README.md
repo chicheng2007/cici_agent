@@ -2,7 +2,7 @@
 
 本地运行的 CTF 解题 agent。给它一个题目目录，它自己看文件、跑命令、写脚本、拿 flag。
 
-**当前版本 v0.61.0**（ctf 版 Cici；详见 [`docs/ctf/CHANGELOG.md`](../docs/ctf/CHANGELOG.md)）。
+**当前版本 v0.61.1**（ctf 版 Cici；详见 [`docs/ctf/CHANGELOG.md`](../docs/ctf/CHANGELOG.md)）。
 配套：TUI 前端 `../cici_agentui/`（AgentUI）、Python 内核 `../core/`（v1.7.1 / v2.0.0，见文末相关项目）。
 
 ---

@@ -2,6 +2,10 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本约定见 `VERSIONING.md`。
 
+## [0.61.1] - 2026-12-31
+
+**docs：issue 收尾（#8 / #15 / #16 / #20 处置）** —— `cici_agentui/README.md` 加「定位说明（#8 结论）」：保持单一 TUI（不物理拆 `ctf/tui/` 副本），写清当前直接承载 CTF 语义、`protocol/backend/adapters` 仍通用（可 `--adapter jsonl` / `--backend` 接别的后端）；`docs/ctf/GAPS.md` 标注仍未做的路线项（多 Agent `--orchestrate`、真题评测集、`submit_flag`、确定性 crypto 提分层、确定性检查点 / 半段摘要 / 尾部增量声明 / 图片 offload）。零代码改动，测试数不变（686）。
+
 ## [0.61.0] - 2026-12-31
 
 **feat（#24 / #11）：`edit_file` 多段唯一替换 + 同文件写串行；bridge 会话写 `manifest.json`**

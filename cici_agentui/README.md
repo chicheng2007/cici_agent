@@ -45,6 +45,12 @@ python -m agentui --adapter cici \
 
 ```
 
+## 定位说明（#8 结论）
+
+本目录保持**单一 TUI**，不物理拆成 `ctf/tui/` 多份副本（复制 3000 行换来的隔离不抵维护成本）：
+当前正式接线是 `ctf` 的 `cici bridge`，所以这里包含 CTF 语义（`/ctf` `/team` `/multi` `/resume` `/mcp` `/settings`、`ctf/.env`、`ctf/runs`）；
+`protocol.py` / `backend.py` / `adapters/` 仍是通用的，接别的后端写一个 `Backend` 适配器即可（`--adapter jsonl` 或 `--backend "命令"`）。
+
 ## 命令
 
 上翻阅读时，新消息不会强制把视图拉回底部；按 `Ctrl+End` 回到最新消息。输入历史保留最近 200 条，连续重复项合并；向下翻回当前输入会恢复草稿和光标。首个回复分片直接显示，后续分片按 50 ms 窗口合并刷新，回合结束时立即显示剩余内容。跟随最新消息时，聊天区超过 600 个顶层组件会分批移除最早的显示项；上翻时暂停清理，不影响磁盘上的会话记录。

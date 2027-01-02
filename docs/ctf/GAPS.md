@@ -1,6 +1,6 @@
 # CTF agent 缺口清单
 
-> 记录：2026-12-20（2026-12-31 复核至 v0.61.0）· 对照 `ctf/`（v0.61.0）现状盘点；测试 686 unittest + 373 pytest
+> 记录：2026-12-20（2026-12-31 复核至 v0.61.1）· 对照 `ctf/`（v0.61.1）现状盘点；测试 686 unittest + 373 pytest
 > 现有：多步循环（预算 / 预算耗尽收尾 / 停滞 / 脱困 / 压缩 / 交互）+ 多 solver 并行（run/bridge --multi、TUI /multi）+ 工具（`exec`、`read_file`、`write_file`、`list_dir`、`session` PTY 会话工具、`py` 常驻解释器、`elf_evidence` ELF 静态证据采集、`disasm` 反汇编、`http` HTTP 工具、MCP 工具、`get_hint`、`skill`、`window`（Computer Use，仅 Windows、`/settings` 默认关））+ 14 道题（11 misc + web1 + 2 crypto，flag 判据自动判）+ writeup / compare / bench / resume / probe。
 
 ## 缺口（按重要度）
@@ -73,6 +73,15 @@
 - 动态工具声明（hiddenTools / tool-search）——ctf 最多 8 个工具，不需要；
 - system prompt 的分段差分缓存（一次 run 里 system 不变，没收益）；
 - `--profile` 开关（改动一律代码级减法）。
+
+## 明确暂缓（issue 收尾后仍未做，按需再开）
+
+- **多 Agent `--orchestrate`**（#15）：Planner 唯一产 intent + Worker 领单 + Verifier + 证据化停机 + `dead_ends` 回灌；现有 `/team`（team_spawn 群聊）与 `--multi N` 覆盖日常用法。
+- **真题评测集**（#16 / 缺口 #7）：`bench/real/` 与 TSecBench 覆盖；需要真实赛题与授权，仓库里放不了。
+- **`submit_flag` 工具**（#16 / 缺口 #6）：接线上平台提交闭环。
+- **确定性零 token 提分层 crypto_probe**（#16 / #28 原帖）。
+- **上下文治理其余项**（#20）：确定性检查点（0 次 LLM 压缩）、单个超阈值 unit 的半段摘要、`/team` `/ctf` 规则改尾部增量声明（现为改写 msgs[0]）、图片 offload / 迟触发溢出替换。
+- **沙箱接线**（缺口 #3）：`cici_sandbox` 独立版本线已有（v0.3.0），但 `ctf` 的 `exec`/`py` 还没默认走容器。
 
 ## 站点后续（chicheng2007.github.io，v2 已完成 2026-12-20）
 

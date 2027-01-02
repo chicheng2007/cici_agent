@@ -156,6 +156,7 @@
 | `0.53.0` | TUI `/ctf` 模式开关：`Kernel.set_system`（运行中替换 system）+ bridge stdin `ctf`；CTF 模式切回既有 CTF 提示词/工具集(`py,elf_evidence,skills`)/`annotate_tool_result`/CTF 摘要 prompt；`--check` 判据不变；AgentUI v0.25.0 `/ctf` 命令 + `⚑ ctf` 徽标 |
 | `0.54.0` | `/login` 自动拉模型 + `/settings` 开发者模式：`providers.list_models`（GET /models + 过滤 + `ProviderError`）；`cici/envfile.py`（原子写 `.env`）；bridge `provider` 工具（`settings.dev` 门控；`action=models` 拉列表 / `action=set` 写 `.env` 并立即 `_reload_llm` 切换，key 只回显前后 4 位）；`_handle_setting` 认 `dev`；AgentUI v0.27.0 `models_fetch.fetch_models`、`/login` 自动拉模型菜单/失败回退手输、`/settings` 第五项开发者模式 |
 | `0.55.0` | 开发者模式放开全部权限：`tools/policy.py` 进程级开关；`clean_env` dev 原样继承完整 env；`files.resolve` dev 绕过拒绝名单与工作区边界、`write_file` 越界提示安全显示；bridge `prepare` 按 `settings.dev` 设置、`on_setting("dev")` 即时切换 + 详细文案、`run()` finally 复位；AgentUI v0.27.1 开发者模式设置文案说明放开全部限制 |
+| `0.61.1` | 文档：agentui README「定位说明（#8 结论）」；GAPS 标注仍未做的路线项（#8/#15/#16/#20 收尾） |
 | `0.61.0` | `edit_file` 多段唯一替换（整批原子、唯一性校验、JSON 串、路径守卫）+ 同文件写串行锁；bridge 写 `runs/<tag>/manifest.json`（模式/工具/设置/预算）；测试 686 |
 | `0.60.0` | LLM 错误分类 + 溢出一次性恢复（`classify_llm_error` / `trim_for_overflow`，auth 不重试、overflow 裁历史重试一次）；压缩摘要校验（tool_calls/length/空 → `compact_rejected`）+ 文件账本（`touched_files` → `## 触碰过的文件`）；输出单行折叠（`fold_long_lines` 2000/1000/512）；测试 679 |
 | `0.59.1` | 守卫测试化（#20/#25 第一刀）：`test_guards_static.py` 12 条（policy / clean_env / 输出上限 / 工具注册 / 内核默认）；测试 669 |
