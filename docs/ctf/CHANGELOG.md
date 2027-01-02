@@ -2,6 +2,17 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本约定见 `VERSIONING.md`。
 
+## [0.61.2] - 2026-12-31
+
+**chore（issue #33）：仓库改名 `cici_agent` → `cici-harness`** —— 交付的是 harness（承托任意模型的壳：provider 抽象 + 工具运行时 + 驱动装配 + 会话壳），不是某个固定 agent；GitHub 上仓库已改名（旧 URL / clone / issue 链接 301 跳转）。
+
+- URL 同步：`README.md`（4 处 raw/clone）、`scripts/install.sh` / `install.ps1`、`cici_agentui/pyproject.toml` `[project.urls] Repository`、`cici_agentui/agentui/update.py`（版本检查 / 更新用 raw URL）、`cici_agentui/README.md`、`docs/ctf/REPRO.md` 全换 `chicheng2007/cici-harness`。
+- 默认安装目录：`install.sh` / `install.ps1` 的默认 clone 目录改 `~/cici-harness` / `%USERPROFILE%\cici-harness`；**老用户已有 `~/cici_agent/.git` 就沿用旧目录**（不装出两份）。
+- 不改：包名 `ctf/cici`、命令 `cici`、各版本线目录名、`cici_agentui/`。
+- 仓库 description 同步成英文定位句：`Cici — a local, model-agnostic agent harness (CTF / forensics / general chat). Python, MIT.`；README 首屏定位句加「模型无关的 agent harness（承托任意模型的壳）」。
+
+测试数不变：ctf 686 / pytest 373 / agentui 177 / cici_lite 30 / Cici Sandbox 42 passed / 6 skipped / Cici-core v2.0.0 277（+11 subtests）。
+
 ## [0.61.1] - 2026-12-31
 
 **docs：issue 收尾（#8 / #15 / #16 / #20 处置）** —— `cici_agentui/README.md` 加「定位说明（#8 结论）」：保持单一 TUI（不物理拆 `ctf/tui/` 副本），写清当前直接承载 CTF 语义、`protocol/backend/adapters` 仍通用（可 `--adapter jsonl` / `--backend` 接别的后端）；`docs/ctf/GAPS.md` 标注仍未做的路线项（多 Agent `--orchestrate`、真题评测集、`submit_flag`、确定性 crypto 提分层、确定性检查点 / 半段摘要 / 尾部增量声明 / 图片 offload）。零代码改动，测试数不变（686）。

@@ -26,7 +26,7 @@ def git_pull(repo: str, timeout: int = 60) -> tuple[bool, str]:
 
 
 RAW_VERSION_URL = (
-    "https://raw.githubusercontent.com/chicheng2007/cici_agent/main/ctf/cici/__init__.py"
+    "https://raw.githubusercontent.com/chicheng2007/cici-harness/main/ctf/cici/__init__.py"
 )
 
 

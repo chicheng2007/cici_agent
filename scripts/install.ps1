@@ -1,12 +1,12 @@
 # Single-line installer (slim by default = ctf + cici_agentui + scripts; components selectable):
-#   powershell -c "irm https://raw.githubusercontent.com/chicheng2007/cici_agent/main/scripts/install.ps1 | iex"
+#   powershell -c "irm https://raw.githubusercontent.com/chicheng2007/cici-harness/main/scripts/install.ps1 | iex"
 # With tests: irm ... -OutFile install.ps1, then powershell -File install.ps1 -Test
 # Skip desktop shortcut: add -NoShortcut (CI / server)
 # Full install (whole repo): add -Full
 # Pick components: -With cici_lite,docs,tests  or  -Only ctf,cici_lite  (ctf/cici_agentui/scripts always included)
 # Slim + Cici-core v2.0.0: -WithCore (same as -With core)
 # Interactive: run in a console without component switches to be prompted (Enter = default slim).
-# Idempotent: use current dir if it is the repo; else clone/update $env:CICI_DIR (default %USERPROFILE%\cici_agent).
+# Idempotent: use current dir if it is the repo; else clone/update $env:CICI_DIR (default %USERPROFILE%\cici-harness; keeps old cici_agent if present).
 param([switch]$Test, [switch]$NoShortcut, [switch]$WithCore, [switch]$Full,
       [string]$Only = '', [string]$With = '', [switch]$Help, [switch]$NoPause)
 $ErrorActionPreference = 'Stop'
@@ -124,7 +124,12 @@ if (-not $py) { Write-Host (_u '6ZyA6KaBIFB5dGhvbiA+PSAzLjEw77yI6K+VIHB5dGhvbiAv
 if (Test-Path 'ctf\cici\__init__.py') {
     $Dir = (Get-Location).Path
 } else {
-    if ($env:CICI_DIR) { $Dir = $env:CICI_DIR } else { $Dir = Join-Path $env:USERPROFILE 'cici_agent' }
+    if ($env:CICI_DIR) { $Dir = $env:CICI_DIR } else {
+        # default dir renamed cici-harness; keep old cici_agent if it already exists (do not install twice)
+        $oldDir = Join-Path $env:USERPROFILE 'cici_agent'
+        $newDir = Join-Path $env:USERPROFILE 'cici-harness'
+        if ((Test-Path (Join-Path $oldDir '.git')) -and -not (Test-Path (Join-Path $newDir '.git'))) { $Dir = $oldDir } else { $Dir = $newDir }
+    }
     if (Test-Path (Join-Path $Dir '.git')) {
         Write-Host ((_u '5pu05paw5bey5pyJ5LuT5bqT77ya') + $Dir)
         & git -C $Dir pull --ff-only
@@ -138,8 +143,8 @@ if (Test-Path 'ctf\cici\__init__.py') {
     } else {
         $parent = Split-Path -Parent $Dir
         if ($parent -and -not (Test-Path $parent)) { New-Item -ItemType Directory -Force $parent | Out-Null }
-        & git clone --depth 1 --filter=blob:none --sparse https://github.com/chicheng2007/cici_agent.git $Dir
-        if ($LASTEXITCODE -ne 0) { & git clone --depth 1 https://github.com/chicheng2007/cici_agent.git $Dir }
+        & git clone --depth 1 --filter=blob:none --sparse https://github.com/chicheng2007/cici-harness.git $Dir
+        if ($LASTEXITCODE -ne 0) { & git clone --depth 1 https://github.com/chicheng2007/cici-harness.git $Dir }
         if ($LASTEXITCODE -ne 0) { Write-Host (_u 'Z2l0IGNsb25lIOWksei0pe+8iOe9kee7nO+8n++8iQ==') -ForegroundColor Red; exit 1 }
         Set-Sparse $Dir
     }

@@ -4,7 +4,7 @@
 
 > 本目录即仓库根（2026-12-17 起 `.git` 也在此），下文所有路径以本目录为基准。
 
-本地运行的 Python Agent 套件：主力是 **CTF 解题 agent**（`ctf/`），配套取证工具层（`forensics-kit/`）、通用终端 TUI（`cici_agentui/`）、独立 Docker 沙箱（`cici_sandbox/`）与极简单工具对话（`cici_lite/`）。
+本地运行、**模型无关的 agent harness**（承托任意模型的壳：provider 抽象 + 工具运行时 + 驱动装配 + 会话壳，仓库不带权重）：主力是 **CTF 解题 agent**（`ctf/`），配套取证工具层（`forensics-kit/`）、通用终端 TUI（`cici_agentui/`）、独立 Docker 沙箱（`cici_sandbox/`）与极简单工具对话（`cici_lite/`）。
 
 解题版的核心特点：**外部判据在环**（工具输出命中期望即停，不等模型自报完成）、**L1/L2/L3 三道常开 guard**（连续失败拦截 / 阶段复核 / 停滞检测 + 压缩状态注入）、**按题注入领域工具与规则**、**prompt-cache 安全压缩**（稳前缀、thinking 回传、分段 prompt）；预算线默认关闭属可选保险；可选 `/team` 多 Agent 协作与 `--multi N` 蜂群并行下注。
 
@@ -25,7 +25,7 @@ powershell -ExecutionPolicy Bypass -File scripts\start-tui.ps1
 bash scripts/setup.sh
 ```
 
-**实测对比**（同一题 `rev_vvvmmm`、同模型同温度、8 次）：Cici 4 次 **26~53 步 / ¥0.451 中位**，Pi 4 次 34~64 步 / ¥0.730 中位；单次最优 38 步 / ¥0.334 / 缓存 96.4%。表格与复现命令：[`docs/ctf/REPRO.md`](docs/ctf/REPRO.md)（issue [#1](https://github.com/chicheng2007/cici_agent/issues/1)）。
+**实测对比**（同一题 `rev_vvvmmm`、同模型同温度、8 次）：Cici 4 次 **26~53 步 / ¥0.451 中位**，Pi 4 次 34~64 步 / ¥0.730 中位；单次最优 38 步 / ¥0.334 / 缓存 96.4%。表格与复现命令：[`docs/ctf/REPRO.md`](docs/ctf/REPRO.md)（issue [#1](https://github.com/chicheng2007/cici-harness/issues/1)）。
 
 **English short summary**：Cici is a local Python agent suite for **CTF solving** (`ctf/`), forensics tooling (`forensics-kit/`), a Textual TUI (`cici_agentui/`), a Docker sandbox (`cici_sandbox/`) and a single-tool chat REPL (`cici_lite/`).
 The CTF agent keeps an **external verdict loop** (stops as soon as tool output matches the expected flag), runs three always-on **L1/L2/L3 guards** (repeat-failure blocking, stage review, stagnation detection with compacted state), injects **per-challenge tools and prompt sections**, and keeps compaction **prompt-cache safe** (stable prefix, thinking replay, segmented prompt). Budget limits are off by default; `/team` (multi-agent board) and `--multi N` (parallel solvers) are opt-in.
@@ -39,7 +39,7 @@ Install: `bash scripts/install.sh` (or `scripts\install.ps1` on Windows), then `
 |---|---|---|
 | **`core/`** | **Cici-core：Python 内核**（engine / providers / storage / tools / runtime，277 用例；`history/` 20 个历史版本、`patches/` 20 个补丁、`docs/` 设计说明与 19 份审核；开发者向 · 精简安装不含：`--with core` / `--with-core`，或 `git sparse-checkout add core`） | **v1.7.1** |
 | `core/Cici-core-v2.0.0/` | **Cici-core v2.0.0（自主维护，对齐 Pi 风格）**（thinking 回传 / `bash`·`read`·`write`·`edit` / 输出 50KB·2000 行 / 分段 prompt；原版 v1.7.1 不动；开发者向 · 精简安装不含：`--with core`（`--with-core` 只装 v2），或 `git sparse-checkout add core/Cici-core-v2.0.0`） | **v2.0.0** |
-| `ctf/` | **CTF 版 Cici**：完整解题 agent —— `cici/`（内核 + 工具 + 驱动/装配 + 供应商 + CLI）+ 14 道题（11 misc + web1 + 2 crypto）+ 技能（内置 `ctf/skills/` + 用户/agent 自写 `~/.cici/skills/`，同名优先）+ MCP 接线；`--multi N` 多 solver 并行（默认关）、`update_tools` / `save_skill`（`/settings` 的 `self_tools` 打开后才挂）、bridge `/model` 运行中换模型、单智能体 bridge/chat 通用工作区对话与自动摘要、TUI `/ctf` 切回 CTF 提示词与工具集（`Kernel.set_system`）、`/settings` 开发者模式 `provider` 工具（拉模型列表 / 写 `.env` 并立即换模型）+ 放开全部权限（`tools/policy.py`：文件可越界/读写 `.env`、子进程继承完整环境变量（密钥类仍剔除，`CICI_ENV_EXTRA` 放行），仅 TUI 单 agent bridge，默认关）、内核拆 `context.py` / `guards.py`、bridge 拆包 `cli/bridge/`、文档全量勘误、bridge/chat 接 MCP（`--mcp-config` YAML/JSON）、TUI `/mcp` 查询 MCP 状态、TUI `/team` 团队模式（`/settings` 开 Agent Team 即进入；团队规则经 `Kernel.set_system_suffix` 进 system prompt，主 agent 自主用 team_spawn 分派队友，上限 8 + `CICI_TEAM_MAX`）、Computer Use（`window` 工具：常驻 PowerShell UIA 后端 + 树预算/折叠 + 动作后 delta 校验，`/settings` 开关默认关、仅 Windows） | **v0.61.1** |
+| `ctf/` | **CTF 版 Cici**：完整解题 agent —— `cici/`（内核 + 工具 + 驱动/装配 + 供应商 + CLI）+ 14 道题（11 misc + web1 + 2 crypto）+ 技能（内置 `ctf/skills/` + 用户/agent 自写 `~/.cici/skills/`，同名优先）+ MCP 接线；`--multi N` 多 solver 并行（默认关）、`update_tools` / `save_skill`（`/settings` 的 `self_tools` 打开后才挂）、bridge `/model` 运行中换模型、单智能体 bridge/chat 通用工作区对话与自动摘要、TUI `/ctf` 切回 CTF 提示词与工具集（`Kernel.set_system`）、`/settings` 开发者模式 `provider` 工具（拉模型列表 / 写 `.env` 并立即换模型）+ 放开全部权限（`tools/policy.py`：文件可越界/读写 `.env`、子进程继承完整环境变量（密钥类仍剔除，`CICI_ENV_EXTRA` 放行），仅 TUI 单 agent bridge，默认关）、内核拆 `context.py` / `guards.py`、bridge 拆包 `cli/bridge/`、文档全量勘误、bridge/chat 接 MCP（`--mcp-config` YAML/JSON）、TUI `/mcp` 查询 MCP 状态、TUI `/team` 团队模式（`/settings` 开 Agent Team 即进入；团队规则经 `Kernel.set_system_suffix` 进 system prompt，主 agent 自主用 team_spawn 分派队友，上限 8 + `CICI_TEAM_MAX`）、Computer Use（`window` 工具：常驻 PowerShell UIA 后端 + 树预算/折叠 + 动作后 delta 校验，`/settings` 开关默认关、仅 Windows） | **v0.61.2** |
 | `forensics-kit/` | **取证版 Cici 用的工程包**（美亚杯 / 数证杯电子取证赛道）：MCP 工具层（6 profile / 31 工具）+ 四角色提示词 + 答案格式校验器（精简安装不含：`--with forensics-kit`） | — |
 | `cici_agentui/` | **通用终端聊天前端**（Textual，淡蓝×淡紫）：协议 v1 / Backend 接口 / 适配器（demo、通用 JSONL、cici bridge）/ app / menus / update / widgets；命令 `/settings` `/resume` `/multi` `/team` `/ctf` `/model` `/mcp` `/login` `/update` `/reload`；忙线中可插话（下一步生效）；设置存 `~/.cici_tui_settings.json`（self_tools / team / computer_use / dev / tips）；`/login` 填 URL+key 后自动拉模型清单弹菜单（失败才手输）；输入支持多行（Enter 发送 / Shift+Enter 换行 / 行尾 `\` 续行）；顶栏右上角实时显示思考/输出计时 + 顶栏 `#mode` 当前模式：通用/⚑ CTF（+ 团队/蜂群×N，dev 开时追加 ⚠ 开发者模式）；群聊 `◆ 队友` 发言；图标在 `assets/`（每条版本线一套双色：TUI 淡蓝×淡紫 · Lite 薄荷绿×青 · Sandbox 橙×黄 · core 银灰×靛蓝） | v0.30.0 |
 | [`cici_sandbox/`](cici_sandbox/README.md) | **独立通用沙箱**：一次性 Linux 容器运行 Shell / Python，显式传入文件、按任务导出结果；提供 CLI 与 Python API（可选，不接管 Agent；精简安装不含：`--with cici_sandbox`） | v0.3.0 |
@@ -105,12 +105,12 @@ bash scripts/setup.sh                 # 默认不跑测试；有 tests/ 时加 -
 
 ## 让 AI Agent 来安装（给 coding agent 的执行步骤）
 
-一句话版本——直接把这句贴给你的 coding agent：执行 curl -fsSL https://raw.githubusercontent.com/chicheng2007/cici_agent/main/scripts/install.sh | bash（Windows 用 powershell -c "irm https://raw.githubusercontent.com/chicheng2007/cici_agent/main/scripts/install.ps1 | iex"）把 Cici 装好，然后我把 DeepSeek key 给你填进 ctf/.env 的 DEEPSEEK_API_KEY，跑 --dry 冒烟并把结果报给我；不要打印或提交 key。
+一句话版本——直接把这句贴给你的 coding agent：执行 curl -fsSL https://raw.githubusercontent.com/chicheng2007/cici-harness/main/scripts/install.sh | bash（Windows 用 powershell -c "irm https://raw.githubusercontent.com/chicheng2007/cici-harness/main/scripts/install.ps1 | iex"）把 Cici 装好，然后我把 DeepSeek key 给你填进 ctf/.env 的 DEEPSEEK_API_KEY，跑 --dry 冒烟并把结果报给我；不要打印或提交 key。
 
 若 `irm … | iex` 仍报错（老系统 / 执行策略），先存盘再跑（`-File` 读文件更稳，也才能带 `-Test` / `-WithCore`）：
 
 ```powershell
-irm https://raw.githubusercontent.com/chicheng2007/cici_agent/main/scripts/install.ps1 -OutFile install.ps1
+irm https://raw.githubusercontent.com/chicheng2007/cici-harness/main/scripts/install.ps1 -OutFile install.ps1
 powershell -ExecutionPolicy Bypass -File .\install.ps1
 ```
 

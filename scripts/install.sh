@@ -137,7 +137,10 @@ apply_sparse() {
 if [[ -f "ctf/cici/__init__.py" ]]; then
   DIR="$(pwd)"
 else
-  DIR="${CICI_DIR:-$HOME/cici_agent}"
+  # 默认安装目录改名 cici-harness；老用户已有 ~/cici_agent 就沿用旧的（别装出两份）
+DEFAULT_DIR="$HOME/cici-harness"
+if [[ -d "$HOME/cici_agent/.git" && ! -d "$HOME/cici-harness/.git" ]]; then DEFAULT_DIR="$HOME/cici_agent"; fi
+DIR="${CICI_DIR:-$DEFAULT_DIR}"
   if [[ -d "$DIR/.git" ]]; then
     echo "[*] 更新已有仓库：$DIR"
     git -C "$DIR" pull --ff-only
@@ -151,8 +154,8 @@ else
     exit 1
   else
     mkdir -p "$(dirname "$DIR")"
-    git clone --depth 1 --filter=blob:none --sparse https://github.com/chicheng2007/cici_agent.git "$DIR" \
-      || git clone --depth 1 https://github.com/chicheng2007/cici_agent.git "$DIR"
+    git clone --depth 1 --filter=blob:none --sparse https://github.com/chicheng2007/cici-harness.git "$DIR" \
+      || git clone --depth 1 https://github.com/chicheng2007/cici-harness.git "$DIR"
     apply_sparse "$DIR"
   fi
 fi

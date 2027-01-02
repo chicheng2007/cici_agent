@@ -14,7 +14,7 @@ license = { text = "MIT" }
 agentui = "agentui.__main__:main"
 
 [project.urls]
-Repository = "https://github.com/chicheng2007/cici_agent"
+Repository = "https://github.com/chicheng2007/cici-harness"
 
 [tool.hatch.build.targets.wheel]
 packages = ["agentui"]

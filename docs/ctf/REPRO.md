@@ -1,7 +1,7 @@
 # REPRO —— 可复现实测对比（Cici vs Pi）
 
 > 数据来源：issue #1 / #2 的 8 次实测（同题、同模型、同温度、干净工作区）：
-> <https://github.com/chicheng2007/cici_agent/issues/1> · <https://github.com/chicheng2007/cici_agent/issues/2>
+> <https://github.com/chicheng2007/cici-harness/issues/1> · <https://github.com/chicheng2007/cici-harness/issues/2>
 
 ## 1. 对比表（`rev_vvvmmm`，DeepSeek，4 次 × 2 家）
 
@@ -19,9 +19,9 @@
 
 ```bash
 # 1) 一台干净机器（git + Python ≥ 3.10）
-curl -fsSL https://raw.githubusercontent.com/chicheng2007/cici_agent/main/scripts/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/chicheng2007/cici-harness/main/scripts/install.sh | bash
 # 或 Windows：
-#   powershell -c "irm https://raw.githubusercontent.com/chicheng2007/cici_agent/main/scripts/install.ps1 | iex"
+#   powershell -c "irm https://raw.githubusercontent.com/chicheng2007/cici-harness/main/scripts/install.ps1 | iex"
 # 2) 填 ctf/.env 的 DEEPSEEK_API_KEY
 # 3) 跑题（把 rev_vvvmmm 放进 ctf/challenges/ 或用仓库自带 14 题）
 cd ctf

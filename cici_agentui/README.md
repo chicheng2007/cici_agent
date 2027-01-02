@@ -122,7 +122,7 @@ agent 干活期间（忙线）也可以直接发消息 = **插话**：消息立�
 
 检测优先非交互 `git fetch`（`GIT_TERMINAL_PROMPT=0`、清空 credential helper）+ `git rev-list --count HEAD..@{u}`；
 没有 upstream 的分支改用 `git ls-remote origin HEAD` 与本地 `HEAD` 比较；不是 git 仓库（或没装 git）时
-兜底抓取 [`ctf/cici/__init__.py`](https://raw.githubusercontent.com/chicheng2007/cici_agent/main/ctf/cici/__init__.py)
+兜底抓取 [`ctf/cici/__init__.py`](https://raw.githubusercontent.com/chicheng2007/cici-harness/main/ctf/cici/__init__.py)
 的 `__version__` 与本机对比，不同则提示「有新版本（远端 vX）」。
 
 后端子进程自行退出时（适配器读到 stdout EOF），先 `proc.wait(timeout=1.0)` 取退出码，日志行显示
