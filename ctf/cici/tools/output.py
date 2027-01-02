@@ -18,6 +18,10 @@ MAX_MEM_BYTES = 2 * 1024 * 1024
 #: 环境变量 CICI_TOOL_HEAD_CHARS / CICI_TOOL_TAIL_CHARS 可覆盖。
 HEAD_CHARS = 50 * 1024
 TAIL_CHARS = 10 * 1024
+#: 单行超长折叠（#16 2.1）：> LINE_MAX 字符的行留前/后 LINE_KEEP；无明显空白的 base64/hex 只留 BLOB_KEEP
+LINE_MAX = 2000
+LINE_KEEP = 1000
+BLOB_KEEP = 512
 #: 二进制输出转 hexdump 的长度
 HEXDUMP_BYTES = 2048
 
@@ -136,6 +140,27 @@ def hexdump(data: bytes, limit: int = HEXDUMP_BYTES) -> str:
     return "\n".join(lines)
 
 
+def fold_long_lines(text: str, *, limit: int = LINE_MAX, keep: int = LINE_KEEP,
+                    blob_keep: int = BLOB_KEEP) -> str:
+    """单行超长折叠：> limit 字符的行保留 head + `…[单行过长省略 N 字符]…` + tail。"""
+    if not text:
+        return text
+    out: list[str] = []
+    for line in text.split("\n"):
+        if len(line) > limit:
+            body = line.strip()
+            is_blob = bool(body) and " " not in body and (
+                all(ch in "0123456789abcdefABCDEF" for ch in body)
+                or all(ch.isalnum() or ch in "+/=-_" for ch in body))
+            k = blob_keep if is_blob else keep
+            k = min(k, len(line) // 2)
+            head, tail = line[:k], line[-k:]
+            omitted = len(line) - len(head) - len(tail)
+            line = f"{head} …[单行过长省略 {omitted:,} 字符]… {tail}"
+        out.append(line)
+    return "\n".join(out)
+
+
 def render(
     *,
     tool: str,
@@ -201,10 +226,10 @@ def render(
             body += "\n" + tip
         parts.append(body)
     elif not truncated:
-        parts.append(text or "")
+        parts.append(fold_long_lines(text or ""))
     else:
-        head = (text or "")[:head_chars]
-        tail = (text or "")[-tail_chars:]
+        head = fold_long_lines((text or "")[:head_chars])
+        tail = fold_long_lines((text or "")[-tail_chars:])
         omitted = max(total - len(head.encode("utf-8")) - len(tail.encode("utf-8")), 0)
         tip = f"...[已截断 {omitted:,} 字节"
         if artifact:

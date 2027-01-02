@@ -1,6 +1,6 @@
 # Cici CLI
 
-> 版本：ctf v0.59.1
+> 版本：ctf v0.60.0
 > 入口：`python3 -m cici <子命令>`（`tests/ctf/scripts/run_task.py` / `tests/ctf/scripts/probe.py` 保留为兼容包装）
 
 ---

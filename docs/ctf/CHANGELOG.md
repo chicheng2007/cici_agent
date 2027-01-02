@@ -2,6 +2,20 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本约定见 `VERSIONING.md`。
 
+## [0.60.0] - 2026-12-31
+
+**feat（#21 / #22 / #16 2.1）：LLM 错误分类 + 上下文溢出一次性恢复；压缩摘要校验 + 文件账本；单行超长折叠**
+
+- **LLM 错误分类 + 溢出恢复（#21）** —— `core/kernel.py` 新增 `classify_llm_error(err)`（overflow / auth / rate_limit / server / timeout / other）与 `trim_for_overflow(msgs, keep_tail=6)`（就地砍最早一半历史，只在 user 边界下刀不拆断 assistant/tool 配对，插一条「上下文溢出已裁 N 条」宿主提示）。`_chat_with_retry`：
+  - `auth`（401 / invalid api key / 403）：**不重试**，直接抛；
+  - `overflow`（maximum context length / prompt is too long / 超过最大 等）：**一次性恢复** —— 首次遇到裁历史后立刻重试（不算重试次数），再遇到就抛（不再按普通错误退避 4 次）；发 `llm_error`（`class`）/ `context_trimmed`（`dropped`）事件；
+  - 其余类别（rate_limit / server / timeout / other）走原来的指数退避重试，并同样发 `llm_error` 事件。
+- **压缩摘要校验 + 文件账本（#22）** —— `drivers/compact.py`：摘要响应带 `tool_calls` / `finish_reason=length` / 空正文 → 一律拒绝（原样返回旧历史，发 `compact_rejected` 事件带 `reason`；`Compactor.on_event` 在 `assemble.build_kernel` 里接 `kernel._emit`）；新增 `touched_files(old_msgs, prev_summary)`：从被压单元 `tool_calls` 的参数（`path/file/filename/target/dest/out`）抠文件路径 + 继承上一份摘要的 `## 触碰过的文件`（去重、截 20），摘要末尾追加 `## 触碰过的文件` 小节。
+- **单行超长折叠（#16 2.1）** —— `tools/output.py` 新增 `fold_long_lines(text, limit=2000, keep=1000, blob_keep=512)`：>2000 字符的单行保留 head/尾 1000 字符 + `…[单行过长省略 N 字符]…`；无明显空白的 base64/hex 行只留 512；`render` 的未截断 / 截断（head+tail）/ 预算路径都先折叠（默认 50KB+10KB 上限不变）。
+- 测试 `tests/ctf/unit/test_errors_compact_fold.py` 10 条：分类 8 类；`trim_for_overflow` 边界/保尾/太短不砍；kernel「4 工具轮 → 溢出 → 恢复成功」（calls=6、有 `context_trimmed`、无 `retry`）；连续两次溢出 → fatal；401 不重试（calls=1）；摘要带 tool_calls / length / 空 → 拒绝 + 事件 reason；文件账本追加与继承/截 20；长行/ blob 折叠；render 折叠不触发整段截断。
+
+测试数：ctf 669 → **679**（+10）；其余不变。
+
 ## [0.59.1] - 2026-12-31
 
 **test（#20/#25 守卫测试化，第一刀）：静态守住 policy / clean_env / 输出上限 / 工具注册 / 内核默认**

@@ -2,7 +2,7 @@
 
 本地运行的 CTF 解题 agent。给它一个题目目录，它自己看文件、跑命令、写脚本、拿 flag。
 
-**当前版本 v0.59.1**（ctf 版 Cici；详见 [`docs/ctf/CHANGELOG.md`](../docs/ctf/CHANGELOG.md)）。
+**当前版本 v0.60.0**（ctf 版 Cici；详见 [`docs/ctf/CHANGELOG.md`](../docs/ctf/CHANGELOG.md)）。
 配套：TUI 前端 `../cici_agentui/`（AgentUI）、Python 内核 `../core/`（v1.7.1 / v2.0.0，见文末相关项目）。
 
 ---
@@ -169,10 +169,10 @@ ctf/
 - `../core/Cici-core-v2.0.0/` —— Cici-core v2.0.0（自主维护，对齐 Pi 风格；thinking 回传 / `bash`·`read`·`write`·`edit`）
 - `../cici_agentui/` —— 通用终端聊天前端（TUI，agentui v0.30.0；经 `cici bridge` 接入）
 - `../forensics-kit/` —— 取证版 Cici 的工程包（MCP 工具层 + 提示词层）
-- `../tests/` —— ctf 的测试工具（669 + 373 用例、fuzz、脚本、bench 基线；unit 含 4 条文档防回归 + 2 条脚本检查）
+- `../tests/` —— ctf 的测试工具（679 + 373 用例、fuzz、脚本、bench 基线；unit 含 4 条文档防回归 + 2 条脚本检查）
 - `../docs/` —— 工程文档（KERNEL / TOOLS / CLI / CHANGELOG / 观察 / 报告 / 审核 / GAPS）
 
-> 测试：`cd ctf && python3 -m unittest discover -s ../tests/ctf/unit`（669 用例）+
+> 测试：`cd ctf && python3 -m unittest discover -s ../tests/ctf/unit`（679 用例）+
 > `python3 -m pytest ../tests/ctf/legacy -q`（373 用例）；agentui 177、cici_lite 30、cici_sandbox 42+6 与 core v2 277+11 另见 [`../tests/README.md`](../tests/README.md)。
 
 License: MIT，见仓库根 [LICENSE](../LICENSE)。

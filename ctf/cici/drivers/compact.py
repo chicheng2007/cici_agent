@@ -81,6 +81,53 @@ def _flatten(msgs: list[dict]) -> str:
     return "\n".join(parts)
 
 
+_FILE_KEYS = ("path", "file", "filename", "target", "dest", "out")
+_LEDGER_HEADER = "## 触碰过的文件"
+
+
+def _paths_from_args(args) -> list[str]:
+    """从工具调用的 arguments（dict 或 JSON 字符串）里抠出 path/file 类参数（去重、限长）。"""
+    out: list[str] = []
+    if isinstance(args, str):
+        try:
+            args = json.loads(args)
+        except (ValueError, TypeError):
+            return out
+    if not isinstance(args, dict):
+        return out
+    for k in _FILE_KEYS:
+        v = args.get(k)
+        if isinstance(v, str) and v.strip():
+            out.append(v.strip()[:160])
+    return out
+
+
+def touched_files(old_msgs: list[dict], prev_summary: str = "", *, limit: int = 20) -> list[str]:
+    """文件账本（#22）：被压单元里的 tool_calls 参数 + 上一份摘要的 `## 触碰过的文件`（继承、去重、截 20）。"""
+    seen: list[str] = []
+
+    def add(p: str) -> None:
+        if p and p not in seen and len(seen) < limit:
+            seen.append(p)
+
+    if isinstance(prev_summary, str) and _LEDGER_HEADER in prev_summary:
+        tail = prev_summary.split(_LEDGER_HEADER, 1)[1]
+        for line in tail.splitlines():
+            line = line.strip()
+            if line.startswith(("- ", "* ")):
+                add(line[2:].strip())
+            elif line.startswith("##"):
+                break
+    for m in old_msgs or []:
+        if not isinstance(m, dict) or m.get("role") != "assistant":
+            continue
+        for tc in m.get("tool_calls") or []:
+            fn = (tc.get("function") or {}) if isinstance(tc, dict) else {}
+            for p in _paths_from_args(fn.get("arguments")):
+                add(p)
+    return seen
+
+
 class Compactor:
     """before_call 钩子：超阈值时返回压缩后的新历史，否则原样返回同一个 list。"""
 
@@ -97,8 +144,19 @@ class Compactor:
         #: (len(msgs), 估算 token) 增量缓存；msgs 只在尾部追加
         self._est = (0, 0.0)
         self._chars = (0, 0)
+        #: 可选事件回调（assemble 接 kernel._emit）：压缩被拒时发 compact_rejected
+        self.on_event = None
 
+    def _reject(self, reason: str) -> list[dict]:
+        cb = self.on_event
+        if cb is not None:
+            try:
+                cb("compact_rejected", 0, reason=reason)
+            except Exception:
+                pass
+        return self._last_msgs if hasattr(self, "_last_msgs") else []
     def __call__(self, msgs: list[dict]) -> list[dict]:
+        self._last_msgs = msgs
         if not msgs:
             return msgs
         cached_n, _cached_est = self._est
@@ -176,12 +234,17 @@ class Compactor:
             except Exception:
                 pass
         if resp.get("_finish_reason") == "length" or resp.get("finish_reason") == "length":
-            return msgs
+            return self._reject("finish_reason=length")
+        if resp.get("tool_calls") or resp.get("tool_call"):
+            return self._reject("summary has tool_calls")
         content = resp.get("content")
         if not isinstance(content, str) or not content.strip():
-            return msgs
+            return self._reject("empty summary")
 
         summary = content.strip()
+        files = touched_files(old_msgs, prev_summary)
+        if files:
+            summary += "\n\n## 触碰过的文件\n" + "\n".join(f"- {f}" for f in files)
         new_msgs = list(msgs[:head_count] + msgs[cut:])
         new_msgs.append({"role": "user", "content": f"{SUMMARY_MARKER}\n{summary}"})
         new_chars = _json_chars(new_msgs)

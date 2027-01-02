@@ -156,6 +156,61 @@ class Result:
 
 
 # ---------------------------------------------------------------- 内核
+#: LLM 错误分类（#21）：auth 不重试；overflow 走一次性恢复；其余按普通错误退避重试
+_OVERFLOW_HINTS = ("context length", "context_length", "maximum context", "context window",
+                   "too many tokens", "prompt is too long", "input is too long",
+                   "reduce the length", "exceeds the maximum", "max context",
+                   "上下文长度", "超过最大")
+_AUTH_HINTS = ("401", "invalid api key", "incorrect api key", "unauthorized",
+               "authentication", "permission denied", "403")
+
+
+def classify_llm_error(err: str) -> str:
+    """把 LLMError 文本粗分成 overflow / auth / rate_limit / server / timeout / other。"""
+    low = str(err or "").lower()
+    if any(k in low for k in _OVERFLOW_HINTS):
+        return "overflow"
+    if any(k in low for k in _AUTH_HINTS):
+        return "auth"
+    if "429" in low or "rate limit" in low or "too many requests" in low:
+        return "rate_limit"
+    if any(k in low for k in ("500", "502", "503", "504")) or "internal server" in low             or "bad gateway" in low or "service unavailable" in low:
+        return "server"
+    if "超时" in low or "timeout" in low or "timed out" in low:
+        return "timeout"
+    return "other"
+
+
+def trim_for_overflow(msgs: list[dict], *, keep_tail: int = 6) -> int:
+    """上下文溢出恢复：在消息列表里**就地**砍掉最早的一半历史（保留 system + 至少 keep_tail 条）。
+
+    只在 user 边界下刀（不拆断 assistant/tool 配对）；返回被删条数（0 = 没砍）。
+    """
+    n = len(msgs)
+    if n <= keep_tail + 2:
+        return 0
+    limit = n - keep_tail                 # 最多保留最后 keep_tail 条
+    cut_at = 0
+    for i in range(1, limit + 1):
+        m = msgs[i]
+        if isinstance(m, dict) and m.get("role") == "user":
+            cut_at = i
+    if cut_at <= 1:
+        # 找不到 user 边界（例如只有 assistant/tool）：退而砍到 limit 前一个非 tool 消息
+        cut_at = limit
+        while cut_at > 1 and isinstance(msgs[cut_at], dict) and msgs[cut_at].get("role") == "tool":
+            cut_at -= 1
+    if cut_at <= 1:
+        return 0
+    dropped = cut_at - 1
+    del msgs[1:cut_at]
+    note = {"role": "user", "content": (
+        f"【宿主】上一次请求超出模型上下文窗口，已裁掉最早的 {dropped} 条历史后重试。"
+        "如果需要那些内容，请重新读取工作区文件。")}
+    msgs.insert(1, note)
+    return dropped
+
+
 class Kernel:
     DEFAULT_SYSTEM = (
         "你是 Cici，一个通用任务 agent。先准确识别目标、约束和交付格式；简单问题直接回答，"
@@ -261,6 +316,7 @@ class Kernel:
         self._solved: bool = False
         #: finish_reason=length 且无工具调用时追加「继续」的次数（每 run 最多 2 次）
         self._length_nudges = 0
+        self._overflow_recovered = False
         self._solved_answer: str | None = None
         self._meter_blind = 0
         self._pending_usage: list[tuple[str, dict]] = []
@@ -320,6 +376,7 @@ class Kernel:
         self._stage.reset()
         self._answer_streak = 0
         self._length_nudges = 0
+        self._overflow_recovered = False
         try:
             msgs = self._initial_messages(task)
         except FormatError as e:
@@ -831,6 +888,21 @@ class Kernel:
                     self._emit("reasoning_replay_disabled", step, error=err[:200])
                     self._record("reasoning_replay_disabled", step, {"error": err[:200]})
                     continue
+                cls = classify_llm_error(err)
+                self._emit("llm_error", step, **{"class": cls, "error": err[:200]})
+                self._record("llm_error", step, {"class": cls, "error": err[:200]})
+                if cls == "auth":
+                    raise                       # key 错 / 无权限：重试无意义
+                if cls == "overflow":
+                    # 上下文溢出：一次性恢复（裁最早一半历史后重试），不再当普通错误退避 4 次
+                    if not self._overflow_recovered:
+                        self._overflow_recovered = True
+                        dropped = trim_for_overflow(msgs)
+                        if dropped:
+                            self._emit("context_trimmed", step, dropped=dropped)
+                            self._record("context_trimmed", step, {"dropped": dropped})
+                            continue
+                    raise
                 if attempt == attempts - 1:
                     raise
                 delay = self.retry_base * (2 ** attempt)

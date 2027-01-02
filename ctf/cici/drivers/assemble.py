@@ -75,6 +75,7 @@ def build_kernel(*, llm, dispatch, system: str, tools: list[dict] | None = None,
     box["kernel"] = k
     if compactor is not None:
         compactor.on_usage = k.report_external_usage
+        compactor.on_event = getattr(k, "_emit", None)
     return k, {"compactor": compactor, "opts": o}
 
 
