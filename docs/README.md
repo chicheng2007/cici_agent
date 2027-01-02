@@ -13,6 +13,7 @@
 | `PLAN.md` | 计划 |
 | `REPORT.md` | 项目报告 |
 | `GAPS.md` | CTF agent 缺口清单（还缺什么、最划算的补法） |
+| `REPRO.md` | 可复现实测对比（Cici vs Pi 8 次数据 + 复现命令 + 第三方复现记录待填） |
 | `observations/` | 16 篇实跑观察（misc1–misc11） |
 | `observation-guides/` | 观察口径（challenge 设计 / 数据质量 / 代码卫生） |
 | `reports/` | 每轮报告 |

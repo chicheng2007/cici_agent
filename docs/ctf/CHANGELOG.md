@@ -2,6 +2,18 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本约定见 `VERSIONING.md`。
 
+## [0.57.1] - 2026-12-31
+
+**docs（issue #30 曝光/涨星）：README 首屏说服力 + 可复现实测 + 英文摘要** ——
+
+- `README.md` 首屏（定位段之后）加「30 秒版」：三条卖点（外部判据在环 / L1-L2-L3 常开 guard + 尾部增量声明 / 按题注入工具与技能）、30 秒试跑（Windows 的 `setup.ps1` + `start-tui.ps1`、Linux 的 `bash scripts/setup.sh`）、实测对比（`rev_vvvmmm` 8 次：Cici 26~53 步 / ¥0.451 中位 vs Pi 34~64 步 / ¥0.730 中位）并链到 `docs/ctf/REPRO.md`；末尾补 6 行 **English short summary**（定位 + 三条机制 + 安装 + bench 链接 + 关键词）。
+- 新增 `docs/ctf/REPRO.md`：8 次实测对比表（含 `replay_reasoning` 方差说明）、复现命令（install → `.env` → `cici run` → `cici bench --repeats 4`，bench 默认 repeats=1 不变）、以及「第三方独立复现记录」空表待填。
+- `docs/README.md` 索引补 `REPRO.md` 一行。
+
+（#30 里「#15/#16/#20 顶部加置顶说明」已用 issue 评论完成，不涉及仓库文件。）
+
+测试数不变：ctf 636 / pytest 373 / agentui 172 / cici_lite 30 / Cici Sandbox 42 passed / 6 skipped / Cici-core v2.0.0 277（+11 subtests）。
+
 ## [0.57.0] - 2026-12-31
 
 **feat：上下文窗口自动探测 + `CICI_CONTEXT_WINDOW` 兜底；`finish_reason=length` 且无工具调用时追加「继续」（issue #32）**

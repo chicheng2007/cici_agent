@@ -156,6 +156,7 @@
 | `0.53.0` | TUI `/ctf` 模式开关：`Kernel.set_system`（运行中替换 system）+ bridge stdin `ctf`；CTF 模式切回既有 CTF 提示词/工具集(`py,elf_evidence,skills`)/`annotate_tool_result`/CTF 摘要 prompt；`--check` 判据不变；AgentUI v0.25.0 `/ctf` 命令 + `⚑ ctf` 徽标 |
 | `0.54.0` | `/login` 自动拉模型 + `/settings` 开发者模式：`providers.list_models`（GET /models + 过滤 + `ProviderError`）；`cici/envfile.py`（原子写 `.env`）；bridge `provider` 工具（`settings.dev` 门控；`action=models` 拉列表 / `action=set` 写 `.env` 并立即 `_reload_llm` 切换，key 只回显前后 4 位）；`_handle_setting` 认 `dev`；AgentUI v0.27.0 `models_fetch.fetch_models`、`/login` 自动拉模型菜单/失败回退手输、`/settings` 第五项开发者模式 |
 | `0.55.0` | 开发者模式放开全部权限：`tools/policy.py` 进程级开关；`clean_env` dev 原样继承完整 env；`files.resolve` dev 绕过拒绝名单与工作区边界、`write_file` 越界提示安全显示；bridge `prepare` 按 `settings.dev` 设置、`on_setting("dev")` 即时切换 + 详细文案、`run()` finally 复位；AgentUI v0.27.1 开发者模式设置文案说明放开全部限制 |
+| `0.57.1` | 文档（issue #30 曝光/涨星）：README 首屏加「三条卖点 + 30 秒试跑（Win/Linux）+ 实测对比 + English short summary」；新增 `docs/ctf/REPRO.md`（8 次实测对比表 + 复现命令 + 第三方复现记录模板）；docs 索引补 REPRO.md |
 | `0.57.0` | 上下文窗口自动探测（`context_window_for`：`CICI_CONTEXT_WINDOW` → `CONTEXT_TOKENS` → 探测 `/models`/`/props`/`/health`×0.8 → 128K 兜底；assemble/swap_llm 接入）；`finish_reason=length` 无 tool_calls 追加「继续」（每 run ≤2 次）；测试 +7（636） |
 | `0.56.11` | 文档（issue #29）：仓库 description / topics 补齐 + README 顶部定位段（是什么 + 核心机制） |
 | `0.56.10` | fix(mcp)：MCP server 子进程 env 改走 `clean_env()` 白名单（`CICI_*` 与密钥不再传给第三方 MCP server），`env:` 仍追加；新增 3 条 env 隔离测试（ctf 629） |
