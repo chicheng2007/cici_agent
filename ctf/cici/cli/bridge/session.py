@@ -89,18 +89,22 @@ class Session:
         model = (args.model or env.get("CICI_MODEL") or "deepseek-flash").strip()
 
         def _resolve(ref: str):
-            """返回 (provider, key)；端点 ref 用端点自己的 key/base（#31 修：先 resolve 再判 key）。"""
+            """返回 (provider, key, err, resolve 结果)；端点 ref 用端点自己的 key/base。"""
             try:
                 r = providers.resolve_model(ref, env)
             except providers.ProviderError as e:
-                return None, None, str(e)
-            return r["provider"], (r.get("api_key") or ""), ""
+                return None, None, str(e), None
+            return r["provider"], (r.get("api_key") or ""), "", r
 
-        provider, key, err = _resolve(model)
+        provider, key, err, _r = _resolve(model)
         if err:
             _emit({"kind": "fatal", "data": {"error": err}})
             return False
-        if not key:
+        local_ok = providers.is_local_endpoint((_r or {}).get("base_url") or "")
+        if not key and local_ok:
+            _emit({"kind": "status", "data": {
+                "text": f"「{model}」是本地端点（无 key 也可用）"}})
+        if not key and not local_ok:
             # CICI_MODEL 指向没配 key 的模型（比如 .env 里只剩半截配置）：别 fatal，
             # 回退到「有 key 的模型」并明确提示，用户还能在 /login / /model 里改。
             alt = providers.fallback_model(env, exclude=model)
@@ -108,14 +112,14 @@ class Session:
                 _emit({"kind": "status", "data": {
                     "text": f"「{model}」没有可用 key；已改用 {alt}"}})
                 model = alt
-                provider, key, err = _resolve(model)
+                provider, key, err, _r = _resolve(model)
                 if err:
                     _emit({"kind": "fatal", "data": {"error": err}})
                     return False
         self.model = model
         self.provider = provider or ""
         self.key = key
-        if not key:
+        if not key and not local_ok:
             _emit({"kind": "fatal",
                    "data": {"error": f"模型 {model} 走 {provider}，但缺 key（.env 里加 "
                                      f"{provider.upper()}_API_KEY）"}})
@@ -162,7 +166,7 @@ class Session:
         self.budget = Budget(
             steps=(args.steps if (args.steps or 0) > 0 else None),
             cost=args.cost, seconds=args.seconds,
-            **providers.price_for(model))
+            **providers.price_for_ref(model, env))
         self.state.update({
             "multi": max(0, int(getattr(args, "multi", 0) or 0)),
             "kernel": None, "pending_resume": None,
@@ -486,7 +490,7 @@ class Session:
         else:
             nkey = providers.key_for(prov, self.env)
             nbase = providers.base_url_for(prov, self.env)
-        if not nkey:
+        if not nkey and not providers.is_local_endpoint(nbase):
             _emit({"kind": "status", "data": {
                 "text": f"切换失败：{prov} 没有 key（在 /login 里配）"}})
             return
@@ -631,7 +635,15 @@ class Session:
             return "provider: " + "；".join(notes)
 
         if act == "models":
-            if not eff_key:
+            if endpoint:
+                # 指定端点：用 CICI_ENDPOINTS 里它的 base_url / api_key
+                eps = providers.load_endpoints(env)
+                if endpoint not in eps:
+                    return f"provider: 未知端点 {endpoint}（已配：{'、'.join(sorted(eps)) or '无'}）"
+                ep = eps[endpoint]
+                eff_base = base_url or ep["base_url"]
+                eff_key = api_key or ep["api_key"]
+            if not eff_key and not providers.is_local_endpoint(eff_base):
                 return "provider: 没有 api_key（传 api_key 或先配好 .env）"
             bad = providers.check_endpoint_url(eff_base)
             if bad:

@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import math
 import os
+import urllib.parse
 import subprocess  # noqa: F401 — tests patch app_mod.subprocess.run (shared module)
 import threading
 import time
@@ -116,7 +117,7 @@ COMMANDS = [
     ("mcp", "", "查看 MCP 服务器与工具（配置/挂载状态）"),
     ("settings", "", "设置（↑↓ 选 · Enter/数字 切换 · q 退出）"),
     ("update", "", "git pull 更新仓库（重启 TUI 生效）"),
-    ("login", "[平台]", "配置 API key / 设默认 API（`*编号` 设默认）"),
+    ("login", "[平台]", "配置 API key / 自定义端点（选模型用 /model）"),
     ("quit", "", "退出（Ctrl+Q / 空闲 esc×2）"),
 ]
 
@@ -761,7 +762,15 @@ class AgentUI(App):
         eid, _, bare = n.partition("/")
         eps = _cfg_endpoints(env)
         if bare and eid and eid in eps:
-            return bool(eps[eid].get("api_key"))
+            key = str(eps[eid].get("api_key") or "").strip()
+            if key:
+                return True
+            base = str(eps[eid].get("base_url") or "")      # 本地回环放行空 key
+            try:
+                host = (urllib.parse.urlparse(base).hostname or "").lower()
+            except Exception:
+                host = ""
+            return host in ("localhost", "127.0.0.1", "::1")
         for p in LOGIN_PLATFORMS:
             if n in (p.get("models") or []):
                 return self._login_ready(p, env)
@@ -1077,8 +1086,15 @@ class AgentUI(App):
                         seen.add(name)
                         out.append((name, True))
             for eid, ep in _cfg_endpoints(env).items():
-                if not ep.get("api_key"):
-                    continue
+                key = str(ep.get("api_key") or "").strip()
+                if not key:
+                    base = str(ep.get("base_url") or "")   # 本地回环放行空 key
+                    try:
+                        host = (urllib.parse.urlparse(base).hostname or "").lower()
+                    except Exception:
+                        host = ""
+                    if host not in ("localhost", "127.0.0.1", "::1"):
+                        continue
                 models = list(ep.get("models") or [])
                 if ep.get("last_model") and ep["last_model"] not in models:
                     models.append(ep["last_model"])
@@ -1092,7 +1108,10 @@ class AgentUI(App):
         return out
 
     def _model_meta(self, name: str) -> str:
-        """`[deepseek · 128K · ¥2/8]`（来自后端目录；没有就空串）。"""
+        """`[deepseek · 128K · ¥2/8]`（来自后端目录；没有就空串）。
+
+        窗口/价格不是声明值（表/兜底）时加 `*`，提示行会解释含义。
+        """
         ent = self._catalog_entry(name)
         if not ent:
             return ""
@@ -1102,12 +1121,14 @@ class AgentUI(App):
         ctx = ent.get("context")
         try:
             if ctx:
-                parts.append(f"{int(ctx) // 1000}K")
+                star = "*" if str(ent.get("context_source") or "") in ("", "fallback") else ""
+                parts.append(f"{int(ctx) // 1000}K{star}")
         except (TypeError, ValueError):
             pass
         pi, po = ent.get("price_in"), ent.get("price_out")
         if pi is not None and po is not None:
-            parts.append(f"¥{pi:g}/{po:g}")
+            star = "*" if str(ent.get("price_source") or "") == "fallback" else ""
+            parts.append(f"¥{pi:g}/{po:g}{star}")
         return f"[dim][{escape(' · '.join(parts))}][/]" if parts else ""
 
     def _model_row(self, i: int, item, hi: bool) -> str:
@@ -1134,7 +1155,8 @@ class AgentUI(App):
                 m.idx = i
                 break
         self._open_menu(m)
-        self._sys("[dim]已进入 /model —— ↑↓ 选 · Enter/数字 确认 · q/Esc 取消[/]")
+        self._sys("[dim]已进入 /model —— ↑↓ 选 · Enter/数字 确认 · q/Esc 取消"
+                  "（窗口/价格带 * = 兜底值，可在端点声明 context_window / price_in / price_out）[/]")
 
     def _apply_model(self, name: str) -> None:
         name = str(name or "").strip()

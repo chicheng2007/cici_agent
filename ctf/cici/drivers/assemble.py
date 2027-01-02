@@ -10,15 +10,16 @@ from pathlib import Path
 from typing import Any, Callable
 
 from ..core import Kernel, Recorder
-from ..providers import context_window_for, env_bool
+from ..providers import context_window_for_ref, env_bool
 from . import compact as _compact
 
 
 def _llm_window(llm, model: str) -> int:
-    """按当前 llm 的 (base_url, api_key) 取上下文窗口（env → 表 → 探测 → 128K）。"""
+    """按模型引用取上下文窗口（逐模型/端点声明 → env → 表 → 探测 → 128K）。"""
     base = getattr(llm, "base_url", "") or ""
     key = getattr(llm, "api_key", "") or ""
-    return context_window_for(model or str(getattr(llm, "model", "") or ""), base, key)
+    ref = model or str(getattr(llm, "model", "") or "")
+    return context_window_for_ref(ref, base_url=base, api_key=key)[0]
 
 
 @dataclass

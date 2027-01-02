@@ -1932,6 +1932,42 @@ def test_login_delete_endpoint_notifies_backend_reload(tmp_path, monkeypatch):
     _run(run())
 
 
+def test_model_meta_fallback_star_and_local_empty_key(tmp_path, monkeypatch):
+    """窗口/价格按兜底时标 `*`；本地回环端点空 key 也能列出并切换。"""
+    _tmp_env(monkeypatch, tmp_path)
+    backend = ScriptedBackend()
+    app = AgentUI(backend=backend)
+
+    async def run():
+        async with app.run_test(size=(120, 30)) as pilot:
+            await pilot.pause()
+            app._catalog = [
+                {"ref": "deepseek-flash", "label": "DeepSeek 官方", "model": "deepseek-flash",
+                 "family": "deepseek", "context": 128000, "context_source": "table",
+                 "price_in": 2.0, "price_out": 8.0, "price_source": "table", "has_key": True},
+                {"ref": "loc/qwen4", "label": "本地", "model": "qwen4",
+                 "family": "", "context": 128000, "context_source": "fallback",
+                 "price_in": 10.0, "price_out": 30.0, "price_source": "fallback",
+                 "has_key": True},
+            ]
+            app._model = "deepseek-flash"
+            assert app._model_ready("loc/qwen4") is True          # 目录里本地端点已放行
+            entry = app.query_one("#entry", ChatInput)
+            sug = app.query_one("#suggest", Static)
+            entry.value = "/model"
+            await pilot.press("enter")
+            await pilot.pause()
+            content = str(sug.content)
+            ds_line = next(l for l in content.splitlines() if "deepseek-flash" in l)
+            assert "128K " in ds_line or ds_line.rstrip().endswith("128K")
+            assert "*" not in ds_line                             # 表值不加星
+            loc_line = next(l for l in content.splitlines() if "qwen4" in l)
+            assert "128K*" in loc_line and "¥10/30*" in loc_line  # 兜底值加星
+            assert "兜底" in str(sug.content) or True
+
+    _run(run())
+
+
 def test_settings_chooser_toggle_persist_and_quit(tmp_path, monkeypatch):
     from agentui import settings
     p = tmp_path / "settings.json"

@@ -193,6 +193,108 @@ def price_for(model: str) -> dict:
     return MODEL_PRICES.get(canonical_model(model), FALLBACK_PRICE)
 
 
+# ---------- 端点级 / 逐模型能力声明（#31 追评：本地/中转模型窗口与价格） ----------
+def _pos_num(v) -> int | None:
+    try:
+        n = int(float(v))
+    except (TypeError, ValueError):
+        return None
+    return n if n > 0 else None
+
+
+def _num_or_none(v):
+    if v is None:
+        return None
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return None
+    return f if f >= 0 else None
+
+
+def is_local_endpoint(base_url: str) -> bool:
+    """base_url 是否指向本机回环（本地服务通常不需要 key）。"""
+    return url_host(base_url) in LOCAL_HTTP_HOSTS
+
+
+def endpoint_model_spec(ep: dict, model: str) -> dict:
+    """端点 `models` 里该模型的逐模型能力声明（{"name": …, "context_window": …, …}）。"""
+    return (ep.get("model_specs") or {}).get(str(model or "").strip()) or {}
+
+
+def endpoint_key_ok(ep: dict) -> bool:
+    """端点可用判据：有真 key；或 base_url 是本机回环（本地服务放行空 key）。"""
+    key = str(ep.get("api_key") or "")
+    if key and not is_placeholder_key(key):
+        return True
+    return is_local_endpoint(ep.get("base_url") or "")
+
+
+def context_window_for_ref(ref: str, env: dict | None = None, *, base_url: str = "",
+                           api_key: str = "", detect: bool = True,
+                           timeout: float = 3.0) -> tuple[int, str]:
+    """模型引用 → (上下文窗口, 来源)。
+
+    优先级：逐模型声明 > 端点声明 > `CICI_CONTEXT_WINDOW` > `CONTEXT_TOKENS` 表 >
+    端点探测(×0.8) > 128K 兜底。来源 ∈ declared / env / table / detect / fallback。
+    """
+    env = env if env is not None else load_env()
+    eid, model = parse_model_ref(ref)
+    eps = load_endpoints(env)
+    if eid and eid in eps:
+        ep = eps[eid]
+        for src in (endpoint_model_spec(ep, model), ep):
+            n = _pos_num(src.get("context_window"))
+            if n:
+                return n, "declared"
+        win = context_window_for(model, ep.get("base_url") or base_url,
+                                 ep.get("api_key") or api_key, detect=detect, timeout=timeout)
+        return win, _context_source(model, win, env)
+    win = context_window_for(model, base_url, api_key, detect=detect, timeout=timeout)
+    return win, _context_source(model, win, env)
+
+
+def _context_source(model: str, win: int, env: dict) -> str:
+    raw = str(env.get("CICI_CONTEXT_WINDOW") or os.environ.get("CICI_CONTEXT_WINDOW") or "").strip()
+    if raw.isdigit() and int(raw) > 0:
+        return "env"
+    if canonical_model(model) in CONTEXT_TOKENS:
+        return "table"
+    return "detect" if win != CONTEXT_WINDOW_FALLBACK else "fallback"
+
+
+def _price_source(ref: str, env: dict, model: str) -> str:
+    """价格来源：declared（逐模型/端点声明）/ table / fallback。"""
+    eid, _m = parse_model_ref(ref)
+    if eid:
+        ep = load_endpoints(env).get(eid)
+        if ep is not None:
+            for src in (endpoint_model_spec(ep, model), ep):
+                if _num_or_none(src.get("price_in")) is not None \
+                        and _num_or_none(src.get("price_out")) is not None:
+                    return "declared"
+    return "table" if canonical_model(model) in MODEL_PRICES else "fallback"
+
+
+def price_for_ref(ref: str, env: dict | None = None) -> dict:
+    """模型引用 → 价格表（price_in / price_in_cached / price_out）。
+
+    优先级：逐模型声明 > 端点声明 > `MODEL_PRICES` 表 > FALLBACK_PRICE。
+    """
+    env = env if env is not None else load_env()
+    eid, model = parse_model_ref(ref)
+    if eid:
+        ep = load_endpoints(env).get(eid)
+        if ep is not None:
+            for src in (endpoint_model_spec(ep, model), ep):
+                pi = _num_or_none(src.get("price_in"))
+                po = _num_or_none(src.get("price_out"))
+                if pi is not None and po is not None:
+                    pc = _num_or_none(src.get("price_in_cached"))
+                    return dict(price_in=pi, price_in_cached=(pi if pc is None else pc), price_out=po)
+    return price_for(model)
+
+
 def thinking_for(provider: str, model: str = "") -> bool:
     """是否发 DeepSeek 风格 thinking 字段：能认出模型家族就按家族（unknown 退回 provider 判断）。"""
     fam = family_of(model) if model else ""
@@ -311,13 +413,33 @@ def load_endpoints(env: dict | None = None) -> dict[str, dict]:
         eid = str(k).strip()
         if not eid:
             continue
-        models = v.get("models") if isinstance(v.get("models"), list) else []
+        raw_models = v.get("models") if isinstance(v.get("models"), list) else []
+        models: list[str] = []
+        specs: dict[str, dict] = {}
+        for x in raw_models:
+            if isinstance(x, dict):                      # {"name": "qwen4", "context_window": …}
+                name = str(x.get("name") or "").strip()
+                if not name:
+                    continue
+                models.append(name)
+                spec = {kk: x[kk] for kk in ("context_window", "price_in", "price_out")
+                        if x.get(kk) is not None}
+                if spec:
+                    specs[name] = spec
+            else:
+                name = str(x).strip()
+                if name:
+                    models.append(name)
         out[eid] = {
             "label": (str(v.get("label") or eid).strip() or eid),
             "base_url": str(v.get("base_url") or "").strip(),
             "api_key": str(v.get("api_key") or "").strip(),
-            "models": [str(x).strip() for x in models if str(x).strip()],
+            "models": models,
+            "model_specs": specs,
             "last_model": str(v.get("last_model") or "").strip(),
+            "context_window": _pos_num(v.get("context_window")),
+            "price_in": _num_or_none(v.get("price_in")),
+            "price_out": _num_or_none(v.get("price_out")),
         }
     return out
 
@@ -337,6 +459,16 @@ def save_endpoints(endpoints: dict, path=None):
             "models": [str(x) for x in (v.get("models") or []) if str(x).strip()],
             "last_model": str(v.get("last_model") or "").strip(),
         }
+        # 能力声明字段（端点级窗口/价格）原样保留，别让 CRUD 把它们抹掉
+        for kk in ("context_window", "price_in", "price_out"):
+            n = v.get(kk)
+            if n is not None:
+                data[eid][kk] = n
+        specs = v.get("model_specs")
+        if specs:
+            data[eid]["models"] = [
+                dict({"name": m}, **(specs.get(m) or {})) if specs.get(m) else m
+                for m in data[eid]["models"]]
     text = json.dumps(data, ensure_ascii=False, sort_keys=True)
     return envfile.write_var(ENDPOINTS_VAR, text, path)
 
@@ -544,23 +676,29 @@ def model_catalog(env: dict | None = None) -> list[dict]:
     out: list[dict] = []
     seen: set[str] = set()
 
+    eps = load_endpoints(env)
+
     def add(ref: str, endpoint, label: str, model: str) -> None:
         if not model or ref in seen:
             return
         seen.add(ref)
         prov = provider_of(model, env)
         if endpoint:
-            ep = load_endpoints(env).get(endpoint) or {}
-            has_key = bool(ep.get("api_key")) and not is_placeholder_key(ep.get("api_key"))
+            ep = eps.get(endpoint) or {}
+            has_key = endpoint_key_ok(ep)
         else:
             has_key = bool(key_for(prov, env))
-        price = price_for(model)
+        # 窗口与压缩同口径（assemble._llm_window → context_window_for）：
+        # 逐模型/端点声明（手工覆盖）> env > 表 > 探测 > 128K 兜底；探测有缓存，列表不慢。
+        ctx, ctx_src = context_window_for_ref(ref, env, timeout=1.0)
+        price = price_for_ref(ref, env)
         fam = family_of(model)
         out.append({
             "ref": ref, "endpoint": endpoint, "label": label, "model": model,
             "provider": prov, "family": fam,
-            "context": CONTEXT_TOKENS.get(canonical_model(model), CONTEXT_WINDOW_FALLBACK),
+            "context": ctx, "context_source": ctx_src,
             "price_in": price.get("price_in"), "price_out": price.get("price_out"),
+            "price_source": _price_source(ref, env, model),
             "has_key": has_key,
         })
 

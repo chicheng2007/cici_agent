@@ -2,6 +2,22 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本约定见 `VERSIONING.md`。
 
+## [0.64.0] - 2026-12-31
+
+**feat（#31 追评收敛版）：端点级/逐模型窗口与价格声明 + `/model` 菜单与压缩同口径探测 + 本地回环端点空 key 放行 + `provider(action=models, endpoint=)` 走端点凭据**
+
+- `CICI_ENDPOINTS` 新增可选能力字段（旧写法完全兼容）：端点级 `context_window` / `price_in` / `price_out`；`models` 项可以是 `{"name": "qwen4", "context_window": …, "price_in": …, "price_out": …}` 做逐模型覆盖（纯字符串列表继续兼容）。`save_endpoints` 原样保留声明字段。
+- 新 `providers.context_window_for_ref(ref, env)` / `price_for_ref(ref, env)`：优先级 **逐模型声明 > 端点声明 > `CICI_CONTEXT_WINDOW` / `CONTEXT_TOKENS` / `MODEL_PRICES` > 端点探测(×0.8) > 128K / 兜底价**。
+- `model_catalog()` 复用 `context_window_for_ref`（与 `assemble._llm_window` 同口径：菜单显示 = 压缩用的那份值）；目录条目带 `context_source` / `price_source`（declared / env / table / detect / fallback）。`assemble._llm_window`、`runner` / `session` / `chat` 的预算记账统一改走 `*_for_ref`。
+- 本地回环端点（`localhost` / `127.0.0.1` / `::1`）放行空 key：`endpoint_key_ok()`；目录 `has_key`、`prepare()`、`on_model()`、TUI `_model_ready` / `_model_entries` 同步放行。
+- `provider(action=models, endpoint=<id>)` 取 `CICI_ENDPOINTS` 里该端点的 `base_url` / `api_key`（此前只用全局 base/key，多端点拉不到该站模型）。
+- AgentUI v0.35.0：`/model` 行窗口/价格按兜底时加 `*`，提示行说明「`*` = 兜底值，可在端点声明」；`COMMANDS` 里 `/login` 文案残留修正（`*编号` 已删）；本地空 key 端点在无目录 fallback 路径也列出。
+
+### 测试
+- ctf：+1（`test_provider_models_action_uses_endpoint`）+4（`TestEndpointCaps`：端点声明窗口/价格、逐模型覆盖、fallback 来源标记、本地空 key 放行）；catalog 测试 mock 探测（假域名不再等 DNS 超时，套件 51s → 11s）。717 → **718**。
+- AgentUI：+1（`test_model_meta_fallback_star_and_local_empty_key`）。183 → **184**。
+- 真实冒烟：`.env` 配 `loc`（`http://127.0.0.1:9/v1`、空 key、声明 228000 / ¥0/0）→ `ready.models` 里 `loc/qwen4` `context=228000(declared)`、`¥0/0(declared)`、`has_key=true`。
+
 ## [0.63.0] - 2026-12-31
 
 **feat（#31 复核意见，逐条落实）：/login 与 /model 职责拆开 + 模型目录（站点标签/家族/窗口/价格）由后端下发 + `model_changed` / `reload_model` 协议**

@@ -159,7 +159,7 @@ def chat_once(args) -> int:
             budget=Budget(
                 steps=(args.steps if (args.steps or 0) > 0 else None),
                 cost=args.cost, seconds=args.seconds,
-                **providers.price_for(model),
+                **providers.price_for_ref(model),
             ),
         ))
     finally:

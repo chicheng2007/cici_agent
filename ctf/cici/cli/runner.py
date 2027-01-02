@@ -26,7 +26,7 @@ from ..drivers import (annotate_tool_result, assemble, make_check, make_escape,
 from ..mcp import McpHub, McpServerConfig, load_config
 from ..providers import (BASES, CONTEXT_TOKENS, FALLBACK_PRICE, MODEL_PRICES,
                          NEEDED_VARS, base_url_for, env_bool, is_placeholder_key,
-                         key_for, load_env, provider_of, thinking_supported, price_for, thinking_for)
+                         key_for, load_env, provider_of, thinking_supported, price_for_ref, thinking_for)
 from ..skills import SkillBook, load_skills
 from ..tools import build
 from .hide import hide_paths, recover_stale_hides, unhide
@@ -496,7 +496,7 @@ def _run_once_impl(spec: RunSpec, on_event=None, lc: _RunLifecycle | None = None
             workspace=ws,
             success=make_check(spec.expect or None, spec.expect_sha256 or None),
             budget=Budget(steps=spec.steps, cost=spec.cost,
-                          seconds=spec.seconds, **price_for(spec.model)),
+                          seconds=spec.seconds, **price_for_ref(spec.model)),
         ))
     elapsed = time.monotonic() - t0
 

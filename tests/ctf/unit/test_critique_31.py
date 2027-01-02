@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import os
+from unittest import mock
 import tempfile
 import unittest
 from pathlib import Path
@@ -16,6 +18,103 @@ def _eps():
     return {"relay-a": {"label": "relay-A", "base_url": "https://a.example/v1",
                         "api_key": "sk-aaaaaaaaaaaa", "models": ["m9"], "last_model": ""}}
 
+
+
+class TestEndpointCaps(unittest.TestCase):
+    """#31 追评：端点级 / 逐模型窗口与价格声明 + 本地回环空 key 放行。"""
+
+    def setUp(self):
+        self._old_ctx = os.environ.get("CICI_CONTEXT_WINDOW")
+        os.environ.pop("CICI_CONTEXT_WINDOW", None)
+        providers.clear_context_cache()
+        self._det = mock.patch.object(providers, "detect_context", return_value=None)
+        self._det.start()
+
+    def tearDown(self):
+        self._det.stop()
+        if self._old_ctx is None:
+            os.environ.pop("CICI_CONTEXT_WINDOW", None)
+        else:
+            os.environ["CICI_CONTEXT_WINDOW"] = self._old_ctx
+        providers.clear_context_cache()
+
+    def _env(self, eps: dict) -> dict:
+        return {"CICI_ENDPOINTS": json.dumps(eps)}
+
+    def test_endpoint_declared_window_and_price(self):
+        env = self._env({"basalt": {"label": "basalt", "base_url": "http://localhost:8000/v1",
+                                    "api_key": "sk-local-000000", "context_window": 228000,
+                                    "price_in": 0, "price_out": 0, "models": ["qwen4"],
+                                    "last_model": ""}})
+        win, src = providers.context_window_for_ref("basalt/qwen4", env)
+        self.assertEqual((win, src), (228000, "declared"))
+        price = providers.price_for_ref("basalt/qwen4", env)
+        self.assertEqual((price["price_in"], price["price_out"]), (0.0, 0.0))
+        cat = {c["ref"]: c for c in providers.model_catalog(env)}
+        self.assertEqual(cat["basalt/qwen4"]["context"], 228000)
+        self.assertEqual(cat["basalt/qwen4"]["context_source"], "declared")
+        self.assertEqual(cat["basalt/qwen4"]["price_in"], 0.0)
+        self.assertEqual(cat["basalt/qwen4"]["price_source"], "declared")
+        self.assertTrue(cat["basalt/qwen4"]["has_key"])
+
+    def test_per_model_spec_over_endpoint(self):
+        env = self._env({"r1": {"label": "r1", "base_url": "https://x/v1", "api_key": "sk-x-123456",
+                                "context_window": 100000, "price_in": 5.0, "price_out": 15.0,
+                                "models": [{"name": "big", "context_window": 500000,
+                                            "price_in": 1.0, "price_out": 2.0},
+                                           "small"], "last_model": ""}})
+        eps = providers.load_endpoints(env)
+        self.assertEqual(eps["r1"]["models"], ["big", "small"])     # 旧字符串写法兼容
+        self.assertEqual(eps["r1"]["model_specs"]["big"]["context_window"], 500000)
+        win, _src = providers.context_window_for_ref("r1/big", env)
+        self.assertEqual(win, 500000)                                # 逐模型 > 端点
+        win, _src = providers.context_window_for_ref("r1/small", env)
+        self.assertEqual(win, 100000)                                # 端点级
+        self.assertEqual(providers.price_for_ref("r1/big", env)["price_in"], 1.0)
+        self.assertEqual(providers.price_for_ref("r1/small", env)["price_in"], 5.0)
+        # save_endpoints 不抹掉声明字段
+        providers.save_endpoints(eps, path=_tmp_env_file())
+
+    def test_bare_model_fallback_marks_source(self):
+        env = {"DEEPSEEK_API_KEY": "sk-main-123456"}
+        win, src = providers.context_window_for_ref("deepseek-flash", env, detect=False)
+        self.assertEqual((win, src), (128000, "table"))
+        win, src = providers.context_window_for_ref("some-local-model", env, detect=False)
+        self.assertEqual((win, src), (providers.CONTEXT_WINDOW_FALLBACK, "fallback"))
+        cat = {c["ref"]: c for c in providers.model_catalog(env)}
+        # 目录里的内置模型：窗口来自表、价格来自表
+        self.assertEqual(cat["deepseek-flash"]["context_source"], "table")
+        self.assertEqual(cat["deepseek-flash"]["price_source"], "table")
+        # CICI_ENDPOINTS 里没声明价格的端点模型：price_source = fallback
+        env3 = self._env({"r": {"label": "r", "base_url": "https://x/v1",
+                                "api_key": "sk-x-1234567890", "models": ["zzz-unknown"],
+                                "last_model": ""}})
+        cat3 = {c["ref"]: c for c in providers.model_catalog(env3)}
+        self.assertEqual(cat3["r/zzz-unknown"]["price_source"], "fallback")
+        self.assertEqual(providers.price_for_ref("deepseek-flash", env)["price_in"], 2.0)
+        self.assertEqual(providers.price_for_ref("nope-model", env)["price_in"],
+                         providers.FALLBACK_PRICE["price_in"])
+
+    def test_local_endpoint_empty_key_ok(self):
+        env = self._env({"loc": {"label": "本地", "base_url": "http://127.0.0.1:8000/v1",
+                                 "api_key": "", "models": ["qwen4"], "last_model": ""}})
+        cat = {c["ref"]: c for c in providers.model_catalog(env)}
+        self.assertTrue(cat["loc/qwen4"]["has_key"])                 # 本地回环放行空 key
+        r = providers.resolve_model("loc/qwen4", env)
+        self.assertEqual(r["api_key"], "")
+        # 非本地端点空 key 仍然不行
+        env2 = self._env({"r": {"label": "r", "base_url": "https://x/v1",
+                                "api_key": "", "models": ["m1"], "last_model": ""}})
+        cat2 = {c["ref"]: c for c in providers.model_catalog(env2)}
+        self.assertFalse(cat2["r/m1"]["has_key"])
+        self.assertFalse(providers.endpoint_key_ok(providers.load_endpoints(env2)["r"]))
+
+
+def _tmp_env_file():
+    import tempfile
+    fd, path = tempfile.mkstemp(suffix=".env")
+    os.close(fd)
+    return path
 
 class TestCritique31(unittest.TestCase):
     _run = _Harness._run
@@ -94,16 +193,20 @@ class TestCritique31(unittest.TestCase):
 
     def test_catalog_uses_canonical_model_and_has_key(self):
         env = {"CICI_ENDPOINTS": json.dumps(_eps()), "MINIMAX_API_KEY": "sk-mm-12345678"}
-        cat = {c["ref"]: c for c in providers.model_catalog(env)}
+        os.environ.pop("CICI_CONTEXT_WINDOW", None)   # 目录尊重 CICI_CONTEXT_WINDOW 优先级：这里去掉再看表值
+        with mock.patch.object(providers, "detect_context", return_value=None):
+            cat = {c["ref"]: c for c in providers.model_catalog(env)}
         self.assertEqual(cat["MiniMax-M4"]["label"], "MiniMax 官方")
         self.assertTrue(cat["MiniMax-M4"]["has_key"])
         self.assertEqual(cat["MiniMax-M4"]["context"], 200000)
         self.assertEqual(cat["MiniMax-M4"]["family"], "minimax")
+        os.environ["CICI_CONTEXT_WINDOW"] = "128000"
         # 未配 key 的端点模型：has_key False
         env2 = {"CICI_ENDPOINTS": json.dumps({"r2": {"label": "r2", "base_url": "https://x/v1",
                                                      "api_key": "", "models": ["m1"],
                                                      "last_model": ""}})}
-        cat2 = {c["ref"]: c for c in providers.model_catalog(env2)}
+        with mock.patch.object(providers, "detect_context", return_value=None):
+            cat2 = {c["ref"]: c for c in providers.model_catalog(env2)}
         self.assertFalse(cat2["r2/m1"]["has_key"])
 
     def test_spec_provider_schema_has_endpoint_and_label(self):

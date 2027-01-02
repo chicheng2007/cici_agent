@@ -157,7 +157,9 @@ class TestBridgeEndpoints(unittest.TestCase):
             s.state["model"] = "relay-a/qwen4-max"
             with mock.patch.object(envfile, "env_path", lambda: p), \
                  mock.patch.object(bridge_mod.session.providers, "load_env",
-                                   side_effect=lambda: envfile.read_configured(p)):
+                                   side_effect=lambda: envfile.read_configured(p)), \
+                 mock.patch.object(bridge_mod.session.providers, "list_models",
+                                   return_value=["m1", "m2"]):
                 # 列表
                 out = s.on_provider({"action": "endpoints"})
                 self.assertIn("relay-a（relay-A）", out)
@@ -202,6 +204,33 @@ class TestBridgeEndpoints(unittest.TestCase):
                 # 未知端点 delete
                 self.assertIn("未知端点", s.on_provider({"action": "delete", "endpoint": "nope"}))
                 self.assertIn("需要 endpoint", s.on_provider({"action": "delete"}))
+
+    def test_provider_models_action_uses_endpoint(self):
+        """provider(action=models, endpoint=<id>)：取 CICI_ENDPOINTS 里该端点的 base/key（#31 尾巴 #3）。"""
+        with tempfile.TemporaryDirectory() as d:
+            pth = Path(d) / ".env"
+            env = {"CICI_ENDPOINTS": __import__("json").dumps({
+                       "relay-a": {"label": "relay-A", "base_url": "https://a.example/v1",
+                                   "api_key": "sk-aaaaaaaaaaaa", "models": ["m9"],
+                                   "last_model": ""},
+                       "loc": {"label": "本地", "base_url": "http://127.0.0.1:9/v1",
+                               "api_key": "", "models": ["qwen4"], "last_model": ""}})}
+            envfile.write_var("CICI_ENDPOINTS", env["CICI_ENDPOINTS"], pth)
+            s = bridge_mod.Session(_args())
+            s.env = env
+            with mock.patch.object(envfile, "env_path", lambda: pth), \
+                 mock.patch.object(bridge_mod.session.providers, "load_env",
+                                   side_effect=lambda: envfile.read_configured(pth)), \
+                 mock.patch.object(bridge_mod.session.providers, "list_models",
+                                   return_value=["m9", "mm"]) as lm:
+                out = s.on_provider({"action": "models", "endpoint": "relay-a"})
+                self.assertIn("m9", out)
+                lm.assert_called_once_with("https://a.example/v1", "sk-aaaaaaaaaaaa")
+                # 本地回环空 key：放行（不发 key，探测失败也行）
+                out = s.on_provider({"action": "models", "endpoint": "loc"})
+                self.assertIn("127.0.0.1", out)
+                # 未知端点
+                self.assertIn("未知端点", s.on_provider({"action": "models", "endpoint": "nope"}))
 
 
 if __name__ == "__main__":
