@@ -2,6 +2,12 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本约定见 `VERSIONING.md`。
 
+## [0.56.11] - 2026-12-31
+
+**docs（issue #29 可发现性）：仓库元数据 + README 顶部定位段** —— 仓库 About 从「cc自研」改成 `本地运行的 CTF / 取证 Autonomous Agent：外部判据闭环、三层 guard、prompt-cache 安全压缩、可选多 Agent 编排`，topics 补 8 个（ctf / ai-agent / security / llm / multi-agent / python / terminal / forensics），homepage 指向站点；README 顶部（路径说明下、版本大表前）加 3 段定位：一句话是什么 + 核心机制（外部判据在环、L1/L2/L3 guard、按题注入工具与规则、prompt-cache 安全压缩、可选 /team 与 --multi）。零代码改动。
+
+测试数不变：ctf 629 / pytest 373 / agentui 172 / cici_lite 30 / Cici Sandbox 42 passed / 6 skipped / Cici-core v2.0.0 277（+11 subtests）。
+
 ## [0.56.10] - 2026-12-31
 
 **fix(mcp)：MCP server 子进程不再继承完整环境变量** —— `McpServer.start()` 原来是 `env = dict(os.environ)` 全量继承、只 pop 了 `CICI_FLAG`，

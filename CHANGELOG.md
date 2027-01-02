@@ -54,10 +54,11 @@
 | `0.2.0` | 2026-12-08 | 内核评审（Cici内核评审意见与可行方案.md）落地。骨架未动，只修正确性、返回顺序、 |
 | `0.1.0` | 2026-12-08 | - 内核 cici/core/kernel.py：单线程多轮循环，run(Task) / resume(path) / request_stop() 三个入口。 |
 
-## CTF 版 Cici（agent 线，当前 v0.56.10）
+## CTF 版 Cici（agent 线，当前 v0.56.11）
 
 | 版本 | 日期 | 更新说明 |
 |---|---|---|
+| `0.56.11` | 2026-12-31 | 可发现性（#29）：仓库 description/topics/homepage 补齐 + README 顶部定位段（是什么 + 核心机制）。 |
 | `0.56.10` | 2026-12-31 | fix(mcp)：MCP server 子进程 env 改走 `clean_env()` 白名单，不再 `dict(os.environ)` 全量继承（`DEEPSEEK_API_KEY` 等凭据不再传给第三方 MCP server；`mcp_servers.yaml` 的 `env:` 仍可追加）；新增 env 隔离测试 3 条（ctf 629）。 |
 | `0.56.9` | 2026-12-28 | 删除 cici_hub 整条版本线（`cici_hub/`、`cici_agentui/hub_tui/`、`scripts/start-hub.ps1`、agentui hub 适配器 + 其测试；安装器/setup/文档/计数同步；agentui v0.30.0 / 172 用例；五条版本线；删 hub-v* tag）。 |
 | `0.56.8` | 2026-12-28 | 文档同步：hub v0.3.1（health features / shutdown / 旧 daemon 自动重启 / list 带外部会话 / web 浅色）与计数（cici_hub 41、hub_tui 9）。 |
@@ -280,7 +281,7 @@
 |---|---|
 | `core/` | 内核源码 + 20 个历史版本 + 补丁 + 审核文档 |
 | `core/Cici-core-v2.0.0/` | Cici-core v2.0.0（自主维护，对齐 Pi 风格；原版 v1.7.1 不动） |
-| `ctf/` | CTF 版 Cici（当前 v0.56.10） |
+| `ctf/` | CTF 版 Cici（当前 v0.56.11） |
 | `forensics-kit/` | 取证版工程包（MCP 工具层 + 提示词 + 校验器） |
 | `cici_agentui/` | 通用终端聊天前端（Textual，当前 v0.30.0） |
 | `cici_sandbox/` | 独立通用任务沙箱（Docker，当前 v0.3.0） |
