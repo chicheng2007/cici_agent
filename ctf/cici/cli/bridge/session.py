@@ -87,10 +87,20 @@ class Session:
         env = providers.load_env()
         self.env = env
         model = (args.model or env.get("CICI_MODEL") or "deepseek-flash").strip()
-        self.model = model
         provider = providers.provider_of(model, env)
-        self.provider = provider
         key = providers.key_for(provider, env)
+        if not key:
+            # CICI_MODEL 指向没配 key 的平台（比如 .env 里只剩半截配置）：别 fatal，
+            # 回退到「有 key 的平台」的默认模型并明确提示，用户还能在 /login / /model 里改。
+            alt = providers.fallback_model(env, exclude=model)
+            if alt:
+                _emit({"kind": "status", "data": {
+                    "text": f"「{model}」走 {provider} 但没有 key；已改用 {alt}"}})
+                model = alt
+                provider = providers.provider_of(model, env)
+                key = providers.key_for(provider, env)
+        self.model = model
+        self.provider = provider
         self.key = key
         if not key:
             _emit({"kind": "fatal",

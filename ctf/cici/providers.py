@@ -499,6 +499,39 @@ def provider_of(model: str, env: dict | None = None) -> str:
     return "bailian"
 
 
+#: 各 provider 的首选默认模型（回退时按这个顺序找「有 key 的平台」）
+FALLBACK_MODELS = (
+    ("deepseek", "deepseek-flash"),
+    ("bailian", "qwen4-max"),
+    ("glm", "glm-5.4"),
+    ("kimi", "kimi-k3.1-pro"),
+    ("minimax", "MiniMax-M4"),
+)
+
+
+def fallback_model(env: dict | None = None, exclude: str = "") -> str:
+    """找一个「配了 key」的平台的默认模型（排除 exclude）；都没有 key 返回空串。
+
+    优先级：CICI_ENDPOINTS 里有 key 的端点 last_model/models → FALLBACK_MODELS 顺序。
+    """
+    env = env if env is not None else load_env()
+    ex = str(exclude or "").strip()
+    for eid, ep in load_endpoints(env).items():
+        if not ep["api_key"] or is_placeholder_key(ep["api_key"]):
+            continue
+        m = ep["last_model"] or (ep["models"][0] if ep["models"] else "")
+        ref = f"{eid}/{m}" if m else ""
+        if ref and ref != ex:
+            return ref
+    for prov, m in FALLBACK_MODELS:
+        if m == ex:
+            continue
+        k = _provider_key(prov, env)
+        if k and not is_placeholder_key(k):
+            return m
+    return ""
+
+
 def base_url_for(provider: str, env: dict) -> str:
     """CICI_BASE_URL（自定义端点）优先，否则 BASES[provider]。"""
     return (env.get("CICI_BASE_URL") or "").strip().rstrip("/") or BASES[provider]

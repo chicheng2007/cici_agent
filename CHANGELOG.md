@@ -54,10 +54,11 @@
 | `0.2.0` | 2026-12-08 | 内核评审（Cici内核评审意见与可行方案.md）落地。骨架未动，只修正确性、返回顺序、 |
 | `0.1.0` | 2026-12-08 | - 内核 cici/core/kernel.py：单线程多轮循环，run(Task) / resume(path) / request_stop() 三个入口。 |
 
-## CTF 版 Cici（agent 线，当前 v0.62.0）
+## CTF 版 Cici（agent 线，当前 v0.62.1）
 
 | 版本 | 日期 | 更新说明 |
 |---|---|---|
+| `0.62.1` | 2026-12-31 | #31 续修：`fallback_model`（CICI_MODEL 没 key 自动回退）+ probe 错误体脱敏；AgentUI v0.33.0：顶栏显示模型+厂家、`/model` 厂家标签 + 无 key 拒绝切换、去掉 Ctrl+S 设默认；测试 700 / agentui 181。 |
 | `0.62.0` | 2026-12-31 | 审计闭环协议（#34）：`core/audit.py`（盲审指令 / 预判-对账 0 LLM / VETO 配额+强制提交 / 良性对照 rubric）；team verify 盲审接线；测试 692。 |
 | `0.61.2` | 2026-12-31 | 仓库改名 `cici_agent` → `cici-harness`（#33）：URL / 默认安装目录 / pyproject / update.py / 文档同步；README 提 agent harness。 |
 | `0.61.1` | 2026-12-31 | 文档收尾：#8 结论（agentui 保持单一 TUI，README 定位说明）+ GAPS「明确暂缓」列表。 |
@@ -196,10 +197,11 @@
 | `0.2.0` | 2026-12-08 | 内核评审（Cici内核评审意见与可行方案.md）落地。骨架未动，只修正确性、返回顺序、 |
 | `0.1.0` | 2026-12-08 | - 内核 cici/core/kernel.py：单线程多轮循环，run(Task) / resume(path) / request_stop() 三个入口。 |
 
-## AgentUI（TUI 线，当前 v0.32.0）
+## AgentUI（TUI 线，当前 v0.33.0）
 
 | 版本 | 日期 | 更新说明 |
 |---|---|---|
+| `0.33.0` | 2026-12-31 | 顶栏显示当前模型 + 厂家（`◆ （DeepSeek 官方）deepseek-flash`）；`/model` 每个条目带厂家/站点标注（按实际走的平台给）；无 key 模型标 `— 无 key` 且拒绝切换/不写 `CICI_MODEL`；去掉 `Ctrl+S` 设默认（改用 `*编号`）；测试 181。 |
 | `0.32.0` | 2026-12-31 | 多端点（#31 P1）：`/model` 合并 `CICI_ENDPOINTS` 端点模型（显示 `（站点）model`、发 `endpoint/model`、落盘 `CICI_MODEL`）；`/login` 自定义端点存端点记录 + `del <id>` 删除；`envfile.remove_var`；测试 177。 |
 | `0.31.0` | 2026-12-31 | 凭证边界（#31 P0）：`models_fetch.check_endpoint_url`（https-only，http 仅 localhost）+ `redact`；`/login` 自定义端点 `c_url` 校验 + 首次向 host 发 key 前确认（`c_confirm`）；`envfile` 原子 0600 + fsync + `delete_var` / `write_vars`；测试 175。 |
 | `0.30.0` | 2026-12-28 | 删除 hub 适配器：删 `adapters/hub.py`、`--adapter hub` 与 `--hub/--hub-token/--session/--workspace/--hub-kind` 参数、`tests/test_hub_adapter.py`；测试 177 → 172。 |
@@ -293,9 +295,9 @@
 |---|---|
 | `core/` | 内核源码 + 20 个历史版本 + 补丁 + 审核文档 |
 | `core/Cici-core-v2.0.0/` | Cici-core v2.0.0（自主维护，对齐 Pi 风格；原版 v1.7.1 不动） |
-| `ctf/` | CTF 版 Cici（当前 v0.62.0） |
+| `ctf/` | CTF 版 Cici（当前 v0.62.1） |
 | `forensics-kit/` | 取证版工程包（MCP 工具层 + 提示词 + 校验器） |
-| `cici_agentui/` | 通用终端聊天前端（Textual，当前 v0.32.0） |
+| `cici_agentui/` | 通用终端聊天前端（Textual，当前 v0.33.0） |
 | `cici_sandbox/` | 独立通用任务沙箱（Docker，当前 v0.3.0） |
 | `cici_lite/` | 极简单工具长对话 Agent（REPL / 可选 Textual TUI，当前 v0.2.0） |
 | `scripts/` | 一键准备 / 启动 / 安装（`setup.ps1` / `start-tui.ps1` / `start-lite.ps1` / `setup.sh` / `install.ps1` / `install.sh`） |

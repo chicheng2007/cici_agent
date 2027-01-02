@@ -116,7 +116,7 @@ COMMANDS = [
     ("mcp", "", "查看 MCP 服务器与工具（配置/挂载状态）"),
     ("settings", "", "设置（↑↓ 选 · Enter/数字 切换 · q 退出）"),
     ("update", "", "git pull 更新仓库（重启 TUI 生效）"),
-    ("login", "[平台]", "配置 API key / 设默认 API"),
+    ("login", "[平台]", "配置 API key / 设默认 API（`*编号` 设默认）"),
     ("quit", "", "退出（Ctrl+Q / 空闲 esc×2）"),
 ]
 
@@ -148,6 +148,11 @@ PLATFORM_BASE = {
     "kimi": "https://api.moonshot.cn/v1",
     "minimax": "https://api.minimaxi.com/v1",
 }
+
+
+def _short_name(p: dict) -> str:
+    """平台短名（去掉括号说明）："阿里云百炼（聚合）" → "阿里云百炼"。"""
+    return str(p.get("name") or p.get("id") or "").split("（")[0].split("(")[0].strip() or str(p.get("id") or "")
 
 
 def mask_key(v: str) -> str:
@@ -233,7 +238,6 @@ class AgentUI(App):
         Binding("escape", "esc", "esc", priority=True, show=False),
         Binding("ctrl+q", "force_quit", "quit", priority=True, show=False),
         Binding("tab", "complete", "补全", show=False, priority=True),
-        Binding("ctrl+s", "set_default", show=False, priority=True),
         Binding("ctrl+end", "latest", "回到底部", show=False, priority=True),
     ]
 
@@ -277,6 +281,7 @@ class AgentUI(App):
             yield Static(f"v{__version__}", classes="ver")
             yield Static("", id="engine", classes="engine")
             yield Static("", id="mode", classes="mode")
+            yield Static("", id="model", classes="mode")
             yield Static("", id="upd", classes="upd")
             yield Static("connecting…", id="status", classes="status")
             yield Static("", id="timer", classes="timer")
@@ -733,8 +738,51 @@ class AgentUI(App):
         except Exception:
             pass
 
+    def _model_ready(self, name: str) -> bool:
+        """该模型能不能用：端点 ref 看端点 key，平台模型看对应平台 key。"""
+        n = str(name or "").strip()
+        if not n:
+            return False
+        env = envfile.read_configured()
+        eid, _, bare = n.partition("/")
+        eps = _cfg_endpoints(env)
+        if bare and eid in eps:
+            return bool(eps[eid].get("api_key"))
+        pid = platform_for_model(n, env)
+        for p in LOGIN_PLATFORMS:
+            if p["id"] == pid:
+                return self._login_ready(p, env)
+        return False
+
+    def _platform_label_for(self, name: str, env: dict) -> str:
+        """模型实际会走的平台短名（platform_for_model 口径；解析不出就取列出它的平台）。"""
+        pid = platform_for_model(name, env)
+        for p in LOGIN_PLATFORMS:
+            if p["id"] == pid:
+                return _short_name(p)
+        for p in LOGIN_PLATFORMS:
+            if name in (p.get("models") or []):
+                return _short_name(p)
+        return ""
+
+    def _model_label(self, name: str | None = None, env: dict | None = None) -> str:
+        """模型 + 厂家/端点标签：`（DeepSeek 官方）deepseek-flash` / `（relay-A）m9`。"""
+        m = str((self._model if name is None else name) or "").strip()
+        if not m:
+            return ""
+        disp = getattr(self, "_model_display", None) or {}
+        if m in disp:
+            return disp[m]
+        env = env if env is not None else envfile.read_configured()
+        eid, _, bare = m.partition("/")
+        eps = _cfg_endpoints(env)
+        if bare and eid in eps:
+            return f"（{eps[eid].get('label') or eid}）{bare}"
+        label = self._platform_label_for(m, env)
+        return f"（{label}）{m}" if label else m
+
     def _refresh_mode(self) -> None:
-        """顶栏当前模式：工作模式（通用/CTF）+ 协作模式（团队/蜂群×N）+ 开发者模式标记。"""
+        """顶栏：工作模式（通用/CTF）+ 当前模型（含厂家）+ 协作模式（团队/蜂群×N）+ 开发者模式标记。"""
         work = "[#f0c674]⚑ CTF[/]" if self._ctf_mode else f"[{DIM}]通用[/]"
         parts = [work]
         if self._team_mode:
@@ -745,6 +793,14 @@ class AgentUI(App):
             parts.append(f"[{ERR}]⚠ 开发者模式[/]")
         try:
             self.query_one("#mode", Static).update(" · ".join(parts))
+        except Exception:
+            pass
+        label = self._model_label()
+        if len(label) > 40:
+            label = label[:39] + "…"
+        try:
+            self.query_one("#model", Static).update(
+                f"[#8ecdf5]◆ {escape(label)}[/]" if label else "")
         except Exception:
             pass
 
@@ -981,6 +1037,10 @@ class AgentUI(App):
     # ---------- /model 菜单 ----------
     def _model_entries(self) -> list[tuple[str, bool]]:
         env = envfile.read_configured()
+        # 展示名一律带厂家/站点：`（DeepSeek 官方）deepseek-flash` / `（relay-A）m9`
+        disp = getattr(self, "_model_display", None)
+        if disp is None:
+            disp = self._model_display = {}
         out: list[tuple[str, bool]] = []
         seen: dict[str, int] = {}
         for p in LOGIN_PLATFORMS:
@@ -998,10 +1058,10 @@ class AgentUI(App):
                 else:
                     seen[name] = len(out)
                     out.append((name, ready))
+        for name, _r in out:
+            label = self._platform_label_for(name, env)
+            disp[name] = f"（{label}）{name}" if label else name
         # CICI_ENDPOINTS（#31 P1）：多端点模型，ref = endpoint/model；展示用 "（label）model"
-        disp = getattr(self, "_model_display", None)
-        if disp is None:
-            disp = self._model_display = {}
         for eid, ep in _cfg_endpoints(env).items():
             label = ep.get("label") or eid
             models = list(ep.get("models") or [])
@@ -1022,7 +1082,7 @@ class AgentUI(App):
         name, ready = item
         mark = f"[{BLUE}]›[/]" if hi else " "
         current = "●" if name == self._model else " "
-        ok = "✓" if ready else "—"
+        ok = "✓" if ready else "[dim]— 无 key[/]"
         shown = (getattr(self, "_model_display", {}) or {}).get(name, name)
         return f"{mark} {current} {i + 1}. {escape(shown)}  {ok}"
 
@@ -1046,6 +1106,12 @@ class AgentUI(App):
         name = str(name or "").strip()
         if not name:
             return
+        # 没 key 的平台不让切（也不再写 .env —— 否则下次启动默认就连到没 key 的模型）
+        if not self._model_ready(name):
+            label = self._model_label(name) or name
+            self._sys(f"[{ERR}]切不了 {escape(label)}：该平台/端点还没有 key —— 先 /login 配[/]",
+                      ERR, "sys-err")
+            return
         try:
             self.backend.set_model(name)
         except Exception as exc:
@@ -1060,7 +1126,9 @@ class AgentUI(App):
             pass
         if self._menu is not None:
             self._close_menu()
-        self._sys(f"[{DIM}]· 模型 → {escape(name)}（下一步生效；已记为默认 CICI_MODEL）[/]")
+        self._refresh_mode()
+        self._sys(f"[{DIM}]· 模型 → {escape(self._model_label(name))}"
+                  f"（下一步生效；已记为默认 CICI_MODEL）[/]")
 
     def _cmd_model(self, arg: str) -> None:
         name = arg.strip()
@@ -1182,7 +1250,7 @@ class AgentUI(App):
         self._skip_suggest_once = False
         self._login = {"stage": "pick", "idx": idx}
         self._render_login_menu()
-        self._sys("[dim]已进入 /login —— 在下方菜单里选（↑↓ 移动 · Ctrl+S 设默认 · 数字配 key · q 取消）[/]")
+        self._sys("[dim]已进入 /login —— 在下方菜单里选（↑↓ 移动 · `*编号` 设默认 · 数字配 key · q 取消）[/]")
 
     def _render_login_menu(self) -> None:
         if not (self._login and self._login.get("stage") == "pick"):
@@ -1204,7 +1272,7 @@ class AgentUI(App):
                 star = "● " if cur.startswith(eid + "/") else "  "
                 lines.append(f"  {star}{escape(eid)}  {escape(ep['base_url'])}  "
                              f"{len(ep['models'])} 个模型  key={mask_key(ep['api_key'])}")
-        lines.append("↑↓ 移动 · Ctrl+S 设为默认（或输入 *编号） · 数字 = 配置 key · "
+        lines.append("↑↓ 移动 · 输入 `*编号` 设为默认 · 数字 = 配置 key · "
                      "del <端点id> 删除自定义端点 · Esc/q 取消")
         w = self.query_one("#suggest", Static)
         w.update("\n".join(lines))
@@ -1386,7 +1454,7 @@ class AgentUI(App):
                     return
                 self._login["idx"] = idx
                 if set_def:
-                    self.action_set_default()
+                    self._login_set_default()
                     return
                 p = LOGIN_PLATFORMS[idx]
                 if p["id"] == "custom":
@@ -1478,7 +1546,7 @@ class AgentUI(App):
             self._finish_login()
             return
 
-    def action_set_default(self) -> None:
+    def _login_set_default(self) -> None:
         if not (self._login and self._login.get("stage") == "pick"):
             return
         p = LOGIN_PLATFORMS[self._login["idx"]]
@@ -1494,6 +1562,7 @@ class AgentUI(App):
         self._sys(f"[{BLUE}]✓ 默认 API → {escape(p['name'])}[/]（CICI_MODEL={new_model}）"
                   f" —— /restart 或新会话生效")
         self._render_login_menu()
+        self._refresh_mode()
 
     def _cmd_reload(self) -> None:
         self._sys("[dim]↻ 正在重启 TUI（原地 reload）…[/]")

@@ -2,6 +2,16 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本约定见 `VERSIONING.md`。
 
+## [0.62.1] - 2026-12-31
+
+**fix（#31 续修）：`CICI_MODEL` 指向没配 key 的平台时不再直接 fatal，自动回退到「有 key 的平台」默认模型；`probe` 错误响应体落盘前脱敏**
+
+- `providers.fallback_model(env, exclude="")`：按「`CICI_ENDPOINTS` 里有 key 的端点（`last_model` 或 `models[0]`）→ `FALLBACK_MODELS` 顺序（deepseek-flash → qwen4-max → glm-5.4 → kimi-k3.1-pro → MiniMax-M4）」找一个配了真 key（占位符不算）的平台；都没有返回空串。
+- `cli/bridge/session.py::prepare`：`CICI_MODEL`（或 `--model`）解析出来的 provider 没有 key 时，不再直接 `fatal`，先用 `fallback_model(exclude=原模型)` 回退并 `status` 提示「「MiniMax-M4」走 minimax 但没有 key；已改用 deepseek-flash」，回退后也没 key 才 `fatal`。这条正是「只有 `DEEPSEEK_API_KEY`、`.env` 里残留 `CICI_MODEL=MiniMax-M4`」导致默认连到 MiniMax 的根因。
+- `cli/probe.py`：`HTTPError` 响应体写进 `usage_matrix.json` 前先过 `providers.redact`（Beaner / `sk-…` / ≥32 位长串 → `***`），修 #31 §1.4。
+- 测试 `tests/ctf/unit/test_fallback_model.py` 8 条（只有 deepseek key 时绝不回退到 MiniMax；MINIMAX key 存在时才可选它；无 key / 占位符 → `""`；百炼优先于 GLM；端点有 key 优先且 `last_model` 空时取 `models[0]`；端点无 key 跳过；`redact` 抹掉 key）。ctf 692 → **700**。
+- 本机 `ctf/.env` 的 `CICI_MODEL` 从 `MiniMax-M4` 改回 `deepseek-flash`（与唯一有 key 的平台一致）。
+
 ## [0.62.0] - 2026-12-31
 
 **feat（issue #34）：审计闭环协议 `core/audit.py` —— 盲审指令 / 预判-对账（0 LLM）/ VETO 配额 + 强制提交 / 良性对照 rubric**

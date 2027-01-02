@@ -671,7 +671,7 @@ def test_login_placeholder_key_shows_dash(monkeypatch, tmp_path):
     _run(run())
 
 
-def test_login_set_default_ctrl_s_and_star_fallback(monkeypatch, tmp_path):
+def test_login_set_default_star_only_ctrl_s_disabled(monkeypatch, tmp_path):
     p = _tmp_env(monkeypatch, tmp_path)
     p.write_text("DEEPSEEK_API_KEY=sk-d\nQWEN_API_KEY=sk-q\nGLM_API_KEY=sk-g\n",
                  encoding="utf-8")
@@ -690,9 +690,11 @@ def test_login_set_default_ctrl_s_and_star_fallback(monkeypatch, tmp_path):
             await pilot.press("down")  # idx 1：阿里云百炼
             await pilot.pause()
             assert app._login["idx"] == 1
-            await pilot.press("ctrl+s")
+            before = envfile.read_configured(p).get("CICI_MODEL", "")
+            await pilot.press("ctrl+s")          # 已取消：Ctrl+S 不再设默认
             await pilot.pause()
-            assert envfile.read_configured(p)["CICI_MODEL"] == "qwen4-max"
+            assert envfile.read_configured(p).get("CICI_MODEL", "") == before
+            assert app._login is not None and app._login["stage"] == "pick"
 
             # *N 文本兜底 → GLM（已配 GLM_API_KEY）
             entry.value = "*3"
@@ -1636,7 +1638,8 @@ def test_model_command_direct():
             assert backend.models == ["deepseek-v4-pro"]
             assert app._model == "deepseek-v4-pro"
             texts = [str(s.content) for s in app.query(Static)]
-            assert any("模型 → deepseek-v4-pro" in t for t in texts)
+            # 提示带厂家标签：
+            assert any("模型 → " in t and "deepseek-v4-pro" in t for t in texts)
 
     _run(run())
 
@@ -1693,6 +1696,130 @@ def test_model_chooser_lists_key_status_and_selects(monkeypatch, tmp_path):
             await pilot.press("escape")
             await pilot.pause()
             assert app._menu is None and sug.display is False
+
+    _run(run())
+
+
+def test_model_menu_and_topbar_show_platform_label(monkeypatch, tmp_path):
+    """#31 续修：/model 每个条目带厂家标注；顶栏显示当前模型 + 厂家；Ctrl+S 不再设默认。"""
+    p = _tmp_env(monkeypatch, tmp_path)
+    p.write_text("DEEPSEEK_API_KEY=sk-real-key-123456\nQWEN_API_KEY=sk-q\n", encoding="utf-8")
+    backend = ScriptedBackend()
+    app = AgentUI(backend=backend)
+
+    async def run():
+        async with app.run_test(size=(120, 30)) as pilot:
+            await pilot.pause()
+            backend._emit({"kind": protocol.READY, "data": {
+                "label": "mock", "model": "deepseek-flash"}})
+            await pilot.pause()
+            # 顶栏：模型 + 厂家
+            top = str(app.query_one("#model", Static).content)
+            assert "deepseek-flash" in top
+            assert "DeepSeek 官方" in top
+
+            # /model 菜单：内置平台的模型也带厂家前缀
+            entry = app.query_one("#entry", ChatInput)
+            sug = app.query_one("#suggest", Static)
+            entry.value = "/model"
+            await pilot.press("enter")
+            await pilot.pause()
+            content = str(sug.content)
+            ds_line = next(l for l in content.splitlines() if "deepseek-flash" in l)
+            assert "DeepSeek 官方" in ds_line
+            qw_line = next(l for l in content.splitlines() if "qwen4-max" in l)
+            assert "阿里云百炼" in qw_line
+            glm_line = next(l for l in content.splitlines() if "glm-5.4" in l)
+            assert "阿里云百炼" in glm_line or "智谱" in glm_line
+            # 菜单内部数据也带标签
+            assert app._model_display["deepseek-flash"].startswith("（")
+            await pilot.press("escape")
+            await pilot.pause()
+
+            # Ctrl+S 不再绑定 set_default：按了不写 CICI_MODEL
+            from agentui import envfile
+            before = envfile.read_configured(p).get("CICI_MODEL", "")
+            await pilot.press("ctrl+s")
+            await pilot.pause()
+            assert envfile.read_configured(p).get("CICI_MODEL", "") == before
+            # BINDINGS 里没有 ctrl+s
+            keys = [str(b.key) for b in app.BINDINGS]
+            assert "ctrl+s" not in keys
+            # 切换模型后顶栏跟着变
+            app._apply_model("qwen4-max")
+            await pilot.pause()
+            top = str(app.query_one("#model", Static).content)
+            assert "qwen4-max" in top and "阿里云百炼" in top
+
+    _run(run())
+
+
+def test_model_label_handles_endpoints_and_unknown(tmp_path, monkeypatch):
+    """_model_label：端点 ref 用端点 label；未知模型只显示名字。"""
+    p = _tmp_env(monkeypatch, tmp_path)
+    from agentui import envfile
+    eps = {"relay-a": {"label": "relay-A", "base_url": "https://a.example/v1",
+                       "api_key": "sk-aaaaaaaaaaaa", "models": ["m9"], "last_model": "m9"}}
+    envfile.write_var("CICI_ENDPOINTS", json.dumps(eps), p)
+    app = AgentUI(backend=ScriptedBackend())
+
+    async def run():
+        async with app.run_test(size=(100, 30)) as pilot:
+            await pilot.pause()
+            assert app._model_label("relay-a/m9") == "（relay-A）m9"
+            assert app._model_label("mystery-model-x") == "mystery-model-x"
+            assert app._model_label("") == ""
+
+    _run(run())
+
+
+def test_model_apply_refuses_platform_without_key(monkeypatch, tmp_path):
+    """没配 key 的平台：/model 切不过去，也不写 .env（否则下次启动默认连到没 key 的模型）。"""
+    p = _tmp_env(monkeypatch, tmp_path)
+    p.write_text("DEEPSEEK_API_KEY=sk-real-key-123456\nCICI_MODEL=deepseek-flash\n",
+                 encoding="utf-8")
+    from agentui import envfile
+    backend = ScriptedBackend()
+    app = AgentUI(backend=backend)
+
+    async def run():
+        async with app.run_test(size=(110, 30)) as pilot:
+            await pilot.pause()
+            app._model = "deepseek-flash"
+            assert app._model_ready("deepseek-flash") is True
+            assert app._model_ready("MiniMax-M4") is False
+            app._apply_model("MiniMax-M4")            # 没 MINIMAX_API_KEY
+            await pilot.pause()
+            assert backend.models == []                # 没发给后端
+            assert app._model == "deepseek-flash"     # 状态不变
+            assert envfile.read_configured(p)["CICI_MODEL"] == "deepseek-flash"
+            texts = [str(s.content) for s in app.query(Static)]
+            assert any("切不了" in t and "还没有 key" in t for t in texts)
+            # 端点没 key 同样拒绝
+            assert app._model_ready("relay-a/m9") is False
+
+    _run(run())
+
+
+def test_model_menu_label_follows_resolved_platform(monkeypatch, tmp_path):
+    """标签按「实际会走哪个平台」：有 GLM key → 智谱官方；没 key → 阿里云百炼。"""
+    p = _tmp_env(monkeypatch, tmp_path)
+    p.write_text("DEEPSEEK_API_KEY=sk-real-key-123456\n", encoding="utf-8")
+    app = AgentUI(backend=ScriptedBackend())
+
+    async def run():
+        async with app.run_test(size=(110, 30)) as pilot:
+            await pilot.pause()
+            app._model_entries()
+            assert app._model_display["glm-5.4"] == "（阿里云百炼）glm-5.4"
+            assert app._model_display["kimi-k3.1-pro"] == "（阿里云百炼）kimi-k3.1-pro"
+            # 配上 GLM / Kimi 官方 key 后标签切到官方
+            p.write_text("DEEPSEEK_API_KEY=sk-real-key-123456\n"
+                         "GLM_API_KEY=sk-glm-111111111\nKIMI_API_KEY=sk-kimi-222222222\n",
+                         encoding="utf-8")
+            app._model_entries()
+            assert app._model_display["glm-5.4"] == "（智谱 GLM 官方）glm-5.4"
+            assert app._model_display["kimi-k3.1-pro"] == "（Moonshot Kimi 官方）kimi-k3.1-pro"
 
     _run(run())
 

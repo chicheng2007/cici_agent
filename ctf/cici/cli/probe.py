@@ -94,6 +94,12 @@ def post(base: str, key: str, payload: dict, timeout: int = 120) -> tuple[dict |
             return json.loads(r.read().decode("utf-8")), None
     except urllib.error.HTTPError as e:
         body = e.read().decode("utf-8", "replace")[:600]
+        # #31 1.4：错误响应体常回显 Authorization / 内部路由 —— 落盘前脱敏
+        try:
+            from ..providers import redact as _redact
+            body = _redact(body, limit=600)
+        except Exception:
+            pass
         return None, {"http": e.code, "body": body}
     except Exception as e:  # 网络 / 超时 / JSON
         return None, {"error": f"{type(e).__name__}: {e}"}

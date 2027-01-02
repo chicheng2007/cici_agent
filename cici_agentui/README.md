@@ -219,9 +219,11 @@ AgentUI(backend=MyBackend()).run()
 python -m pytest tests/ -q
 ```
 
-当前 177 条（protocol 20 + adapters 14 + pilot 冒烟 78 + update 8 + commands 13 + envfile 6 + menus 8 + multiline 6 + timer 3 + perf 7 + clipboard 4 + models_fetch 6）。
+当前 181 条（protocol 20 + adapters 14 + pilot 冒烟 78 + update 8 + commands 13 + envfile 6 + menus 8 + multiline 6 + timer 3 + perf 7 + clipboard 4 + models_fetch 6 + 模型标签/无 key 守卫 4）。
 
 > `/login` 自定义端点（v0.31.0）：只收 `https://`（`http://` 仅 localhost / 127.0.0.1）；填完 key 后首次向某 host 发送前会要求确认（`y` 才拉模型列表）。`envfile.write_var` 改原子 0600 + fsync，新增 `delete_var` / `write_vars` / `remove_var`。
+> v0.33.0 修：（1）**顶栏显示当前模型 + 厂家**（`◆ （DeepSeek 官方）deepseek-flash`，切模型立刻刷新）；（2）**`/model` 每个条目都带厂家/站点标注**（`（DeepSeek 官方）deepseek-flash`、`（阿里云百炼）glm-5.4`、`（relay-A）m9`），标签按「实际会走哪个平台」给（有官方 key 走官方，否则聚合）；（3）没 key 的模型标 `— 无 key`，**选了会被拒绝、不发给后端也不写 `CICI_MODEL`**；（4）**去掉 `Ctrl+S` 设默认**（`/login` 里误按就改默认），改用输入 `*编号`。
+>
 > 多端点（v0.32.0）：`/login` 自定义端点存进 `CICI_ENDPOINTS`（`label=host`、`models` 整张清单、`last_model`）+ `CICI_DEFAULT_ENDPOINT` + `CICI_MODEL=<id>/model`，可共存多条；`/login` 菜单列出端点、`del <端点id>` 删除；`/model` 菜单合并各端点模型（显示 `（站点）model`，选中发 `endpoint/model` 并写回 `CICI_MODEL` 当默认）。
 
 License: MIT，见仓库根 [LICENSE](../LICENSE)。
