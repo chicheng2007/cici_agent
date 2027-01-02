@@ -4,7 +4,8 @@
 后端输出 → 规范化事件 的翻译由适配器层（adapters/）完成。
 
 输出方向（后端 → TUI，stdout，每行一个 JSON 对象）：
-  ready      后端就绪          data: {"label": str, "workspace": str, "engine": str, "engine_version": str, "settings": {str: bool}, "tools": [str]}（均可选；engine/engine_version 任何后端可发，TUI 显示在顶栏）
+  ready      后端就绪          data: {"label": str, "workspace": str, "engine": str, "engine_version": str, "settings": {str: bool}, "tools": [str], "model": str, "endpoint": str?, "endpoint_label": str?, "models": [model_catalog]}（均可选；engine/engine_version 任何后端可发，TUI 显示在顶栏；models 是 /model 菜单的数据源）
+  model_changed 模型已切换    data: {"model": str, "endpoint": str?, "endpoint_label": str?, "provider": str}（后端**校验通过后**才发；TUI 收到才更新当前模型显示，不自己写 .env）
   assistant  助手文本分片      data: {"text": str, "speaker": str?}   —— speaker 为群聊队友（如 recon#0），无则主 agent 流式回复
   tool       工具调用          data: {"name": str, "brief": str, "speaker": str?}
   status     状态/信息行       data: {"text": str}
@@ -21,6 +22,7 @@
   {"type": "budget", "steps": 60}   运行时改预算（steps/cost/seconds 任选；0/null = 不限）
   {"type": "multi", "n": 3}         设多 solver 并行（N>=2 启用；0/1 关，默认关）
   {"type": "model", "name": "qwen4-max"} 切换本会话模型（运行中生效）
+  {"type": "reload_model"}          重读 .env 后重建当前模型的 LLM（/login 删端点后用）
   {"type": "mcp"}                   查询 MCP 状态（bridge 回一条 status）
   {"type": "resume", "tag": "<tag>"} 续跑已有 run（tag 是 ctf/runs/ 下的目录名，不带路径）
   {"type": "setting", "key": "self_tools", "on": true}  开关 TUI 设置（Agent 自己改工具）
@@ -51,8 +53,9 @@ ERROR = "error"
 LOG = "log"
 TOOLS = "tools"
 USER_INPUT = "user_input"
+MODEL_CHANGED = "model_changed"
 
-KINDS = (READY, ASSISTANT, TOOL, STATUS, ASK, DONE, ERROR, TOOLS, USER_INPUT, LOG)
+KINDS = (READY, ASSISTANT, TOOL, STATUS, ASK, DONE, ERROR, TOOLS, USER_INPUT, LOG, MODEL_CHANGED)
 
 # 常见别名只翻译"键名"，不翻译业务语义；未命中则原样透传，仍不认识则降级 log。
 _KIND_ALIASES = {
@@ -118,6 +121,10 @@ def encode_multi(n: int) -> str:
 
 def encode_model(name: str) -> str:
     return json.dumps({"type": "model", "name": name}, ensure_ascii=False) + "\n"
+
+
+def encode_reload_model() -> str:
+    return json.dumps({"type": "reload_model"}, ensure_ascii=False) + "\n"
 
 
 def encode_mcp() -> str:

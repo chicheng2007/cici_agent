@@ -96,6 +96,9 @@ class SubprocessJsonlBackend(Backend):
     def set_model(self, name: str) -> None:
         self._write(protocol.encode_model(name))
 
+    def reload_model(self) -> None:
+        self._write(protocol.encode_reload_model())
+
     def resume(self, tag: str) -> None:
         self._write(protocol.encode_resume(tag))
 

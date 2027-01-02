@@ -78,7 +78,8 @@ def _emit(obj: dict) -> None:
 
 def _stdin_reader(inbox: "queue.Queue[str | None]", on_cancel=None, on_budget=None,
                   on_multi=None, on_resume=None, on_setting=None, on_tools=None,
-                  on_model=None, on_mcp=None, on_team=None, on_ctf=None) -> None:
+                  on_model=None, on_mcp=None, on_team=None, on_ctf=None,
+                  on_reload_model=None) -> None:
     """把 stdin 的 JSON 行翻译成 inbox 消息。"""
     for line in sys.stdin:
         line = line.strip()
@@ -116,6 +117,10 @@ def _stdin_reader(inbox: "queue.Queue[str | None]", on_cancel=None, on_budget=No
         if kind == "model":
             if on_model is not None:
                 on_model(str(obj.get("name") or "").strip())
+            continue
+        if kind == "reload_model":
+            if on_reload_model is not None:
+                on_reload_model()
             continue
         if kind == "mcp":
             if on_mcp is not None:

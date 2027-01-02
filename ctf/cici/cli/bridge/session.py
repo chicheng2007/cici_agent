@@ -87,20 +87,33 @@ class Session:
         env = providers.load_env()
         self.env = env
         model = (args.model or env.get("CICI_MODEL") or "deepseek-flash").strip()
-        provider = providers.provider_of(model, env)
-        key = providers.key_for(provider, env)
+
+        def _resolve(ref: str):
+            """返回 (provider, key)；端点 ref 用端点自己的 key/base（#31 修：先 resolve 再判 key）。"""
+            try:
+                r = providers.resolve_model(ref, env)
+            except providers.ProviderError as e:
+                return None, None, str(e)
+            return r["provider"], (r.get("api_key") or ""), ""
+
+        provider, key, err = _resolve(model)
+        if err:
+            _emit({"kind": "fatal", "data": {"error": err}})
+            return False
         if not key:
-            # CICI_MODEL 指向没配 key 的平台（比如 .env 里只剩半截配置）：别 fatal，
-            # 回退到「有 key 的平台」的默认模型并明确提示，用户还能在 /login / /model 里改。
+            # CICI_MODEL 指向没配 key 的模型（比如 .env 里只剩半截配置）：别 fatal，
+            # 回退到「有 key 的模型」并明确提示，用户还能在 /login / /model 里改。
             alt = providers.fallback_model(env, exclude=model)
             if alt:
                 _emit({"kind": "status", "data": {
-                    "text": f"「{model}」走 {provider} 但没有 key；已改用 {alt}"}})
+                    "text": f"「{model}」没有可用 key；已改用 {alt}"}})
                 model = alt
-                provider = providers.provider_of(model, env)
-                key = providers.key_for(provider, env)
+                provider, key, err = _resolve(model)
+                if err:
+                    _emit({"kind": "fatal", "data": {"error": err}})
+                    return False
         self.model = model
-        self.provider = provider
+        self.provider = provider or ""
         self.key = key
         if not key:
             _emit({"kind": "fatal",
@@ -157,6 +170,7 @@ class Session:
             "tools": [], "settings": {"self_tools": False, "team": False,
                                       "computer_use": False, "dev": False}, "model": model,
         })
+        self._set_endpoint_state(model)
         self.state["provider_fn"] = self.on_provider
         policy.set_dev(bool(self.state["settings"].get("dev")))
         raw_tools = getattr(args, "tools", None)
@@ -420,6 +434,19 @@ class Session:
             msg = self.tool_rt.apply(names, k)
             _emit({"kind": "status", "data": {"text": msg}})
 
+    def _set_endpoint_state(self, ref: str) -> None:
+        """state 里记当前模型走的端点与展示标签（ready / model_changed 用）。"""
+        if not hasattr(self, "env") or self.env is None:
+            self.env = providers.load_env()
+        ep, label = providers.label_for_ref(ref, self.env)
+        self.state["endpoint"] = ep
+        self.state["endpoint_label"] = label
+
+    def _model_tag(self, ref: str) -> str:
+        """`（relay-A）deepseek-v4-pro` / `（DeepSeek 官方）deepseek-flash`。"""
+        _ep, label = providers.label_for_ref(ref, self.env)
+        return f"（{label}）{ref.split('/', 1)[-1]}" if label else str(ref)
+
     def _persist_default_model(self, ref: str) -> None:
         """`/model` 选中的模型落盘为默认（写 CICI_MODEL=<ref>）；只在已有 ctf/.env 时写（不在测试/无配置时凭空造文件）。
 
@@ -480,8 +507,12 @@ class Session:
         if self.team is not None:
             self.team.model = body_model
             self.team.provider = prov
+        self._set_endpoint_state(name)
         self._persist_default_model(name)
-        _emit({"kind": "status", "data": {"text": f"模型已切换：{name}（{prov}）"}})
+        ep, label = providers.label_for_ref(name, self.env)
+        _emit({"kind": "model_changed", "data": {
+            "model": name, "endpoint": ep, "endpoint_label": label, "provider": prov}})
+        _emit({"kind": "status", "data": {"text": f"模型已切换：{self._model_tag(name)}"}})
 
     # ---------- 开发者模式 provider 工具
     def _mask_key(self, k: str) -> str:
@@ -515,6 +546,32 @@ class Session:
             self.team.model = body_model
             self.team.provider = prov
         return None
+
+    def on_reload_model(self) -> None:
+        """重读 .env 后重建当前模型的 LLM（/login 删端点、改 key 后用；当前模型没 key 就切到有 key 的）。"""
+        self.env = providers.load_env()
+        cur = str(self.state.get("model") or self.model or "").strip()
+        try:
+            r = providers.resolve_model(cur, self.env)
+            ok = bool(r.get("api_key")) and not providers.is_placeholder_key(r.get("api_key"))
+        except providers.ProviderError:
+            ok = False
+        if not ok:
+            alt = providers.fallback_model(self.env)
+            if not alt:
+                _emit({"kind": "status", "data": {"text": "重载失败：现在没有任何配了 key 的模型（/login 配凭据）"}})
+                return
+            _emit({"kind": "status", "data": {"text": f"「{cur}」已不可用；已改用 {self._model_tag(alt)}"}})
+            cur = alt
+        err = self._reload_llm(cur)
+        if err:
+            _emit({"kind": "status", "data": {"text": f"重载失败：{providers.redact(err)}"}})
+            return
+        self._set_endpoint_state(cur)
+        ep, label = providers.label_for_ref(cur, self.env)
+        _emit({"kind": "model_changed", "data": {
+            "model": cur, "endpoint": ep, "endpoint_label": label, "provider": self.provider}})
+        _emit({"kind": "status", "data": {"text": f"模型已重载：{self._model_tag(cur)}"}})
 
     def on_provider(self, args: dict) -> str:
         act = str((args or {}).get("action") or "").strip().lower()
@@ -553,19 +610,24 @@ class Session:
             providers.save_endpoints(eps)
             notes = [f"已删除端点 {endpoint}"]
             if str(env.get("CICI_DEFAULT_ENDPOINT") or "").strip() == endpoint:
-                if eps:
-                    nxt = sorted(eps)[0]
-                    envfile.write_var("CICI_DEFAULT_ENDPOINT", nxt)
-                    notes.append(f"默认端点切到 {nxt}")
-                else:
-                    envfile.remove_var("CICI_DEFAULT_ENDPOINT")
-                    notes.append("已无自定义端点，清掉 CICI_DEFAULT_ENDPOINT")
+                # 不自动挑下一个（约定：删默认不自动选）
+                envfile.remove_var("CICI_DEFAULT_ENDPOINT")
+                notes.append("已清 CICI_DEFAULT_ENDPOINT（不自动挑下一个）")
             cur_ref = str(self.state.get("model") or "")
             head, _m = providers.parse_model_ref(cur_ref)
+            self.env = providers.load_env()
             if head == endpoint:
                 envfile.remove_var("CICI_MODEL")
                 notes.append("CICI_MODEL 已清（原模型在被删端点上），请用 /model 另选")
-            self.env = providers.load_env()
+                # 进程内不再留着已删端点的 key/base：切回一个有 key 的模型
+                alt = providers.fallback_model(self.env)
+                if alt:
+                    err = self._reload_llm(alt)
+                    if not err:
+                        self.state["model"] = alt
+                        self.model = alt
+                        self._set_endpoint_state(alt)
+                        notes.append(f"当前会话已切到 {self._model_tag(alt)}")
             return "provider: " + "；".join(notes)
 
         if act == "models":
@@ -609,17 +671,7 @@ class Session:
                     ep["last_model"] = model
                 eps[endpoint] = ep
                 providers.save_endpoints(eps)
-                envfile.write_var("CICI_DEFAULT_ENDPOINT", endpoint)
-                if model:
-                    ref = f"{endpoint}/{model}"
-                    envfile.write_var("CICI_MODEL", ref)
-                    self.env = providers.load_env()
-                    err = self._reload_llm(ref)
-                    if err:
-                        return f"provider: 端点已保存，但切换失败：{providers.redact(err)}"
-                    _emit({"kind": "status", "data": {"text": f"模型已切换：{ref}（{self.provider}）"}})
-                    return (f"已保存端点 {endpoint}（{ep['base_url']}）并切换：model={model} · "
-                            f"key={self._mask_key(ep['api_key'])}（立即生效，写入 ctf/.env 的 CICI_ENDPOINTS）")
+                # 端点只管凭据/模型清单，**不改默认模型**（默认由 /model 决定；#31 职责拆分）
                 self.env = providers.load_env()
                 ms = ""
                 try:
@@ -630,7 +682,10 @@ class Session:
                     ms = "；可用模型：" + "、".join(got[:20]) + ("…" if len(got) > 20 else "")
                 except Exception as e:
                     ms = f"；拉模型列表失败：{providers.redact(str(e))}"
-                return f"已保存端点 {endpoint}（{ep['base_url']}）{ms}；再用 provider(action=set, endpoint={endpoint}, model=…) 选定"
+                if model:
+                    ms += f"；已把 {model} 记入该端点模型清单"
+                return (f"已保存端点 {endpoint}（{ep['base_url']}）{ms}（默认模型不变；"
+                        f"要用它请 /model {endpoint}/{model or '<模型名>'}）")
             if base_url:
                 bad = providers.check_endpoint_url(base_url)
                 if bad:
@@ -915,7 +970,11 @@ class Session:
         self.tool_rt.apply(self.initial_sel, self.kernel, notify=False)
         self.single_used = False
         _emit({"kind": "ready", "run": self.tag, "workspace": str(self.ws),
-               "model": self.state["model"], "engine": "cici",
+               "model": self.state["model"],
+               "endpoint": self.state.get("endpoint"),
+               "endpoint_label": self.state.get("endpoint_label"),
+               "models": providers.model_catalog(self.env),
+               "engine": "cici",
                "engine_version": cici_version,
                "settings": dict(self.state["settings"]), "tools": list(self.state["tools"]),
                "ctf_mode": bool(self.state.get("ctf_mode")),
@@ -924,7 +983,7 @@ class Session:
                          args=(self.inbox, self.on_cancel, self.on_budget,
                                self.on_multi, self.on_resume, self.on_setting,
                                self.on_tools, self.on_model, self.on_mcp,
-                               self.on_team, self.on_ctf),
+                               self.on_team, self.on_ctf, self.on_reload_model),
                          daemon=True).start()
         self.before = workspace._snapshot(self.ws)
         self.instruction = (self.args.task or "").strip()

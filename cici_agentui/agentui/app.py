@@ -271,6 +271,8 @@ class AgentUI(App):
         self._settings = load_settings()
         self._tools: list[str] = []
         self._model: str = ""
+        self._model_prev: str = ""
+        self._catalog: list[dict] = []          # 后端 ready 下发的 /model 菜单数据（含 label/family/context/price/has_key）
         self._engine: Optional[dict] = None
         self._reload_requested = False
 
@@ -338,6 +340,10 @@ class AgentUI(App):
             self._multi = 0
             label = data.get("label") or self.backend.label
             self._model = str(data.get("model") or "").strip()
+            self._model_prev = self._model
+            self._endpoint_label = str(data.get("endpoint_label") or "")
+            if isinstance(data.get("models"), list):
+                self._catalog = [m for m in data["models"] if isinstance(m, dict)]
             eng_name = str(data.get("engine") or "").strip()
             eng_ver = str(data.get("engine_version") or "").strip()
             eng_w = self.query_one("#engine", Static)
@@ -353,7 +359,7 @@ class AgentUI(App):
             )
             self._sys(f"[{BLUE}]● {escape(str(label))} 已就绪[/]" +
                       (f"[dim]  ·  引擎 {escape(eng_name)} {escape(eng_ver)}[/]" if eng_name else "") +
-                      (f"[dim]  ·  模型 {escape(self._model)}[/]" if self._model else ""), DIM)
+                      (f"[dim]  ·  模型 {escape(self._model_label())}[/]" if self._model else ""), DIM)
             if isinstance(data.get("tools"), list):
                 self._tools = [str(x) for x in data["tools"]]
             # 把 TUI 持久化的设置 / 工具集同步给 bridge
@@ -405,8 +411,13 @@ class AgentUI(App):
             who = f"[{PURPLE}]◆ {escape(speaker)}[/] " if speaker else ""
             line = f"{who}⚙ {escape(name)}" + (f" — {escape(brief)}" if brief else "")
             self._scroll(Static(line, classes="tool-msg"))
+        elif kind == protocol.MODEL_CHANGED:
+            self._on_model_changed(data)
         elif kind == protocol.STATUS:
-            self._sys(escape(str(data.get("text", ""))), DIM)
+            txt = str(data.get("text", ""))
+            if "切换失败" in txt or "重载失败" in txt:
+                self._on_model_rejected(txt)
+            self._sys(escape(txt), DIM)
         elif kind == protocol.ASK:
             # 后端说完一轮、在等用户下一句：本回合的忙线状态到此结束，
             # 必须解锁输入框，否则用户根本发不出下一句。
@@ -739,47 +750,49 @@ class AgentUI(App):
             pass
 
     def _model_ready(self, name: str) -> bool:
-        """该模型能不能用：端点 ref 看端点 key，平台模型看对应平台 key。"""
+        """该模型能不能用：优先后端目录的 has_key；没有目录（脚本后端）看端点/平台 key。"""
         n = str(name or "").strip()
         if not n:
             return False
+        ent = self._catalog_entry(n)
+        if ent is not None:
+            return bool(ent.get("has_key"))
         env = envfile.read_configured()
         eid, _, bare = n.partition("/")
         eps = _cfg_endpoints(env)
-        if bare and eid in eps:
+        if bare and eid and eid in eps:
             return bool(eps[eid].get("api_key"))
-        pid = platform_for_model(n, env)
         for p in LOGIN_PLATFORMS:
-            if p["id"] == pid:
+            if n in (p.get("models") or []):
                 return self._login_ready(p, env)
-        return False
+        return bool(n)
 
-    def _platform_label_for(self, name: str, env: dict) -> str:
-        """模型实际会走的平台短名（platform_for_model 口径；解析不出就取列出它的平台）。"""
-        pid = platform_for_model(name, env)
-        for p in LOGIN_PLATFORMS:
-            if p["id"] == pid:
-                return _short_name(p)
-        for p in LOGIN_PLATFORMS:
-            if name in (p.get("models") or []):
-                return _short_name(p)
-        return ""
+    def _catalog_entry(self, name: str) -> Optional[dict]:
+        for it in self._catalog:
+            if str(it.get("ref") or "") == name:
+                return it
+        return None
 
-    def _model_label(self, name: str | None = None, env: dict | None = None) -> str:
-        """模型 + 厂家/端点标签：`（DeepSeek 官方）deepseek-flash` / `（relay-A）m9`。"""
+    def _model_label(self, name: str | None = None) -> str:
+        """模型 + 站点/厂家标签：`（relay-A）m9` / `（DeepSeek 官方）deepseek-flash`。
+
+        标签只来自后端下发的目录或 .env 里用户自己写的端点 label —— 前端不按模型名前缀反推平台。
+        """
         m = str((self._model if name is None else name) or "").strip()
         if not m:
             return ""
+        ent = self._catalog_entry(m)
+        if ent and ent.get("label"):
+            return f"（{ent['label']}）{ent.get('model') or m.split('/', 1)[-1]}"
         disp = getattr(self, "_model_display", None) or {}
         if m in disp:
             return disp[m]
-        env = env if env is not None else envfile.read_configured()
         eid, _, bare = m.partition("/")
-        eps = _cfg_endpoints(env)
-        if bare and eid in eps:
-            return f"（{eps[eid].get('label') or eid}）{bare}"
-        label = self._platform_label_for(m, env)
-        return f"（{label}）{m}" if label else m
+        if bare:
+            eps = _cfg_endpoints(envfile.read_configured())
+            if eid in eps:
+                return f"（{eps[eid].get('label') or eid}）{bare}"
+        return m
 
     def _refresh_mode(self) -> None:
         """顶栏：工作模式（通用/CTF）+ 当前模型（含厂家）+ 协作模式（团队/蜂群×N）+ 开发者模式标记。"""
@@ -1036,55 +1049,69 @@ class AgentUI(App):
 
     # ---------- /model 菜单 ----------
     def _model_entries(self) -> list[tuple[str, bool]]:
-        env = envfile.read_configured()
-        # 展示名一律带厂家/站点：`（DeepSeek 官方）deepseek-flash` / `（relay-A）m9`
-        disp = getattr(self, "_model_display", None)
-        if disp is None:
-            disp = self._model_display = {}
+        """`/model` 候选项：(ref, 有 key 吗)。数据源：后端 ready 下发的目录 → 退回 .env 端点/平台表。"""
         out: list[tuple[str, bool]] = []
-        seen: dict[str, int] = {}
-        for p in LOGIN_PLATFORMS:
-            ready = self._login_ready(p, env)
-            models = list(p.get("models") or [])
-            if not models and p["id"] == "custom":
-                cm = (env.get("CICI_MODEL") or self._model or "").strip()
-                if cm:
-                    models = [cm]
-            for name in models:
-                if name in seen:
-                    i = seen[name]
-                    if ready and not out[i][1]:
-                        out[i] = (name, True)
-                else:
-                    seen[name] = len(out)
-                    out.append((name, ready))
-        for name, _r in out:
-            label = self._platform_label_for(name, env)
-            disp[name] = f"（{label}）{name}" if label else name
-        # CICI_ENDPOINTS（#31 P1）：多端点模型，ref = endpoint/model；展示用 "（label）model"
-        for eid, ep in _cfg_endpoints(env).items():
-            label = ep.get("label") or eid
-            models = list(ep.get("models") or [])
-            if ep.get("last_model") and ep["last_model"] not in models:
-                models.append(ep["last_model"])
-            for m in models:
-                ref = f"{eid}/{m}"
-                if ref in seen:
+        seen: set[str] = set()
+        if self._catalog:
+            for it in self._catalog:
+                ref = str(it.get("ref") or "")
+                if not ref or ref in seen:
                     continue
-                seen[ref] = len(out)
-                out.append((ref, bool(ep.get("api_key"))))
-                disp[ref] = f"（{label}）{m}"
+                seen.add(ref)
+                out.append((ref, bool(it.get("has_key"))))
+        else:
+            env = envfile.read_configured()
+            for p in LOGIN_PLATFORMS:
+                ready = self._login_ready(p, env)
+                models = list(p.get("models") or [])
+                if not models and p["id"] == "custom":
+                    cm = (env.get("CICI_MODEL") or self._model or "").strip()
+                    if cm:
+                        models = [cm]
+                for name in models:
+                    if name not in seen:
+                        seen.add(name)
+                        out.append((name, ready))
+            for eid, ep in _cfg_endpoints(env).items():
+                models = list(ep.get("models") or [])
+                if ep.get("last_model") and ep["last_model"] not in models:
+                    models.append(ep["last_model"])
+                for m in models:
+                    ref = f"{eid}/{m}"
+                    if ref not in seen:
+                        seen.add(ref)
+                        out.append((ref, bool(ep.get("api_key"))))
         if self._model and self._model not in seen:
             out.append((self._model, True))
         return out
+
+    def _model_meta(self, name: str) -> str:
+        """`[deepseek · 128K · ¥2/8]`（来自后端目录；没有就空串）。"""
+        ent = self._catalog_entry(name)
+        if not ent:
+            return ""
+        parts = []
+        if ent.get("family"):
+            parts.append(str(ent["family"]))
+        ctx = ent.get("context")
+        try:
+            if ctx:
+                parts.append(f"{int(ctx) // 1000}K")
+        except (TypeError, ValueError):
+            pass
+        pi, po = ent.get("price_in"), ent.get("price_out")
+        if pi is not None and po is not None:
+            parts.append(f"¥{pi:g}/{po:g}")
+        return f"[dim][{escape(' · '.join(parts))}][/]" if parts else ""
 
     def _model_row(self, i: int, item, hi: bool) -> str:
         name, ready = item
         mark = f"[{BLUE}]›[/]" if hi else " "
         current = "●" if name == self._model else " "
         ok = "✓" if ready else "[dim]— 无 key[/]"
-        shown = (getattr(self, "_model_display", {}) or {}).get(name, name)
-        return f"{mark} {current} {i + 1}. {escape(shown)}  {ok}"
+        shown = self._model_label(name)
+        meta = self._model_meta(name)
+        return f"{mark} {current} {i + 1}. {escape(shown)}  {meta} {ok}".replace("  ", " ")
 
     def _open_model_chooser(self) -> None:
         items = self._model_entries()
@@ -1106,35 +1133,57 @@ class AgentUI(App):
         name = str(name or "").strip()
         if not name:
             return
-        # 没 key 的平台不让切（也不再写 .env —— 否则下次启动默认就连到没 key 的模型）
+        # 没 key 的模型不让切
         if not self._model_ready(name):
             label = self._model_label(name) or name
-            self._sys(f"[{ERR}]切不了 {escape(label)}：该平台/端点还没有 key —— 先 /login 配[/]",
+            self._sys(f"[{ERR}]切不了 {escape(label)}：该站点还没有 key —— 先 /login 配[/]",
                       ERR, "sys-err")
             return
+        self._model_prev = self._model
         try:
             self.backend.set_model(name)
         except Exception as exc:
             self._sys(f"[{ERR}]切换模型失败: {escape(str(exc))}[/]", ERR, "sys-err")
             return
+        # 只做显示上的乐观更新：**不写 .env**（.env 由后端校验通过后写并回 model_changed）
         self._model = name
-        try:
-            p = envfile.env_path()
-            if p.is_file():
-                envfile.write_var("CICI_MODEL", name, p)     # 落盘为默认（/model 也能改默认）
-        except Exception:
-            pass
         if self._menu is not None:
             self._close_menu()
         self._refresh_mode()
-        self._sys(f"[{DIM}]· 模型 → {escape(self._model_label(name))}"
-                  f"（下一步生效；已记为默认 CICI_MODEL）[/]")
+        self._sys(f"[{DIM}]· 正在切换模型 → {escape(self._model_label(name))} …[/]")
+
+    def _on_model_changed(self, data: dict) -> None:
+        name = str(data.get("model") or "").strip()
+        if not name:
+            return
+        self._model = name
+        self._model_prev = name
+        self._refresh_mode()
+        self._sys(f"[{BLUE}]✓ 模型 → {escape(self._model_label(name))}"
+                  f"（已记为默认 CICI_MODEL）[/]")
+
+    def _on_model_rejected(self, text: str) -> None:
+        """后端拒绝切换：把乐观更新回滚（.env 本来就没被前端动过）。"""
+        if self._model_prev and self._model != self._model_prev:
+            self._model = self._model_prev
+            self._refresh_mode()
 
     def _cmd_model(self, arg: str) -> None:
         name = arg.strip()
         if not name:
             self._open_model_chooser()
             return
+        # 同名不猜：裸名字对上多个候选就报错列候选（得写成 endpoint/model）
+        if "/" not in name and self._catalog:
+            hits = [str(c.get("ref")) for c in self._catalog
+                    if str(c.get("ref")) == name or str(c.get("model") or "") == name]
+            hits = sorted(set(hits))
+            if len(hits) > 1:
+                self._sys(f"[{ERR}]有 {len(hits)} 个候选叫 {escape(name)}，请写全："
+                          f"{escape(' / '.join(hits))}[/]", ERR, "sys-err")
+                return
+            if len(hits) == 1:
+                name = hits[0]
         self._apply_model(name)
 
     def _cmd_team(self, arg: str) -> None:
@@ -1250,30 +1299,29 @@ class AgentUI(App):
         self._skip_suggest_once = False
         self._login = {"stage": "pick", "idx": idx}
         self._render_login_menu()
-        self._sys("[dim]已进入 /login —— 在下方菜单里选（↑↓ 移动 · `*编号` 设默认 · 数字配 key · q 取消）[/]")
+        self._sys("[dim]已进入 /login —— 只配凭据/端点；选模型用 /model（↑↓ 移动 · 数字配 key · del 删端点 · q 取消）[/]")
 
     def _render_login_menu(self) -> None:
         if not (self._login and self._login.get("stage") == "pick"):
             return
         env = envfile.read_configured()
-        default_pid = platform_for_model(env.get("CICI_MODEL", ""), env)
-        lines = []
+        lines = ["/login 只管凭据与端点；**选哪个模型请在 /model 里做**"]
         for i, p in enumerate(LOGIN_PLATFORMS):
             mark = f"[{BLUE}]›[/]" if i == self._login["idx"] else " "
-            star = "●" if p["id"] == default_pid else " "
             ok = "✓" if self._login_ready(p, env) else "—"
-            models = " / ".join(p["models"]) if p["models"] else (env.get("CICI_MODEL") or "自定义")
-            lines.append(f"{mark} {star} {i + 1}  {escape(p['name']):<18} {ok}  {escape(models)}")
+            models = " / ".join(p["models"]) if p["models"] else "自定义（Base URL + key）"
+            lines.append(f"{mark}  {i + 1}  {escape(p['name']):<18} {ok}  {escape(models)}")
         eps = _cfg_endpoints(env)
         if eps:
-            cur = (env.get("CICI_MODEL") or "")
             lines.append("自定义端点（CICI_ENDPOINTS）：")
             for eid, ep in eps.items():
-                star = "● " if cur.startswith(eid + "/") else "  "
-                lines.append(f"  {star}{escape(eid)}  {escape(ep['base_url'])}  "
+                lines.append(f"    {escape(eid)}（{escape(ep.get('label') or eid)}）"
+                             f"{escape(ep['base_url'])}  "
                              f"{len(ep['models'])} 个模型  key={mask_key(ep['api_key'])}")
-        lines.append("↑↓ 移动 · 输入 `*编号` 设为默认 · 数字 = 配置 key · "
-                     "del <端点id> 删除自定义端点 · Esc/q 取消")
+        if getattr(self, "_login_pending_del", None):
+            lines.append(f"[yellow]再输入一次 del {escape(self._login_pending_del)} 确认删除"
+                         f"（或 q 取消）[/]")
+        lines.append("↑↓ 移动 · 数字 = 配置 key · del <端点id> 删除自定义端点（要二次确认） · Esc/q 取消")
         w = self.query_one("#suggest", Static)
         w.update("\n".join(lines))
         w.display = True
@@ -1285,12 +1333,14 @@ class AgentUI(App):
 
     def _cancel_login(self) -> None:
         self._login = None
+        self._login_pending_del = None
         self._entry().value = ""
         self._set_secret(False)
         self._hide_suggest()
 
     def _finish_login(self) -> None:
         self._login = None
+        self._login_pending_del = None
         self._set_secret(False)
         self._hide_suggest()
 
@@ -1302,9 +1352,13 @@ class AgentUI(App):
 
     def _login_model_row(self, i: int, model, hi: bool) -> str:
         mark = f"[{BLUE}]›[/]" if hi else " "
-        cur = envfile.read_configured().get("CICI_MODEL", "")
-        now = "● " if str(model) == cur else "  "
-        return f"{mark} {i + 1}. {now}{escape(str(model))}"
+        m = str(model)
+        if m == "__done__":
+            n = len(getattr(self, "_login_selected", None) or [])
+            return f"{mark} ✔ 完成（已选 {n} 个，Enter 保存）"
+        sel = getattr(self, "_login_selected", None) or []
+        box = "[x]" if m in sel else "[ ]"
+        return f"{mark} {i}. {box} {escape(m)}"
 
     def _begin_custom_fetch(self, key: str) -> None:
         """自定义端点：key 已确认 → 拉模型列表（失败可手输模型名）。"""
@@ -1313,7 +1367,8 @@ class AgentUI(App):
         self._set_secret(False)
         self._login_prompt("正在拉取模型列表…")
         self._sys("[dim]正在拉取模型列表…[/]")
-        ctx = {"pid": "custom", "url": self._login.get("url", ""), "key": key}
+        ctx = {"pid": "custom", "url": self._login.get("url", ""), "key": key,
+               "label": self._login.get("label")}
         threading.Thread(target=self._fetch_login_models,
                          args=(ctx["url"], key, ctx), daemon=True).start()
 
@@ -1332,15 +1387,27 @@ class AgentUI(App):
         if ctx and ctx.get("pid") == "custom":
             if not (self._login and self._login.get("stage") == "c_model"):
                 return
-        self._login = None
-        self._set_secret(False)
-        _ctx = dict(ctx or {})
-        _ctx["models"] = list(models)          # 记住整张清单，选完之后写进 CICI_ENDPOINTS
-        self._login_model_ctx = _ctx
-        self._open_menu(Menu("login-models", list(models), self._login_model_row,
-                             on_pick=self._login_model_pick,
-                             hint="↑↓ 移动 · Enter/数字 选择 · q/Esc 取消"))
-        self._sys(f"[{DIM}]已拉到 {len(models)} 个模型，选一个作为默认（CICI_MODEL）[/]")
+            # 自定义端点：多选模型清单（勾进该端点的 models；不设默认）
+            self._login = None
+            self._set_secret(False)
+            _ctx = dict(ctx or {})
+            _ctx["models"] = list(models)
+            self._login_model_ctx = _ctx
+            self._login_selected = list(models[:1])       # 默认先勾第一个
+            items = ["__done__"] + list(models)
+            self._open_menu(Menu("login-models", items, self._login_model_row,
+                                 on_pick=self._login_model_toggle, close_on_pick=False,
+                                 hint="↑↓ 移动 · Enter/数字 切换勾选 · 选「✔ 完成」保存 · q 取消"))
+            self._sys(f"[{DIM}]拉到 {len(models)} 个模型：勾选要加入该端点的模型，"
+                      f"选「✔ 完成」保存（默认模型不变）[/]")
+            return
+        # 内置平台：凭据已存，清单只作提示
+        pid = str((ctx or {}).get("pid") or "")
+        name = next((p["name"] for p in LOGIN_PLATFORMS if p["id"] == pid), pid)
+        shown = "、".join(models[:12]) + ("…" if len(models) > 12 else "")
+        self._sys(f"[{BLUE}]✓ {escape(name)} 的 key 已存；可用模型：{escape(shown)}[/] —— "
+                  f"用 /model 选一个")
+        self._finish_login()
 
     def _after_login_models_fail(self, reason: str, ctx: dict | None = None) -> None:
         if ctx and ctx.get("pid") == "custom":
@@ -1353,7 +1420,7 @@ class AgentUI(App):
             self._finish_login()
 
     def _login_delete_endpoint(self, eid: str) -> None:
-        """`/login` → `del <端点id>`：删掉 CICI_ENDPOINTS 里的整条记录（key 一起删）。"""
+        """`/login` → `del <端点id>`：二次确认后删掉整条记录（key 一起删；不自动挑默认）。"""
         import json
         env = envfile.read_configured()
         eps = dict(_cfg_endpoints(env))
@@ -1365,26 +1432,39 @@ class AgentUI(App):
             self._sys(f"[{ERR}]没有端点 {escape(eid)}（现有：{'、'.join(eps) or '无'}）[/]",
                       ERR, "sys-err")
             return
+        pending = getattr(self, "_login_pending_del", None)
+        if pending != eid:
+            self._login_pending_del = eid
+            self._render_login_menu()
+            self._sys(f"[yellow]⚠ 删除端点 {escape(eid)} 会连它的 key 一起删（不可恢复）——"
+                      f"再输入一次 del {escape(eid)} 确认；其他输入取消[/]", "#f0c674")
+            return
+        self._login_pending_del = None
         eps.pop(eid, None)
         envfile.write_var("CICI_ENDPOINTS", json.dumps(eps, ensure_ascii=False, sort_keys=True))
         notes = [f"已删除端点 {eid}（key 一起删）"]
         if str(env.get("CICI_DEFAULT_ENDPOINT") or "").strip() == eid:
-            if eps:
-                nxt = sorted(eps)[0]
-                envfile.write_var("CICI_DEFAULT_ENDPOINT", nxt)
-                notes.append(f"默认端点 → {nxt}")
-            else:
-                envfile.remove_var("CICI_DEFAULT_ENDPOINT")
-                notes.append("已无自定义端点")
+            envfile.remove_var("CICI_DEFAULT_ENDPOINT")
+            notes.append("已清 CICI_DEFAULT_ENDPOINT（不自动挑下一个）")
         cur = str(env.get("CICI_MODEL") or "")
         if cur.startswith(eid + "/"):
             envfile.remove_var("CICI_MODEL")
             notes.append("CICI_MODEL 已清，请用 /model 另选")
+            self._model = ""
+        # 通知后端重读 .env 重建 LLM（不再留着被删端点的 key/base）
+        try:
+            self.backend.reload_model()
+        except Exception:
+            pass
         self._sys(f"[{BLUE}]✓ " + "；".join(notes) + "[/]")
         self._render_login_menu()
 
-    def _save_custom_endpoint(self, url: str, key: str, model: str, models=None) -> str:
-        """自定义端点存档到 CICI_ENDPOINTS（多端点，不覆盖已有的）；CICI_MODEL 写成 endpoint/model。"""
+    def _save_custom_endpoint(self, url: str, key: str, model: str = "",
+                              models=None, label: str | None = None) -> str:
+        """自定义端点存档到 CICI_ENDPOINTS（多端点，不覆盖已有的）。
+
+        **只存端点与凭据**：不写 CICI_DEFAULT_ENDPOINT、不写 CICI_MODEL（选模型归 /model）。
+        """
         import json
         env = envfile.read_configured()
         eps = dict(_cfg_endpoints(env))
@@ -1396,33 +1476,49 @@ class AgentUI(App):
             eid = f"{base_id}{n}"
         rec = dict(eps.get(eid) or {})
         keep = list(rec.get("models") or [])
-        for m in list(models or []) + [model]:
+        for m in list(models or []) + ([model] if model else []):
             if m and m not in keep:
                 keep.append(m)
-        rec.update({"label": host, "base_url": str(url).rstrip("/"), "api_key": key,
-                    "models": keep, "last_model": model})
+        rec.update({"label": str(label or rec.get("label") or host), "base_url": str(url).rstrip("/"),
+                    "api_key": key, "models": keep, "last_model": ""})
         eps[eid] = rec
         envfile.write_var("CICI_ENDPOINTS", json.dumps(eps, ensure_ascii=False, sort_keys=True))
-        envfile.write_var("CICI_DEFAULT_ENDPOINT", eid)
-        envfile.write_var("CICI_MODEL", f"{eid}/{model}")
         return eid
 
     def _login_model_pick(self, item) -> None:
-        model = str(item or "").strip()
-        if not model:
-            return
+        """（仅内置平台兜底用）多选菜单里点了确认：保存勾选的模型进端点；内置平台只提示用 /model。"""
+        sel = [str(x) for x in (self._login_selected or []) if str(x).strip()]
         ctx = getattr(self, "_login_model_ctx", None) or {}
         if ctx.get("pid") == "custom":
             url = str(ctx.get("url") or "")
             key = str(ctx.get("key") or "")
-            eid = self._save_custom_endpoint(url, key, model, models=ctx.get("models"))
+            if not sel:
+                self._sys("[dim]还没勾选任何模型 —— 至少勾一个（或手输模型名）[/]")
+                return
+            eid = self._save_custom_endpoint(url, key, models=sel, label=ctx.get("label"))
             self._sys(
-                f"[{BLUE}]✓ 已保存端点 {escape(eid)}（{escape(url)}）· key={mask_key(key)} · "
-                f"CICI_MODEL={escape(eid + '/' + model)}[/] —— 多端点可用 /model 切换；/restart 生效")
+                f"[{BLUE}]✓ 已保存端点 {escape(eid)}（{escape(ctx.get('label') or url)}）· "
+                f"key={mask_key(key)} · {len(sel)} 个模型[/] —— 默认模型没变；用 /model 选一个")
         else:
-            envfile.write_var("CICI_MODEL", model)
-            self._sys(f"[{BLUE}]✓ 已保存默认模型：CICI_MODEL={escape(model)}[/] —— /restart 或新会话生效")
+            self._sys("[dim]凭据已存；选模型请用 /model[/]")
+        self._login_selected = []
+        self._close_menu()
         self._finish_login()
+
+    def _login_model_toggle(self, item) -> None:
+        """custom 端点模型多选：点条目切换勾选，点「完成」保存。"""
+        name = str(item or "")
+        if name == "__done__":
+            self._login_model_pick(name)
+            return
+        sel = list(getattr(self, "_login_selected", None) or [])
+        if name in sel:
+            sel.remove(name)
+        else:
+            sel.append(name)
+        self._login_selected = sel
+        if self._menu is not None:
+            self._render_menu()
 
     def _login_input(self, text: str) -> None:
         if self._login is None:
@@ -1438,24 +1534,15 @@ class AgentUI(App):
             if low.startswith(("del ", "delete ", "删除 ")):
                 self._login_delete_endpoint(raw.split(None, 1)[1].strip())
                 return
-            set_def = False
-            idx = None
-            if raw.startswith("*") and raw[1:].strip().isdigit():
-                idx = int(raw[1:].strip()) - 1
-                set_def = True
-            elif raw.startswith("默认") and raw[2:].strip().isdigit():
-                idx = int(raw[2:].strip()) - 1
-                set_def = True
-            elif raw.isdigit():
-                idx = int(raw) - 1
+            idx = int(raw) - 1 if raw.isdigit() else None
+            if raw.startswith(("*", "默认")):
+                self._sys("[dim]/login 不再设默认模型了 —— 配完凭据后用 /model 选[/]")
+                return
             if idx is not None:
                 if not 0 <= idx < len(LOGIN_PLATFORMS):
                     self._sys(f"[{ERR}]编号超出范围（1-{len(LOGIN_PLATFORMS)}）[/]", ERR, "sys-err")
                     return
                 self._login["idx"] = idx
-                if set_def:
-                    self._login_set_default()
-                    return
                 p = LOGIN_PLATFORMS[idx]
                 if p["id"] == "custom":
                     self._login = {"stage": "c_url", "pid": "custom"}
@@ -1468,7 +1555,7 @@ class AgentUI(App):
                     self._sys(f"[{DIM}]已选 {escape(p['name'])} —— 粘贴 {var}（输入不回显）[/]")
                     self._login_prompt(f"粘贴 {var}（{p['url']}）")
                 return
-            self._sys(f"[{DIM}]请输入编号 1-{len(LOGIN_PLATFORMS)}（*编号 设为默认 / q 取消）[/]")
+            self._sys(f"[{DIM}]请输入编号 1-{len(LOGIN_PLATFORMS)}（del <端点id> 删端点 / q 取消）[/]")
             return
 
         if stage == "key":
@@ -1505,18 +1592,27 @@ class AgentUI(App):
                 self._sys("[dim]key 不能为空，请重新粘贴[/]")
                 return
             self._login["key"] = text
+            self._login["stage"] = "c_label"
+            self._set_secret(False)
             host = models_fetch.url_host(self._login.get("url", ""))
+            self._sys(f"[dim]给这个端点起个显示名（label，出现在 /model 与顶栏）；直接回车 = {escape(host or 'custom')}[/]")
+            self._login_prompt(f"输入显示名（回车 = {host or 'custom'}）")
+            return
+
+        if stage == "c_label":
+            host = models_fetch.url_host(self._login.get("url", "")) or "custom"
+            self._login["label"] = (text.strip() or host)[:40]
+            host_w = host
             confirmed = getattr(self, "_login_confirmed_hosts", None)
             if confirmed is None:
                 confirmed = self._login_confirmed_hosts = set()
-            if host and host not in confirmed:
+            if host_w and host_w not in confirmed:
                 # 凭证发出边界：第一次向某个 host 发 key 前要人确认一次
                 self._login["stage"] = "c_confirm"
-                self._set_secret(False)
-                self._sys(f"[{BLUE}]⚠ 即将把 API key 发给 host = {escape(host)}（拉取模型列表）[/]")
-                self._login_prompt(f"确认向 {host} 发送 API key？输入 y 继续，其他取消")
+                self._sys(f"[{BLUE}]⚠ 即将把 API key 发给 host = {escape(host_w)}（拉取模型列表）[/]")
+                self._login_prompt(f"确认向 {host_w} 发送 API key？输入 y 继续，其他取消")
                 return
-            self._begin_custom_fetch(text)
+            self._begin_custom_fetch(self._login.get("key", ""))
             return
 
         if stage == "c_confirm":
@@ -1539,30 +1635,14 @@ class AgentUI(App):
                 return
             url = self._login.get("url", "")
             key = self._login.get("key", "")
-            eid = self._save_custom_endpoint(url, key, text)
+            eid = self._save_custom_endpoint(url, key, models=[text],
+                                             label=self._login.get("label"))
             self._sys(
-                f"[{BLUE}]✓ 已保存端点 {escape(eid)}（{escape(url)}）· key={mask_key(key)} · "
-                f"CICI_MODEL={escape(eid + '/' + text)}[/] —— 多端点可用 /model 切换；/restart 生效")
+                f"[{BLUE}]✓ 已保存端点 {escape(eid)}（{escape(self._login.get('label') or url)}）· "
+                f"key={mask_key(key)} · 模型 {escape(text)}[/] —— 默认模型没变；要切请 /model "
+                f"{escape(eid + '/' + text)}")
             self._finish_login()
             return
-
-    def _login_set_default(self) -> None:
-        if not (self._login and self._login.get("stage") == "pick"):
-            return
-        p = LOGIN_PLATFORMS[self._login["idx"]]
-        env = envfile.read_configured()
-        if not self._login_ready(p, env):
-            self._sys(f"[{DIM}]该平台还没配 key —— 输入 {self._login['idx'] + 1} 先配置[/]")
-            return
-        new_model = p["default_model"] or env.get("CICI_MODEL") or ""
-        if not new_model:
-            self._sys("[dim]自定义平台先配 model（输入 6 走一遍）[/]")
-            return
-        envfile.write_var("CICI_MODEL", new_model)
-        self._sys(f"[{BLUE}]✓ 默认 API → {escape(p['name'])}[/]（CICI_MODEL={new_model}）"
-                  f" —— /restart 或新会话生效")
-        self._render_login_menu()
-        self._refresh_mode()
 
     def _cmd_reload(self) -> None:
         self._sys("[dim]↻ 正在重启 TUI（原地 reload）…[/]")

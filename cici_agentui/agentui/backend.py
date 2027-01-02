@@ -35,6 +35,9 @@ class Backend(ABC):
     def set_model(self, name: str) -> None:
         """请求后端切换当前会话模型（默认 no-op，支持的后端覆盖）。"""
 
+    def reload_model(self) -> None:
+        """请求后端重读 .env 后重建当前模型的 LLM（默认 no-op，支持的后端覆盖）。"""
+
     def resume(self, tag: str) -> None:
         """请求后端切到已有 run 续跑（runs/<tag>；默认 no-op，支持的后端覆盖）。"""
 

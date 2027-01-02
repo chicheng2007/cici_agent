@@ -2,6 +2,31 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本约定见 `VERSIONING.md`。
 
+## [0.63.0] - 2026-12-31
+
+**feat（#31 复核意见，逐条落实）：/login 与 /model 职责拆开 + 模型目录（站点标签/家族/窗口/价格）由后端下发 + `model_changed` / `reload_model` 协议**
+
+### ctf 侧（v0.63.0）
+- `providers.PLATFORM_LABELS` / `BUILTIN_MODELS` / `label_for_ref(ref, env)` / `model_catalog(env)`：`/model` 菜单的完整数据 `{ref, endpoint, label, model, provider, family, context, price_in, price_out, has_key}`（内置平台 + `CICI_ENDPOINTS` 端点；label 来自端点自定义名或平台中文名，不再由前端按模型名前缀猜）。
+- **`prepare()` 先 `resolve_model` 再判 key**：只有 `CICI_ENDPOINTS` + `CICI_DEFAULT_ENDPOINT` + `CICI_MODEL=relay-a/…`、没有任何官方 key 的用户不再 `fatal：…缺 key`（原 bug：`prepare()` 早于 `resolve_model`，按 `CICI_BASE_URL` + 官方 key 校验）。没 key 时才 `fallback_model` / `fatal`。
+- `ready` 事件加 `endpoint` / `endpoint_label` / `models`（目录）。
+- `on_model` 成功后发 **`model_changed`** `{model, endpoint, endpoint_label, provider}`，status 文案改带站点标签 `模型已切换：（relay-A）m9`；被拒（未知端点 / 没 key）不发事件。
+- 新 stdin 消息 **`{"type":"reload_model"}`** → `on_reload_model()`：重读 `.env`、当前模型没 key 就 `fallback_model`、`_reload_llm` + 发 `model_changed`（`/login` 删端点后用）。
+- `provider` 工具：`action=set, endpoint=…` **不再写 `CICI_DEFAULT_ENDPOINT` / `CICI_MODEL`、不再切当前模型**（端点只管凭据/模型清单）；`action=delete` 删默认端点只清 `CICI_DEFAULT_ENDPOINT`（不自动挑下一个），删到当前模型所在端点时清 `CICI_MODEL` 并把会话切到有 key 的模型；`SPEC_PROVIDER` schema 加 `endpoint` / `label`（可给端点起显示名）。
+
+### AgentUI 侧（v0.34.0）
+- **`/login` 只做端点/凭据 CRUD**：删掉 `Ctrl+S`、`*编号`、`action_set_default` / `_login_set_default`、「设为默认 API」入口与 `●` 默认标记；保存任意内置平台 key 或自定义端点都**不再写 `CICI_MODEL` / `CICI_DEFAULT_ENDPOINT`**（提示「凭据已存，用 /model 选」）。
+- 自定义端点流程加 **label** 一档（可空 = host），`/models` 清单改为**多选**（`[x]` 勾选 + 「✔ 完成」保存进端点 `models`，`last_model` 留空）；`del <端点id>` 需**二次确认**（首输只提示，再输一次才删），删默认端点不自动挑，删后调 `backend.reload_model()` 让后端清内存里的 key/base。
+- **`/model` 菜单**：行显示 `（站点标签）模型  [family · 128K · ¥in/out]  ✓ / — 无 key`（数据来自后端 `models` 目录）；`_cmd_model` 裸名字对上多个候选时报错列候选、不猜。
+- `_apply_model` **不写 `.env`**：只做显示的乐观更新并 `set_model`，收到 `model_changed` 才定稿并提示 `✓ 模型 → （relay-A）m9（已记为默认 CICI_MODEL）`；后端回「切换失败 / 重载失败」时回滚显示。
+- 顶栏新 `#model` 槽（`◆ （站点）模型`）、就绪行、切换提示统一用 `_model_label()`（只取后端目录或端点 label，**不再用 `platform_for_model` 反推**）。
+- 协议：新增事件 `model_changed` 与消息 `encode_reload_model()`；`Backend.reload_model()` 默认 no-op，子进程适配器落地。
+
+### 测试
+- ctf：+11（`tests/ctf/unit/test_critique_31.py`：端点-only 用户 `prepare` 成功且 `ready` 带 endpoint/label/目录；`model_changed` 携带标注；被拒不发事件；`label_for_ref`/`PLATFORM_LABELS`；目录 `has_key`/`canonical`/family/context；`SPEC_PROVIDER` schema；`provider set endpoint` 不抢默认 + 自定义 label）；改 3 处旧断言（provider CRUD 不再写默认、status 文案带标签）。702 → **713**。
+- AgentUI：改 9 条旧断言（/login 不再设默认、label 档、多选、二次确认、不写 .env）+2 新（裸名歧义列候选；删端点触发 `reload_model`）。181 → **183**。
+- 真实冒烟：`bridge` 启动 `ready` 带 `endpoint_label=DeepSeek 官方` 与 6 条目录（含 `has_key`）；`/model deepseek-v4-pro` → `model_changed` + `.env CICI_MODEL` 落盘；`/model glm-5.4`（没 key）→ `切换失败` 且 `.env` 不变。
+
 ## [0.62.2] - 2026-12-31
 
 **fix（#31 续修·根因）：没 key 的模型不再被写成默认 `CICI_MODEL`；bridge 测试不再污染仓库真 `ctf/.env`**

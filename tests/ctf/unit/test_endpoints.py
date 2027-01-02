@@ -170,24 +170,35 @@ class TestBridgeEndpoints(unittest.TestCase):
                 self.assertIn("已保存端点 relay-c", out)
                 eps = providers.load_endpoints(envfile.read_configured(p))
                 self.assertEqual(eps["relay-c"]["models"], ["m1", "m2"])
-                self.assertEqual(envfile.read_configured(p)["CICI_DEFAULT_ENDPOINT"], "relay-c")
-                # 设置当前模型到新端点
+                # 约定（#31）：保存端点不改默认（不写 CICI_DEFAULT_ENDPOINT / CICI_MODEL）
+                cfg0 = envfile.read_configured(p)
+                self.assertNotIn("CICI_DEFAULT_ENDPOINT", cfg0)
+                self.assertEqual(cfg0["CICI_MODEL"], "relay-a/qwen4-max")
+                # 再给同一个端点带 model：记进该端点模型清单，仍不改默认
                 out = s.on_provider({"action": "set", "endpoint": "relay-c", "model": "m1"})
                 self.assertIn("已保存端点 relay-c", out)
-                self.assertEqual(envfile.read_configured(p)["CICI_MODEL"], "relay-c/m1")
-                self.assertEqual(s.llm.base_url, "https://c.example/v1")
+                self.assertIn("/model", out)
+                self.assertEqual(envfile.read_configured(p)["CICI_MODEL"], "relay-a/qwen4-max")
+                self.assertIn("m1", providers.load_endpoints(envfile.read_configured(p))["relay-c"]["models"])
                 # 明文 http 端点被拒
                 out = s.on_provider({"action": "set", "endpoint": "bad",
                                      "base_url": "http://evil.example/v1", "api_key": "sk-xxxxxxxxxxxx"})
                 self.assertIn("拒绝明文 http", out)
                 self.assertNotIn("bad", providers.load_endpoints(envfile.read_configured(p)))
-                # 删除默认端点：自动切到下一个 + 清 CICI_MODEL（指向被删端点）
-                out = s.on_provider({"action": "delete", "endpoint": "relay-c"})
-                self.assertIn("已删除端点 relay-c", out)
-                self.assertIn("默认端点切到", out)
+                # 删除当前模型所在端点：清 CICI_MODEL + 不自动挑默认端点；会话切到有 key 的模型
+                envfile.write_var("CICI_DEFAULT_ENDPOINT", "relay-a", p)
+                envfile.write_var("CICI_MODEL", "relay-a/deepseek-v4-pro", p)
+                s.state["model"] = "relay-a/deepseek-v4-pro"
+                s.model = "relay-a/deepseek-v4-pro"
+                out = s.on_provider({"action": "delete", "endpoint": "relay-a"})
+                self.assertIn("已删除端点 relay-a", out)
+                self.assertIn("已清 CICI_DEFAULT_ENDPOINT", out)
+                self.assertNotIn("默认端点切到", out)
                 cfg = envfile.read_configured(p)
+                self.assertNotIn("CICI_DEFAULT_ENDPOINT", cfg)
                 self.assertNotIn("CICI_MODEL", cfg)
-                self.assertIn(cfg["CICI_DEFAULT_ENDPOINT"], ("relay-a", "relay-b"))
+                # 会话里已不再用被删端点的 key/base
+                self.assertNotIn("a.example", str(getattr(s.llm, "base_url", "")))
                 # 未知端点 delete
                 self.assertIn("未知端点", s.on_provider({"action": "delete", "endpoint": "nope"}))
                 self.assertIn("需要 endpoint", s.on_provider({"action": "delete"}))

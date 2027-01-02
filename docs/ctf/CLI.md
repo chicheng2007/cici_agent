@@ -1,6 +1,6 @@
 # Cici CLI
 
-> 版本：ctf v0.62.2
+> 版本：ctf v0.63.0
 > 入口：`python3 -m cici <子命令>`（`tests/ctf/scripts/run_task.py` / `tests/ctf/scripts/probe.py` 保留为兼容包装）
 
 ---
@@ -162,10 +162,19 @@ python3 -m cici bridge --workdir ./work --model deepseek-flash [--multi 3] [--to
   `providers.context_window_for`：`CICI_CONTEXT_WINDOW` → 表 → 端点探测 → 128K）；超窗口时把较早历史压成摘要，成功后注入宿主状态（`step / cwd / solved / failed_routes`）。
   bridge 把内核 `compacted` 事件转成 status：`上下文已压缩：before → after 条`（失败为 `压缩未生效`）。
 - `ready` 事件：
-  `{"kind":"ready","run":"…","workspace":"…","model":"…","engine":"cici","engine_version":"<版本>",
+  `{"kind":"ready","run":"…","workspace":"…","model":"…","endpoint":"relay-a"|null,"endpoint_label":"relay-A"|null,
+  "models":[{"ref":"relay-a/m9","endpoint":"relay-a","label":"relay-A","model":"m9","provider":"bailian",
+            "family":"minimax","context":128000,"price_in":10.0,"price_out":30.0,"has_key":true},…],
+  "engine":"cici","engine_version":"<版本>",
   "settings":{"self_tools":false,"team":false,"computer_use":false},"tools":["files","py"],"transcript":"…"}`
   （`engine` / `engine_version` 自 v0.39.0 起、`settings` / `tools` 自 v0.40.0 起为向后兼容扩展字段；
-  初始工具集随 ready 下发）。
+  初始工具集随 ready 下发；`endpoint` / `endpoint_label` / `models` 自 v0.63.0 起下发 ——
+  `models` 是 `/model` 菜单数据源：站点标签、厂家家族、上下文窗口、价格、有没有 key）。
+- `model_changed` 事件（v0.63.0）：`{"kind":"model_changed","data":{"model":"relay-a/m9","endpoint":"relay-a",
+  "endpoint_label":"relay-A","provider":"bailian"}}` —— `on_model` 校验通过、`.env` 落盘之后才发；
+  被拒（未知端点 / 没 key）不发。TUI 收到才定稿当前模型显示，不自己写 `.env`。
+- `reload_model` 输入消息（v0.63.0）：`{"type":"reload_model"}` —— 重读 `.env` 重建当前模型的 LLM
+  （当前模型没 key 自动切到有 key 的）；`/login` 删端点后 TUI 会发。
 
 ### batch
 

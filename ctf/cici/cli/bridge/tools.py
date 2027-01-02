@@ -87,10 +87,14 @@ SPEC_PROVIDER = {"type": "function", "function": {
     "name": "provider",
     "description": "配置模型供应商（仅开发者模式挂出）。"
                    "action=models：拉取某端点可用模型列表（用传入 base_url/api_key，缺省用当前配置）；"
-                   "action=set：写入 ctf/.env（CICI_BASE_URL / CICI_API_KEY / CICI_MODEL，只写给了的）并立即切换当前会话模型"
-                   "（给了 api_key 时返回里只回显 sk-****后4位）。",
+                   "action=set：写入 ctf/.env —— 给了 endpoint 就写入/更新 CICI_ENDPOINTS 里那条端点"
+                   "（可带 label 自定义显示名、model 记入该端点模型清单，**不改默认模型**）；"
+                   "没给 endpoint 就写旧的 CICI_BASE_URL / CICI_API_KEY / CICI_MODEL 并立即切换当前会话模型；"
+                   "action=delete：配 endpoint 删除该端点（无 key 回显；给了 api_key 时返回里只回显 sk-****后4位）。",
     "parameters": {"type": "object", "required": ["action"],
                    "properties": {"action": {"type": "string"},
+                                  "endpoint": {"type": "string"},
+                                  "label": {"type": "string"},
                                   "base_url": {"type": "string"},
                                   "api_key": {"type": "string"},
                                   "model": {"type": "string"}}}}}

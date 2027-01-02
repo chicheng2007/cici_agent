@@ -570,7 +570,7 @@ class TestBridgeModelSwitch(unittest.TestCase):
         self.assertEqual(comp.context_tokens,
                          bridge_mod.runner.CONTEXT_TOKENS.get("deepseek-v4-pro", 128_000))
         status = [e["data"]["text"] for e in events if e.get("kind") == "status"]
-        self.assertIn("模型已切换：deepseek-v4-pro（deepseek）", status)
+        self.assertIn("模型已切换：（DeepSeek 官方）deepseek-v4-pro", status)
 
     def test_model_switch_cross_provider_rebuilds_llm(self):
         rc, events, llms, kernels = self._run(
@@ -588,7 +588,7 @@ class TestBridgeModelSwitch(unittest.TestCase):
         self.assertIsInstance(comp, bridge_mod.compact.Compactor)
         self.assertIs(comp.llm, new)
         status = [e["data"]["text"] for e in events if e.get("kind") == "status"]
-        self.assertIn("模型已切换：qwen4-max（bailian）", status)
+        self.assertIn("模型已切换：（阿里云百炼）qwen4-max", status)
 
     def test_model_switch_missing_key_reports_status_keeps_model(self):
         rc, events, llms, kernels = self._run(

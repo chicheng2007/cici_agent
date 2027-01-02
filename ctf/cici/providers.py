@@ -499,6 +499,85 @@ def provider_of(model: str, env: dict | None = None) -> str:
     return "bailian"
 
 
+#: 平台显示名（前后端共用；TUI 不再用自己的平台表反推）
+PLATFORM_LABELS = {
+    "deepseek": "DeepSeek 官方",
+    "bailian": "阿里云百炼",
+    "glm": "智谱 GLM 官方",
+    "kimi": "Moonshot Kimi 官方",
+    "minimax": "MiniMax 官方",
+    "custom": "自定义端点",
+}
+
+#: 内置平台的模型清单（/model 菜单的数据源；TUI 从这里拿，不自己写死）
+BUILTIN_MODELS = {
+    "deepseek": ["deepseek-flash", "deepseek-v4-pro"],
+    "bailian": ["qwen4-max", "kimi-k3.1-pro", "glm-5.4"],
+    "minimax": ["MiniMax-M4"],
+}
+
+
+def label_for_ref(ref: str, env: dict | None = None) -> tuple[str | None, str]:
+    """模型引用 → (endpoint_id, 展示标签)。
+
+    端点 ref（`relay-a/model`）→ (relay-a, 端点 label)；裸模型 → (None, 会走的内置平台中文名)。
+    """
+    env = env if env is not None else load_env()
+    eid, model = parse_model_ref(ref)
+    eps = load_endpoints(env)
+    if eid is not None:
+        ep = eps.get(eid)
+        if ep is not None:
+            return eid, (ep.get("label") or eid)
+        return eid, eid
+    prov = provider_of(model, env) if model else ""
+    return None, PLATFORM_LABELS.get(prov, prov)
+
+
+def model_catalog(env: dict | None = None) -> list[dict]:
+    """`/model` 菜单的完整数据：`{ref, endpoint, label, model, provider, family, context, price_in, price_out, has_key}`。
+
+    - 内置平台模型：ref 就是裸模型名，label 是该模型实际会走的平台中文名（有官方 key 走官方，否则聚合）；
+    - `CICI_ENDPOINTS` 端点：ref = `endpoint/model`，label = 端点 label（可自定义）。
+    """
+    env = env if env is not None else load_env()
+    out: list[dict] = []
+    seen: set[str] = set()
+
+    def add(ref: str, endpoint, label: str, model: str) -> None:
+        if not model or ref in seen:
+            return
+        seen.add(ref)
+        prov = provider_of(model, env)
+        if endpoint:
+            ep = load_endpoints(env).get(endpoint) or {}
+            has_key = bool(ep.get("api_key")) and not is_placeholder_key(ep.get("api_key"))
+        else:
+            has_key = bool(key_for(prov, env))
+        price = price_for(model)
+        fam = family_of(model)
+        out.append({
+            "ref": ref, "endpoint": endpoint, "label": label, "model": model,
+            "provider": prov, "family": fam,
+            "context": CONTEXT_TOKENS.get(canonical_model(model), CONTEXT_WINDOW_FALLBACK),
+            "price_in": price.get("price_in"), "price_out": price.get("price_out"),
+            "has_key": has_key,
+        })
+
+    for eid, ep in load_endpoints(env).items():
+        label = ep["label"] or eid
+        models = list(ep["models"])
+        if ep["last_model"] and ep["last_model"] not in models:
+            models.append(ep["last_model"])
+        for m in models:
+            add(f"{eid}/{m}", eid, label, m)
+    for _prov, models in BUILTIN_MODELS.items():
+        for m in models:
+            prov = provider_of(m, env)
+            add(m, None, PLATFORM_LABELS.get(prov, prov), m)
+    return out
+
+
 #: 各 provider 的首选默认模型（回退时按这个顺序找「有 key 的平台」）
 FALLBACK_MODELS = (
     ("deepseek", "deepseek-flash"),
